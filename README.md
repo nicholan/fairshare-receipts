@@ -40,7 +40,8 @@ Verified on 2026-12-01 by running `bun run lint`, `bun run typecheck`, and `bun 
 | API                                      | Minimal             | Hono app with a single `GET /`; no tRPC, auth, or persistence calls          |
 | Mobile app                               | Starter             | Expo Router starter screens; not connected to the API                        |
 | OCR, parser, quality gate, LLM adapters  | Not started         | Contract and reconciliation gate only                                        |
-| Authentication, endpoints, deployment    | Not started         | Identity model undecided; D1 id is a placeholder; Wrangler not authenticated |
+| Identity model                           | Decided             | ADR-0007: anonymous guests + optional passwordless accounts; not implemented |
+| Endpoints, deployment                    | Not started         | D1 id is a placeholder; Wrangler not authenticated                           |
 
 ## Tech stack
 
@@ -63,6 +64,7 @@ Verified on 2026-12-01 by running `bun run lint`, `bun run typecheck`, and `bun 
 - **Unclaimed money stays visible.** Items nobody claimed are tracked in their own bucket instead of being silently redistributed ([ADR-0003](docs/decisions/0003-receipt-split-semantics.md)).
 - **Debt simplification is stated honestly.** Greedy max-creditor/max-debtor matching, bounded at n−1 transfers and explicitly not marketed as minimal, with tests for conservation of value and balanced net positions ([ADR-0004](docs/decisions/0004-debt-simplification.md)).
 - **Extraction has one contract and no automatic trust.** OCR and LLM output are candidate data that must pass the same Valibot contract and an arithmetic reconciliation gate before a human reviews it ([ADR-0005](docs/decisions/0005-receipt-extraction-contract.md)).
+- **Anonymous first, accounts optional.** Guests are first-class principals; creating an account upgrades the same principal in place, and sign-in is passwordless (OAuth or magic link) with membership-scoped authorization ([ADR-0007](docs/decisions/0007-anonymous-first-identity.md)).
 
 ## How AI is used — and kept honest
 
@@ -121,11 +123,12 @@ Deployment is not set up: `apps/api/wrangler.jsonc` still contains a placeholder
 
 ## Next up
 
-1. Record the identity and authorization model as ADR-0007.
-2. Build the Drizzle query layer, then tRPC endpoints for trips and receipts.
-3. Wire the mobile join-by-code flow to the API.
-4. Implement OCR → parser → quality gate → vision-LLM escalation with a labeled receipt corpus and an evaluation harness.
-5. Create remote D1 and R2 resources and set up deployment.
+1. Implement the identity foundation from ADR-0007: principals, sessions, guest upgrade, and the first identity migration.
+2. Choose the auth implementation and transactional email provider in ADR-0008 (self-hosted vs managed).
+3. Build the Drizzle query layer, then tRPC endpoints for trips and receipts.
+4. Wire the mobile join-by-code flow to the API.
+5. Implement OCR → parser → quality gate → vision-LLM escalation with a labeled receipt corpus and an evaluation harness.
+6. Create remote D1 and R2 resources and set up deployment.
 
 ## Documentation
 
