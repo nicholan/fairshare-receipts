@@ -44,4 +44,4 @@
 
 ## New Session Startup Prompt
 
-Read `.agent/HANDOFF.md` and the applicable `AGENTS.md` files. Inspect the current Git status and verify the described state against the repository before continuing. Preserve all existing changes. Resume from **Next Steps** and report any discrepancy before making consequential changes.
+Read `.agent/HANDOFF.md` and the applicable `AGENTS.md` files. Load only the documentation and ADRs relevant to the task; do not preload the whole `docs/` tree. Inspect the current Git status and verify the described state against the repository. Preserve all existing changes, resume from **Next Steps**, and report any discrepancy before making consequential changes.
