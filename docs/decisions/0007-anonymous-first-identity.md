@@ -1,7 +1,7 @@
 # ADR-0007 — Anonymous-first principals with optional accounts and passwordless sign-in
 
 - **Date:** 2026-12-01
-- **Status:** Accepted for the identity model; auth implementation, provider, and session policies remain open
+- **Status:** Accepted for the identity model; implementation recorded in ADR-0008
 
 ## Context
 

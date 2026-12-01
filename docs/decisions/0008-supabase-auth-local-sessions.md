@@ -1,0 +1,176 @@
+# ADR-0008 — Supabase Auth as credential verifier with local D1 sessions
+
+- **Date:** 2026-12-01
+- **Status:** Accepted
+
+## Context
+
+ADR-0007 decided the identity model: anonymous guest or account principals, optional passwordless accounts (Google / Apple OAuth and email magic links), local server-side sessions, and membership-scoped authorization. This ADR chooses how those flows are implemented.
+
+Research on 2026-12-01 found:
+
+- Arctic, the obvious OAuth client library, was **deprecated in July 2026**. Hono's OAuth middleware covers Google but not Apple, so it cannot satisfy App Store social login alone.
+- Hand-rolling OAuth, Apple's client-secret JWT, magic links, sessions, and rate limiting is security-critical work with no remaining vetted primitive layer.
+- **Better Auth** supports D1, Workers, Expo, anonymous users, magic links, and Google / Apple, but its session table stores the session token as-is (no session-level hashing option was found), and its anonymous plugin links by creating a new user. Both conflict with ADR-0007's hashed sessions and in-place upgrade.
+- **Supabase Auth** supports anonymous users, identity linking, Google / Apple, email magic links, Expo, and asymmetric JWT signing keys with JWKS. It is a second backend and vendor.
+- **Firebase Auth** supports anonymous users and linking, but Expo / React Native integration requires a development build and native configuration. Auth0 and Clerk lack first-class anonymous-to-account linking, so guests would remain our responsibility.
+
+Product requirements remain: anonymous first, optional account, no passwords, usable from a mobile browser, an installed app, and a desktop browser.
+
+## Decision
+
+### 1. Supabase verifies credentials; D1 remains authoritative
+
+- Clients use `@supabase/supabase-js` for anonymous sign-in, social OAuth, and magic links. Supabase issues short-lived access tokens (JWTs) and refresh tokens to the client.
+- The API verifies a Supabase access token **once** at `POST /auth/exchange`, maps it to a local principal, and issues an opaque local session token stored as a SHA-256 hash in D1.
+- Domain endpoints accept only the local session, never a Supabase JWT. Supabase is a credential verifier, not the authorization authority.
+
+### 2. Principals and account linking
+
+- `auth_identities(provider = 'supabase', subject = <JWT sub>)` maps a Supabase user to a local principal.
+- The JWT's `is_anonymous` claim decides guest versus account.
+- When a Supabase anonymous user links an email or OAuth identity, the local principal is upgraded **in place** (kind guest → account, create the `accounts` row, keep every membership) **if Supabase keeps the same `sub`**. Confirm this in the Phase 0 spike. If `sub` changes, transfer memberships idempotently and record a follow-up.
+- Signing in to an existing account from a guest device follows ADR-0007's merge rule: transfer the guest's memberships only for trips where the account has none, surface conflicts, and never merge silently. The guest session is revoked after merging.
+
+### 3. Local sessions
+
+- Session tokens are 256-bit random values; only their SHA-256 hashes are stored in `sessions`, with `created_at`, `expires_at`, `last_seen_at`, and `revoked_at`.
+- Web: `HttpOnly`, `Secure`, `SameSite=Lax` cookie. Native: bearer token in OS secure storage. Both resolve to the same D1 session row.
+- Exchange rotates the session; logout revokes it. Expiry and sliding refresh are configuration (ADR-0007).
+- Cookie-authenticated mutations require origin / CSRF checks. Bearer tokens are never logged or placed in URLs.
+
+### 4. Supabase token verification
+
+- Verify the JWT with `jose` against the project's JWKS, pinning the accepted algorithm and validating signature, `iss`, `aud`, `exp`, and `sub`. Cache the JWKS.
+- Only the project URL / JWKS and the publishable key are needed for verification. The client never receives a secret key. A Supabase secret/admin key is only needed for a server-side anonymous-user cleanup job, if added.
+- `/auth/exchange` is rate-limited and rejects expired, malformed, or non-Supabase tokens.
+
+### 5. Magic-link email
+
+- Supabase generates and consumes magic-link tokens; D1 does not store them, so ADR-0007's `login_tokens` table is **not created**.
+- Use Supabase's Send Email Hook to call a server-side endpoint that sends through Resend (custom SMTP is the fallback). Templates, sender domain, SPF / DKIM / DMARC, and abuse handling remain our responsibility.
+
+### 6. Guest lifecycle
+
+- The client calls `signInAnonymously()` lazily, before the first trip action, and exchanges the resulting token for a local guest session.
+- Clearing browser or app storage loses the Supabase session and the local session, so guest memberships become unreachable; an account is the only cross-device recovery path. The UI must say so.
+- Anonymous sign-in is protected by Supabase rate limits and CAPTCHA/Turnstile where practical; `/auth/exchange` has its own rate limit.
+
+### 7. Data model
+
+Implement ADR-0007's logical model in migration `0001`:
+
+- `principals` — `id`, `kind` (`guest` | `account`), `created_at`.
+- `accounts` — 1:1 with an account principal: nullable `email`, `email_verified_at`, timestamps.
+- `guests` — 1:1 with a guest principal: timestamps.
+- `auth_identities` — `principal_id`, `provider` (`supabase`), `subject`, nullable email; unique `(provider, subject)`.
+- `sessions` — `principal_id`, unique `token_hash`, `created_at`, `expires_at`, `last_seen_at`, `revoked_at`.
+- `trip_members` — add `principal_id`.
+- **No `login_tokens` table**: Supabase owns magic-link token generation and storage.
+
+There is no production data; the migration can rebuild local-only tables if needed.
+
+### 8. Client flow
+
+1. On first use (or first trip action) the client signs in anonymously with Supabase and calls `/auth/exchange`.
+2. For social login or a magic link, Supabase completes the flow and the client calls `/auth/exchange` again; the local principal is found or upgraded.
+3. The client stores the local session token in OS secure storage (native) or relies on the HttpOnly cookie (web), and uses only that token for domain API calls.
+4. The Supabase SDK refreshes its own tokens in the background. If the local session expires, the client exchanges a fresh Supabase access token for a new local session.
+5. Logout revokes the local session and calls Supabase `signOut()`.
+6. OAuth uses the system browser / `expo-web-browser`; magic links use universal links or the app scheme. Both must be smoke-tested on Expo SDK 58.
+
+### 9. Configuration and secrets
+
+- Supabase project: enable anonymous sign-ins, Google, Apple, and email; configure redirect URLs for the web origin and the app scheme; enable CAPTCHA for anonymous sign-in where practical.
+- Client environment: Supabase project URL and publishable key. API environment: Supabase project URL / JWKS; no secret key is required for verification.
+- Secrets live in Wrangler secrets and `.dev.vars`; committed examples contain placeholders only. Never commit provider keys or tokens.
+- App Store distribution requires Sign in with Apple to be configured and verified.
+
+### 10. Authorization
+
+- Our session middleware resolves the local principal; every protected operation checks membership in the specific trip, receipt, item, claim, or settlement. The host flag grants trip administration.
+- Join codes grant joining only, are rate-limited, and are not access tokens.
+- Supabase roles and row-level security are not used; D1 is reached only through the API, which enforces authorization.
+
+## Consequences
+
+Benefits:
+
+- Anonymous, social, and magic-link flows are provided by a mature service; no custom OAuth / PKCE / Apple-client-secret / magic-link code.
+- ADR-0007's hashed local sessions, revocation, and membership authorization remain authoritative; domain data stays in D1.
+- Vendor coupling is isolated to `auth_identities(provider = 'supabase')` and the exchange endpoint.
+
+Costs and risks:
+
+- A second backend and vendor: Supabase project, data-processing terms, region, and free-tier limits.
+- Two token layers: the client manages Supabase refresh tokens and the local session expiry, and must handle a revoked or expired local session by re-exchanging.
+- Supabase anonymous sign-in is rate-limited (30 per hour per IP) and needs CAPTCHA consideration; anonymous users are not cleaned up automatically, so a cleanup job is required.
+- Magic-link deliverability depends on the Send Email Hook or custom SMTP plus SPF / DKIM / DMARC.
+- Native token storage needs care: the Supabase SDK's default AsyncStorage is not encrypted, and SecureStore has size limits. Evaluate a secure storage adapter.
+- Expo SDK 58 compatibility with `@supabase/supabase-js`, OAuth via the system browser, and magic-link deep links must be verified before relying on them.
+- Account linking conflicts, account deletion, and guest cleanup need concrete rules and UX.
+- Cookie sessions require a same-site origin or a proxy; Safari ITP blocks third-party cookies.
+- `/auth/exchange` is security-critical: rate-limit it, validate the JWT fully, and never accept Supabase tokens on domain endpoints.
+
+## Implementation Plan
+
+### Phase 0 — Spike
+
+- Create a development Supabase project; enable anonymous sign-ins, Google, Apple, and email.
+- Verify that linking an anonymous user to email or OAuth preserves `sub`; capture the exact JWKS URL and JWT claims (`iss`, `aud`, `is_anonymous`).
+- Verify `@supabase/supabase-js`, OAuth, and magic links on Expo SDK 58; decide how Supabase tokens are stored on native.
+
+### Phase 1 — Identity migration
+
+- Add `principals`, `accounts`, `guests`, `auth_identities`, and `sessions`; add `trip_members.principal_id`.
+- Generate migration `0001` with drizzle-kit and apply it to local D1.
+
+### Phase 2 — API authentication
+
+- Add the Supabase JWT verifier (`jose` + JWKS), `/auth/exchange`, local session issuance, `/auth/logout`, and session middleware.
+- Add membership-authorization helpers and rate limits for exchange and anonymous flows.
+- Unit-test JWT validation, session hashing/expiry/revocation, guest upgrade, and merge rules.
+
+### Phase 3 — Client authentication
+
+- Add the Supabase client, lazy anonymous sign-in, exchange, session storage, and auth state to `apps/mobile` (web and native).
+- Handle OAuth redirects and magic-link deep links; smoke-test Metro bundling of `@fairshare/shared`.
+
+### Phase 4 — Domain endpoints
+
+- Build the Drizzle query layer and the first authorized trip / receipt endpoints behind the local session middleware.
+
+### Phase 5 — Email
+
+- Implement the Supabase Send Email Hook endpoint that calls Resend; configure templates, sender domain, and DNS.
+- Verify magic-link delivery, expiry, single use, and rate limits.
+
+### Phase 6 — Lifecycle
+
+- Add anonymous-user cleanup, local guest/session cleanup, account deletion rules, and the guest-merge UX.
+
+## Alternatives Considered
+
+- **Better Auth on D1:** all required flows with one backend and no vendor, but session tokens are stored as-is (no session-level hashing option found), anonymous linking creates a new user, and it adds a large framework with `nodejs_compat`. Rejected for now; retained as the fallback if a second vendor is unacceptable.
+- **Firebase Auth:** anonymous auth and `linkWithCredential` work, but Expo / React Native requires a development build and native configuration, and it adds a Google dependency.
+- **Auth0 / Clerk:** social login and magic links work, but neither provides a first-class anonymous-to-account upgrade; guests would remain local, adding a vendor without removing the guest model.
+- **Hand-rolled OAuth:** Arctic is deprecated (July 2026) and Hono's OAuth middleware lacks Apple; the remaining code is security-critical and unjustified.
+- **Accept Supabase JWTs directly on every request:** simpler, but makes Supabase the session authority, removes local hashing and revocation, and couples every request to JWKS. Rejected.
+
+## Open Questions
+
+- Does anonymous-to-account linking preserve `sub`? Confirm in Phase 0; if not, define the membership-transfer fallback.
+- Native Supabase token storage: AsyncStorage adapter versus SecureStore, including JWT size limits.
+- Send Email Hook to Resend versus custom SMTP; Postmark as an alternative.
+- Local session durations, sliding refresh, and rotation cadence.
+- Guest merge UX, account deletion, and orphaned Supabase anonymous-user cleanup.
+- Supabase local development (Docker stack) versus a hosted development project.
+- Web / API origin topology and cookie scope.
+- CAPTCHA and rate-limit configuration for anonymous sign-in and exchange.
+
+## Related
+
+- ADR-0007 — identity model implemented here; `login_tokens` is intentionally not created
+- ADR-0003 — receipt split semantics protected by membership authorization
+- ADR-0004 — settlements recorded against trip members
+- ADR-0005 — extracted candidates require review by an identified member
