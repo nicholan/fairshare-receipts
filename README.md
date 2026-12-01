@@ -2,7 +2,7 @@
 
 Collaborative receipt splitting for groups: photograph a receipt, extract the line items, let everyone claim what they had, and simplify the trip's debts into fewer transfers.
 
-**Status:** ongoing hobby project · Phase 1 (money and splitting domain) complete · Phase 2 (database, API, identity) in progress · last verified 2026-11-26
+**Status:** ongoing hobby project · Phase 1 (money and splitting domain) complete · Phase 2 (database, API, identity) in progress · last verified 2026-12-01
 
 ## Product goal
 
@@ -28,7 +28,7 @@ FairShare Receipts is a hobby project. I am building it to learn AI engineering 
 
 ## Status
 
-Verified on 2026-11-26 by running `bun run lint`, `bun run typecheck`, and `bun run test`.
+Verified on 2026-12-01 by running `bun run lint`, `bun run typecheck`, and `bun run test`.
 
 | Area                                     | State               | Notes                                                                        |
 | ---------------------------------------- | ------------------- | ---------------------------------------------------------------------------- |
@@ -96,7 +96,7 @@ AI tools write code in this repository. The architecture, trade-offs, review, an
 
 ## Getting started
 
-Requires [Bun](https://bun.sh).
+Requires [Bun](https://bun.sh) and Node.js 22.13 or newer (the Expo 58 minimum; verified on Node 26.14.0).
 
 ```bash
 bun install
@@ -108,6 +108,8 @@ bun run test       # 68 bun:test cases in packages/shared
 cd apps/api && bun run dev        # local Worker on Wrangler
 cd apps/mobile && bun run start   # Expo dev server
 ```
+
+Start the mobile app once before typechecking a fresh checkout: Expo generates the gitignored `apps/mobile/expo-env.d.ts`, which the mobile TypeScript project needs.
 
 Apply migrations to local D1 from `apps/api`:
 
