@@ -34,7 +34,7 @@ The database schema is deliberately identity-agnostic (`trip_members` are opaque
 ### Passwordless sign-in
 
 - Supported methods: OAuth / OIDC social login and email magic links. There is no password credential, password reset, or password storage.
-- Initial social providers: Google and Apple. Sign in with Apple is required for App Store distribution when other third-party social logins are offered; verify the current App Store Review Guidelines (4.8) before shipping. The identity table is provider-generic, so more providers can be added without a schema change.
+- Initial social providers: Google and GitHub. Sign in with Apple is deferred until App Store distribution; if other third-party social logins are offered on iOS, App Store Review Guideline 4.8 may require it, so verify before shipping. The identity table is provider-generic, so more providers can be added without a schema change.
 - OAuth uses the authorization-code flow with PKCE, `state`, and `nonce`. The server validates issuer, audience, signature, and expiry. Client secrets and provider keys stay server-side.
 - Magic links are single-use, short-lived, stored only as hashes, invalidated on use, and rate-limited per email and IP. Responses never reveal whether an account exists. A magic-link token is exchanged server-side for a session; it is not a long-lived credential in a URL.
 
@@ -61,7 +61,7 @@ The database schema is deliberately identity-agnostic (`trip_members` are opaque
 
 - `principals` — `id`, `kind` (`guest` | `account`), `created_at`.
 - `accounts` — 1:1 with an account principal: nullable `email`, `email_verified_at`, timestamps.
-- `guests` — 1:1 with a guest principal: timestamps.
+- `guests` — **dropped 2026-12-02**; `principals.kind` is authoritative and migration `0002` removes the table.
 - `auth_identities` — `principal_id`, `provider`, `subject`, nullable email; unique `(provider, subject)`.
 - `sessions` — `principal_id`, unique `token_hash`, `created_at`, `expires_at`, `last_seen_at`, `revoked_at`.
 - `login_tokens` — **superseded by ADR-0008**: Supabase owns magic-link token generation and storage, so this table is not created.
@@ -86,7 +86,7 @@ Costs and follow-ups:
 
 - Six identity tables / relations plus a migration; every protected endpoint gains a session lookup and a membership check.
 - Magic links need a transactional email provider and deliverability work (SPF / DKIM / DMARC, abuse handling, cost).
-- Social login needs OAuth client registration for Google and Apple, deep link / universal link configuration, and App Store review evidence for Sign in with Apple.
+- Social login needs OAuth client registration for Google and GitHub, deep link / universal link configuration, and (before App Store distribution) Sign in with Apple review evidence.
 - Web cookie sessions require a same-site origin strategy or credentialed CORS; native flows require secure storage and app-link handling.
 - Guest-to-account merge conflicts need a concrete UX.
 - Self-hosted auth is security-critical and must use vetted libraries and patterns; the implementation choice is recorded separately.
@@ -109,17 +109,19 @@ Items marked **Resolved 2026-12-02** are settled by the amendment below; the res
 - **Resolved 2026-12-02:** web / API origin topology and cookie scope — see the amendment.
 - Guest merge UX for existing accounts and conflict resolution.
 - **Resolved 2026-12-02:** account deletion, guest data retention, and settlement / membership history — see the amendment.
-- Additional social providers beyond Google and Apple.
+- Additional social providers beyond Google, GitHub, and email.
 - **Resolved 2026-12-02:** join-code rotation, revocation, and rate-limit policy — see the amendment.
 
 ## 2026-12-02 amendment — MVP implementation decisions
 
 These decisions refine the model above; the rest of this ADR still applies.
 
-- **Web/API topology.** The web client and API are same-site subdomains (`app.<domain>` and `api.<domain>`). The local session cookie is `__Host-fairshare_session` with `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, and a `Max-Age` matching the absolute session lifetime; the idle window is enforced server-side. Cross-site hosting is not supported.
+- **Web/API topology.** The web client and API are same-site subdomains (`app.<domain>` and `api.<domain>`). The local session cookie is `__Host-fairshare_session` with `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, and a `Max-Age` matching the absolute session lifetime; the idle window is enforced server-side. Cross-site hosting is not supported. The registrable domain is deferred; `app.<domain>` and `api.<domain>` are placeholders, and origins, redirect URLs, and cookie settings stay in configuration.
 - **Sessions.** Local sessions have a 30-day idle timeout and a 90-day absolute lifetime, at most 10 active sessions per principal, rotation on exchange and privilege change, `last_seen_at` updated at most once per 24 hours, and scheduled cleanup of expired and revoked rows. Re-authentication is required before account deletion.
 - **Lifecycle.** Account deletion revokes every local session, deletes the Supabase auth user, tombstones the identity for 30 days, deletes the account email, anonymizes the trip member display name, and retains pseudonymous claims and settlements with a documented retention basis. A principal without financial references is hard-deleted after the 30-day grace period. Guests with no memberships are cleaned up after 90 days of inactivity; guests with financial history are never deleted.
 - **Join codes.** Join codes remain six characters from the unambiguous alphabet, expire after 30 days, can be rotated by the host, and are protected by a global per-code failure limit plus a per-IP attempt limit. Codes stay plaintext for re-display in the MVP.
+- **Providers.** MVP sign-in is email magic link, Google, and GitHub. Sign in with Apple is deferred until App Store distribution; verify App Store Review Guideline 4.8 before shipping.
+- **Data model.** The separate `guests` table is dropped; `principals.kind` is authoritative. Migration `0002` removes the table.
 
 ## Related
 

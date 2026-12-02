@@ -51,13 +51,6 @@ export const accounts = sqliteTable("accounts", {
 	updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
-export const guests = sqliteTable("guests", {
-	principalId: text("principal_id")
-		.primaryKey()
-		.references(() => principals.id, { onDelete: "cascade" }),
-	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-});
-
 export const authIdentities = sqliteTable(
 	"auth_identities",
 	{
@@ -319,9 +312,6 @@ export type NewPrincipal = typeof principals.$inferInsert;
 
 export type Account = typeof accounts.$inferSelect;
 export type NewAccount = typeof accounts.$inferInsert;
-
-export type Guest = typeof guests.$inferSelect;
-export type NewGuest = typeof guests.$inferInsert;
 
 export type AuthIdentity = typeof authIdentities.$inferSelect;
 export type NewAuthIdentity = typeof authIdentities.$inferInsert;

@@ -5,7 +5,7 @@
 
 ## Context
 
-ADR-0007 decided the identity model: anonymous guest or account principals, optional passwordless accounts (Google / Apple OAuth and email magic links), local server-side sessions, and membership-scoped authorization. This ADR chooses how those flows are implemented.
+ADR-0007 decided the identity model: anonymous guest or account principals, optional passwordless accounts (Google / GitHub OAuth and email magic links), local server-side sessions, and membership-scoped authorization. This ADR chooses how those flows are implemented.
 
 Research on 2026-12-01 found:
 
@@ -62,7 +62,7 @@ Implement ADR-0007's logical model in migration `0001`:
 
 - `principals` — `id`, `kind` (`guest` | `account`), `created_at`.
 - `accounts` — 1:1 with an account principal: nullable `email`, `email_verified_at`, timestamps.
-- `guests` — 1:1 with a guest principal: timestamps.
+- `guests` — **dropped 2026-12-02**; `principals.kind` is authoritative and migration `0002` removes the table.
 - `auth_identities` — `principal_id`, `provider` (`supabase`), `subject`, nullable email; unique `(provider, subject)`.
 - `sessions` — `principal_id`, unique `token_hash`, `created_at`, `expires_at`, `last_seen_at`, `revoked_at`.
 - `trip_members` — add `principal_id`.
@@ -81,10 +81,10 @@ There is no production data; the migration can rebuild local-only tables if need
 
 ### 9. Configuration and secrets
 
-- Supabase project: enable anonymous sign-ins, Google, Apple, and email; configure redirect URLs for the web origin and the app scheme; enable CAPTCHA for anonymous sign-in where practical.
+- Supabase project: enable anonymous sign-ins, Google, GitHub, and email; configure redirect URLs for the web origin and the app scheme; enable CAPTCHA for anonymous sign-in where practical. Sign in with Apple is deferred until App Store distribution.
 - Client environment: Supabase project URL and publishable key. API environment: Supabase project URL / JWKS; no secret key is required for verification.
 - Secrets live in Wrangler secrets and `.dev.vars`; committed examples contain placeholders only. Never commit provider keys or tokens.
-- App Store distribution requires Sign in with Apple to be configured and verified.
+- Before App Store distribution, add and verify Sign in with Apple; Guideline 4.8 may require it when other third-party social logins are offered.
 
 ### 10. Authorization
 
@@ -116,13 +116,13 @@ Costs and risks:
 
 ### Phase 0 — Spike
 
-- Create a development Supabase project; enable anonymous sign-ins, Google, Apple, and email.
+- Create a development Supabase project; enable anonymous sign-ins, Google, GitHub, and email (Apple deferred).
 - Verify that linking an anonymous user to email or OAuth preserves `sub`; capture the exact JWKS URL and JWT claims (`iss`, `aud`, `is_anonymous`).
 - Verify `@supabase/supabase-js`, OAuth, and magic links on Expo SDK 58; decide how Supabase tokens are stored on native.
 
 ### Phase 1 — Identity migration
 
-- Add `principals`, `accounts`, `guests`, `auth_identities`, and `sessions`; add `trip_members.principal_id`.
+- Add `principals`, `accounts`, `auth_identities`, and `sessions`; add `trip_members.principal_id`. The original plan's `guests` table was dropped in migration `0002` (2026-12-02 amendment).
 - Generate migration `0001` with drizzle-kit and apply it to local D1.
 
 ### Phase 2 — API authentication
@@ -174,11 +174,12 @@ Items marked **Resolved 2026-12-02** are settled by the amendment below; the res
 
 These decisions apply to the migration and implementation. Supabase anonymous sign-in remains the MVP path; the local-first guest alternative is not adopted.
 
-- **Topology and cookie.** Web and API are same-site subdomains (`app.<domain>` and `api.<domain>`). The local session cookie is `__Host-fairshare_session` with `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, and a `Max-Age` matching the 90-day absolute lifetime; the 30-day idle window is enforced server-side. Cross-site hosting is not supported.
+- **Topology and cookie.** Web and API are same-site subdomains (`app.<domain>` and `api.<domain>`). The local session cookie is `__Host-fairshare_session` with `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, and a `Max-Age` matching the 90-day absolute lifetime; the 30-day idle window is enforced server-side. Cross-site hosting is not supported. The registrable domain is deferred; `app.<domain>` and `api.<domain>` are placeholders, and origins, redirect URLs, and cookie settings stay in configuration.
 - **Sessions.** 30-day idle / 90-day absolute, at most 10 active sessions per principal, rotation on exchange and privilege change, `last_seen_at` updated at most once per 24 hours, and scheduled cleanup of expired and revoked rows. Store the Supabase `session_id` claim for exchange idempotency if Phase 0 confirms it is stable across refresh; otherwise use a client-generated device id and cap sessions.
 - **Lifecycle.** Account deletion revokes every local session, deletes the Supabase auth user via the admin API, tombstones the identity for 30 days, deletes the account email, anonymizes the trip member display name, and retains pseudonymous claims and settlements with a documented retention basis. A principal without financial references is hard-deleted after the 30-day grace period. Guests with no memberships are cleaned up after 90 days of inactivity; guests with financial history are never deleted. Settlement member foreign keys must not cascade.
 - **Join codes.** Six characters from the unambiguous alphabet, 30-day expiry, host rotation, a global per-code failure limit, and a per-IP attempt limit. Codes stay plaintext for re-display in the MVP.
-- **Migration.** Identity tables and the `trip_members.principal_id` link are added in migration `0001`, including a backfill for existing local rows. The `guests` table remains part of the model for now; its redundancy is still open.
+- **Providers.** MVP sign-in is email magic link, Google, and GitHub; Sign in with Apple is deferred until App Store distribution.
+- **Migration.** Identity tables and the `trip_members.principal_id` link are added in migration `0001`, including a backfill for existing local rows. The redundant `guests` table is dropped in migration `0002`; `principals.kind` is authoritative.
 
 ## Related
 
