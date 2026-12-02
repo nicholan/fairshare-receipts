@@ -2,9 +2,12 @@
 # restrict it with `chmod 600 .dev.vars`.
 
 # Supabase project (project ref is not a secret; the secret key is).
+# Token verification needs only the URL + JWKS; no secret key is required.
 SUPABASE_URL=https://your-project-ref.supabase.co
 SUPABASE_JWKS_URL=https://your-project-ref.supabase.co/auth/v1/.well-known/jwks.json
+# Reserved for a future server-side admin job (for example anonymous cleanup).
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-or-secret-key
+# Comma-separated browser origins allowed for CORS and cookie-origin checks.
 WEB_ORIGIN=http://localhost:8081
 
 # Extraction provider (not implemented yet)

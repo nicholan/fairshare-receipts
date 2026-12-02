@@ -1,7 +1,7 @@
 # ADR-0008 — Supabase Auth as credential verifier with local D1 sessions
 
 - **Date:** 2026-12-01
-- **Status:** Accepted; Phase 0 spike and implementation pending. Amended 2026-12-02 (topology, sessions, lifecycle, join codes).
+- **Status:** Accepted; Phase 0 verified and Phase 2 (API authentication) implemented 2026-12-02. Client authentication is next. Amended 2026-12-02 (topology, sessions, lifecycle, join codes).
 
 ## Context
 
@@ -127,6 +127,8 @@ Costs and risks:
 
 ### Phase 2 — API authentication
 
+**Implemented 2026-12-02** — see the implementation notes below.
+
 - Add the Supabase JWT verifier (`jose` + JWKS), `/auth/exchange`, local session issuance, `/auth/logout`, and session middleware.
 - Add membership-authorization helpers and rate limits for exchange and anonymous flows.
 - Unit-test JWT validation, session hashing/expiry/revocation, guest upgrade, and merge rules.
@@ -148,6 +150,17 @@ Costs and risks:
 ### Phase 6 — Lifecycle
 
 - Add anonymous-user cleanup, local guest/session cleanup, account deletion rules, and the guest-merge UX.
+
+## 2026-12-02 implementation notes — API authentication (Phase 2)
+
+- **Routes.** `POST /auth/exchange` accepts `{ accessToken, transport }`, where `transport` is explicitly `cookie` or `bearer`. It returns principal and session metadata, a raw token only for bearer transport, and an optional merge result. `GET /auth/session` returns the resolved principal and expiry; `POST /auth/logout` revokes the local session and clears the cookie. Every auth response is `Cache-Control: no-store`.
+- **Verification.** The verifier uses `jose` against the project JWKS, pins ES256, checks issuer, audience `authenticated`, expiry (30 s tolerance), the `role` claim, and requires `sub` and `session_id`. Failure returns one generic `401`. The JWKS resolver is cached per isolate; only `SUPABASE_URL` / `SUPABASE_JWKS_URL` are needed, never a service key.
+- **Principals.** `auth_identities(provider = 'supabase', subject = sub)` maps a Supabase user to one principal. A non-anonymous token upgrades an existing guest in place when `sub` matches. A guest signing in to a different account transfers memberships where the account has none, reports conflicts, and revokes the guest sessions. A tombstoned identity or deleted principal is rejected with `403`.
+- **Sessions.** Hashed local sessions follow the amendment: 30-day idle / 90-day absolute, at most 10 active per principal, `last_seen_at` touched at most once per 24 hours, and rotation on exchange and privilege change. A rotated session never extends the stored absolute expiry, and the cookie `Max-Age` is capped at the session's remaining absolute lifetime.
+- **Transport and CSRF.** Web uses the `__Host-fairshare_session` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no domain). Cookie transport on `/auth/exchange` and every cookie-authenticated mutation (including `/auth/logout`) require an allowed `Origin`; the guard is registered globally. Bearer clients are unaffected. Credentialed CORS is allowlisted from `WEB_ORIGIN` and exposes `Retry-After`. CORS and the origin check are defense in depth, not authorization.
+- **Rate limits.** `/auth/exchange` uses a fixed-window D1 counter (migration `0003` adds `rate_limits`): 30 attempts per five minutes per client IP, keyed by a SHA-256 hash of the IP, returning `429` with `Retry-After`. The raw IP is never stored. The table is disposable; cleanup uses `deleteRateLimitsBefore` and is not scheduled yet.
+- **Email.** The local `accounts.email` is display/contact data, never an authorization input. Supabase access tokens observed in Phase 0 did not expose `email_verified`, so `email_verified_at` stays null until a verification source is chosen. Verified emails may overwrite the stored address; unverified ones do not.
+- **Still open.** Client exchange and secure storage (`apps/mobile`), Send Email Hook / SMTP, CAPTCHA re-enable, Google configuration, guest/expired-session cleanup jobs, account deletion, and join-code attempt limits.
 
 ## Alternatives Considered
 

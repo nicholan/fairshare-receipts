@@ -30,18 +30,18 @@ FairShare Receipts is a hobby project. I am building it to learn AI engineering 
 
 Verified on 2026-12-02 with Bun 1.4.5 and Node 26.14.0 by running `bun run lint`, `bun run typecheck`, and `bun run test`.
 
-| Area                                     | State               | Notes                                                                                                                 |
-| ---------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Money, allocation, splitting, debt logic | Implemented         | `packages/shared/src/{money,allocate,split,debts}.ts`, covered by tests                                               |
-| Shared Valibot contracts                 | Implemented         | Trip, claim, settlement, and provider-neutral receipt-extraction schemas                                              |
-| Test suite                               | Implemented         | 68 `bun:test` cases in `packages/shared`; 7 Vitest cases in `apps/api` against local D1                               |
-| Database schema and migration            | Implemented (local) | Eleven Drizzle tables; `0000_init.sql`, `0001_identity.sql`, and `0002_drop_guests.sql` applied to local D1 only      |
-| Cloudflare bindings                      | Configured          | D1 `DB` and R2 `RECEIPTS`; no read/write code yet                                                                     |
-| API                                      | Minimal             | Hono app with a single `GET /`; no tRPC, auth, or persistence calls                                                   |
-| Mobile app                               | Starter             | Expo Router starter screens; not connected to the API                                                                 |
-| OCR, parser, quality gate, LLM adapters  | Not started         | Contract and reconciliation gate only                                                                                 |
-| Identity and auth                        | Schema implemented  | ADR-0007/0008; identity tables local; Supabase anonymous claims and email conversion verified; auth endpoints pending |
-| Endpoints, deployment                    | Not started         | D1 id is a placeholder; Wrangler not authenticated                                                                    |
+| Area                                     | State               | Notes                                                                                                                    |
+| ---------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Money, allocation, splitting, debt logic | Implemented         | `packages/shared/src/{money,allocate,split,debts}.ts`, covered by tests                                                  |
+| Shared Valibot contracts                 | Implemented         | Trip, claim, settlement, receipt-extraction, auth-session, and API-error schemas                                         |
+| Test suite                               | Implemented         | 76 `bun:test` cases in `packages/shared`; 57 Vitest cases in `apps/api` against local D1                                 |
+| Database schema and migration            | Implemented (local) | Twelve Drizzle tables; `0000`–`0003` migrations applied to local D1 only                                                 |
+| Cloudflare bindings                      | Configured          | D1 `DB` used by the auth layer; R2 `RECEIPTS` has no read/write code yet                                                 |
+| API                                      | Implemented (auth)  | Hono auth endpoints (`exchange`, `session`, `logout`) plus `GET /`; JWKS verification, local sessions, CORS, rate limits |
+| Mobile app                               | Starter             | Expo Router starter screens; not connected to the API                                                                    |
+| OCR, parser, quality gate, LLM adapters  | Not started         | Contract and reconciliation gate only                                                                                    |
+| Identity and auth                        | Implemented (API)   | ADR-0007/0008; guest/account principals, hashed local sessions, guest upgrade and merge; client auth pending             |
+| Domain endpoints, deployment             | Partial             | Auth endpoints exist; trip/receipt endpoints and tRPC pending; D1 id is a placeholder; Wrangler not authenticated        |
 
 ## Tech stack
 
@@ -52,7 +52,7 @@ Verified on 2026-12-02 with Bun 1.4.5 and Node 26.14.0 by running `bun run lint`
 | Mobile         | Expo SDK 58, React Native 0.88, Expo Router                                                    |
 | API            | Hono 4 on Cloudflare Workers, Wrangler 4                                                       |
 | Database       | Cloudflare D1 with Drizzle ORM and drizzle-kit migrations                                      |
-| Authentication | Supabase Auth (credential verification) + local D1 sessions (planned)                          |
+| Authentication | Supabase Auth (credential verification) + local D1 sessions (API layer implemented)            |
 | Object storage | Cloudflare R2 (binding only)                                                                   |
 | Validation     | Valibot contracts in `packages/shared`                                                         |
 | Quality        | Biome 2 (lint and format), `bun:test`, Vitest with `@cloudflare/vitest-plugin`, `tsc --noEmit` |
@@ -66,6 +66,7 @@ Verified on 2026-12-02 with Bun 1.4.5 and Node 26.14.0 by running `bun run lint`
 - **Debt simplification is stated honestly.** Greedy max-creditor/max-debtor matching, bounded at n−1 transfers and explicitly not marketed as minimal, with tests for conservation of value and balanced net positions ([ADR-0004](docs/decisions/0004-debt-simplification.md)).
 - **Extraction has one contract and no automatic trust.** OCR and LLM output are candidate data that must pass the same Valibot contract and an arithmetic reconciliation gate before a human reviews it ([ADR-0005](docs/decisions/0005-receipt-extraction-contract.md)).
 - **Anonymous first, accounts optional.** Guests are first-class principals; creating an account upgrades the same principal in place, and sign-in is passwordless (email magic link, Google, or GitHub; Apple deferred until App Store distribution). Supabase Auth verifies credentials, but our D1 sessions and membership checks stay authoritative ([ADR-0007](docs/decisions/0007-anonymous-first-identity.md), [ADR-0008](docs/decisions/0008-supabase-auth-local-sessions.md)).
+- **Sessions are ours.** A Supabase access token is exchanged once for a 256-bit local session whose SHA-256 hash is all D1 stores. Web uses a `__Host-` HttpOnly cookie with an Origin check on mutations; native uses a bearer token. `/auth/exchange` is rate-limited in D1, and membership authorization is checked per trip, not inferred from authentication.
 
 ## How AI is used — and kept honest
 
@@ -106,7 +107,7 @@ bun install
 
 bun run lint       # Biome
 bun run typecheck  # tsc --noEmit in all four workspaces
-bun run test       # 68 shared bun:test cases + 7 API Vitest cases (local D1)
+bun run test       # 76 shared bun:test cases + 57 API Vitest cases (local D1)
 
 cd apps/api && bun run dev        # local Worker on Wrangler
 cd apps/mobile && bun run start   # Expo dev server
@@ -120,16 +121,18 @@ Apply migrations to local D1 from `apps/api`:
 bunx wrangler d1 migrations apply fairshare-db --local
 ```
 
+Copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars` (git-ignored, `chmod 600`) and fill in the Supabase project URL + JWKS URL and the local web origin. Do not commit real keys; token verification does not need a Supabase secret key.
+
 Deployment is not set up: `apps/api/wrangler.jsonc` still contains a placeholder D1 `database_id`, and Wrangler is not authenticated.
 
 ## Next up
 
-1. Finish the ADR-0008 Phase 0 spike: Expo SDK 58 flows, re-enable CAPTCHA, and add Google.
-2. Build the identity query layer and API auth: JWT verifier, `/auth/exchange`, `/auth/logout`, session middleware, and membership helpers.
-3. Add client auth: anonymous sign-in, Google/GitHub, magic link, exchange, and session storage in `apps/mobile`.
-4. Build the Drizzle query layer, then tRPC endpoints for trips and receipts.
-5. Wire the mobile join-by-code flow to the API and smoke-test Metro bundling.
-6. Implement OCR → parser → quality gate → vision-LLM escalation with a labeled receipt corpus and an evaluation harness.
+1. Add client auth: anonymous sign-in, Google/GitHub, magic link, exchange, and session storage in `apps/mobile`.
+2. Finish the ADR-0008 Phase 0 spike: Expo SDK 58 flows and native token storage, re-enable CAPTCHA, and add Google.
+3. Build the Drizzle query layer for trips, then tRPC endpoints for trips and receipts behind the session middleware.
+4. Wire the mobile join-by-code flow to the API and smoke-test Metro bundling.
+5. Implement OCR → parser → quality gate → vision-LLM escalation with a labeled receipt corpus and an evaluation harness.
+6. Add session/rate-limit cleanup, account deletion, and join-code attempt limits.
 7. Create remote D1 and R2 resources and set up deployment.
 
 ## Documentation
