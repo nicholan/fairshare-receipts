@@ -1,7 +1,12 @@
-# Local secrets for `wrangler dev`. Copy to .dev.vars (git-ignored).
+# Local secrets for `wrangler dev`. Copy to .dev.vars (git-ignored) and
+# restrict it with `chmod 600 .dev.vars`.
 
-# Which extractor the API uses: workers-ai | openai
-EXTRACTION_PROVIDER=workers-ai
+# Supabase project (project ref is not a secret; the secret key is).
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_JWKS_URL=https://your-project-ref.supabase.co/auth/v1/.well-known/jwks.json
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-or-secret-key
+WEB_ORIGIN=http://localhost:8081
 
-# Only required when EXTRACTION_PROVIDER=openai
-# OPENAI_API_KEY=sk-...
+# Extraction provider (not implemented yet)
+# EXTRACTION_PROVIDER=workers-ai
+# OPENAI_API_KEY=...
