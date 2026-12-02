@@ -40,7 +40,7 @@ Verified on 2026-12-02 with Bun 1.4.5 and Node 26.14.0 by running `bun run lint`
 | API                                      | Minimal             | Hono app with a single `GET /`; no tRPC, auth, or persistence calls                                              |
 | Mobile app                               | Starter             | Expo Router starter screens; not connected to the API                                                            |
 | OCR, parser, quality gate, LLM adapters  | Not started         | Contract and reconciliation gate only                                                                            |
-| Identity and auth                        | Schema implemented  | ADR-0007/0008; identity tables local; Supabase dev project created; auth endpoints pending                       |
+| Identity and auth                        | Schema implemented  | ADR-0007/0008; identity tables local; Supabase anonymous claims verified; auth endpoints pending                 |
 | Endpoints, deployment                    | Not started         | D1 id is a placeholder; Wrangler not authenticated                                                               |
 
 ## Tech stack
@@ -124,7 +124,7 @@ Deployment is not set up: `apps/api/wrangler.jsonc` still contains a placeholder
 
 ## Next up
 
-1. Finish the ADR-0008 Phase 0 spike: verify anonymous token claims, `sub` stability through email linking, `session_id` stability, Expo SDK 58 flows, and add Google.
+1. Finish the ADR-0008 Phase 0 spike: verify `sub` stability through email linking, Expo SDK 58 flows, re-enable CAPTCHA, and add Google.
 2. Build the identity query layer and API auth: JWT verifier, `/auth/exchange`, `/auth/logout`, session middleware, and membership helpers.
 3. Add client auth: anonymous sign-in, Google/GitHub, magic link, exchange, and session storage in `apps/mobile`.
 4. Build the Drizzle query layer, then tRPC endpoints for trips and receipts.
