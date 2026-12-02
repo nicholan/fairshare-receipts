@@ -113,6 +113,26 @@ export const sessions = sqliteTable(
 );
 
 /**
+ * Durable fixed-window counters for abuse-prone endpoints (ADR-0008).
+ *
+ * `key` is a hash of the rate-limit scope and caller identifier, so raw IP
+ * addresses are never stored. Rows are disposable and may be deleted once the
+ * window has passed; sessions and identity rows are authoritative.
+ */
+export const rateLimits = sqliteTable(
+	"rate_limits",
+	{
+		key: text("key").primaryKey(),
+		windowStart: integer("window_start", { mode: "timestamp_ms" }).notNull(),
+		count: integer("count").notNull(),
+	},
+	(table) => [
+		index("rate_limits_window_start_idx").on(table.windowStart),
+		check("rate_limits_count_positive", sql`${table.count} > 0`),
+	],
+);
+
+/**
  * Audit and idempotency record for guest → account membership transfer. The
  * composite primary key makes a retried exchange a no-op instead of duplicating
  * memberships.
@@ -318,6 +338,9 @@ export type NewAuthIdentity = typeof authIdentities.$inferInsert;
 
 export type Session = typeof sessions.$inferSelect;
 export type NewSession = typeof sessions.$inferInsert;
+
+export type RateLimit = typeof rateLimits.$inferSelect;
+export type NewRateLimit = typeof rateLimits.$inferInsert;
 
 export type PrincipalMerge = typeof principalMerges.$inferSelect;
 export type NewPrincipalMerge = typeof principalMerges.$inferInsert;

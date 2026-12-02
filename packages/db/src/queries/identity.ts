@@ -1,8 +1,20 @@
-import { and, count, eq, gt, isNotNull, isNull, lte, or } from "drizzle-orm";
+import {
+	and,
+	count,
+	desc,
+	eq,
+	gt,
+	inArray,
+	isNotNull,
+	isNull,
+	lte,
+	or,
+} from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 
 import type * as schema from "../schema";
 import {
+	type Account,
 	type AuthIdentity,
 	accounts,
 	authIdentities,
@@ -52,6 +64,18 @@ export async function getPrincipal(
 		.where(eq(principals.id, principalId))
 		.limit(1);
 	return principal ?? null;
+}
+
+export async function getAccount(
+	db: Database,
+	principalId: string,
+): Promise<Account | null> {
+	const [account] = await db
+		.select()
+		.from(accounts)
+		.where(eq(accounts.principalId, principalId))
+		.limit(1);
+	return account ?? null;
 }
 
 /** Returns tombstoned identities too; callers must reject deleted rows. */
@@ -160,6 +184,43 @@ export async function upgradeGuestToAccount(
 	return upgraded;
 }
 
+/**
+ * Keeps the local account and identity email in step with the credential
+ * provider. `emailVerifiedAt` is null when the provider did not assert
+ * verification; callers decide whether an unverified address may be stored.
+ */
+export async function syncAccountContact(
+	db: Database,
+	input: {
+		readonly principalId: string;
+		readonly provider: string;
+		readonly subject: string;
+		readonly email: string;
+		readonly emailVerifiedAt: Date | null;
+		readonly now: Date;
+	},
+): Promise<void> {
+	await db.batch([
+		db
+			.update(accounts)
+			.set({
+				email: input.email,
+				emailVerifiedAt: input.emailVerifiedAt,
+				updatedAt: input.now,
+			})
+			.where(eq(accounts.principalId, input.principalId)),
+		db
+			.update(authIdentities)
+			.set({ email: input.email })
+			.where(
+				and(
+					eq(authIdentities.provider, input.provider),
+					eq(authIdentities.subject, input.subject),
+				),
+			),
+	]);
+}
+
 export async function attachIdentity(
 	db: Database,
 	input: {
@@ -233,12 +294,20 @@ export async function upsertSession(
 			.limit(1);
 
 		if (existing !== undefined) {
+			// Rotation never extends the hard lifetime cap, even if the caller
+			// passes a longer idle expiry.
+			const expiresAt = new Date(
+				Math.min(
+					input.expiresAt.getTime(),
+					existing.absoluteExpiresAt.getTime(),
+				),
+			);
 			const [rotated] = await db
 				.update(sessions)
 				.set({
 					tokenHash: input.tokenHash,
 					lastSeenAt: input.lastSeenAt,
-					expiresAt: input.expiresAt,
+					expiresAt,
 				})
 				.where(eq(sessions.id, existing.id))
 				.returning();
@@ -282,6 +351,10 @@ export async function findSessionByTokenHash(
 	return row ?? null;
 }
 
+/**
+ * Slides the idle expiry and records activity. Refuses to touch a revoked
+ * session so a concurrent logout cannot be undone by an in-flight request.
+ */
 export async function touchSession(
 	db: Database,
 	input: {
@@ -296,7 +369,7 @@ export async function touchSession(
 			lastSeenAt: input.lastSeenAt,
 			expiresAt: input.expiresAt,
 		})
-		.where(eq(sessions.id, input.sessionId))
+		.where(and(eq(sessions.id, input.sessionId), isNull(sessions.revokedAt)))
 		.returning({ id: sessions.id });
 	return updated.length > 0;
 }
@@ -346,6 +419,57 @@ export async function countActiveSessions(
 			),
 		);
 	return row?.value ?? 0;
+}
+
+/** Bounds how many session rows one prune call examines. */
+const SESSION_PRUNE_SCAN_LIMIT = 100;
+
+/**
+ * Revokes active sessions beyond the newest `keep` for a principal (ADR-0007's
+ * per-principal device cap). Ordering is deterministic: most recently seen
+ * first, then newest, then id. The most recent session always survives.
+ */
+export async function revokeSessionsBeyondLimit(
+	db: Database,
+	input: {
+		readonly principalId: string;
+		readonly keep: number;
+		readonly now: Date;
+	},
+): Promise<string[]> {
+	if (!Number.isInteger(input.keep) || input.keep < 1) {
+		throw new Error("keep must be a positive integer");
+	}
+
+	const active = await db
+		.select({ id: sessions.id })
+		.from(sessions)
+		.where(
+			and(
+				eq(sessions.principalId, input.principalId),
+				isNull(sessions.revokedAt),
+				gt(sessions.expiresAt, input.now),
+				gt(sessions.absoluteExpiresAt, input.now),
+			),
+		)
+		.orderBy(
+			desc(sessions.lastSeenAt),
+			desc(sessions.createdAt),
+			desc(sessions.id),
+		)
+		.limit(SESSION_PRUNE_SCAN_LIMIT);
+
+	const excessIds = active.slice(input.keep).map((row) => row.id);
+	if (excessIds.length === 0) {
+		return [];
+	}
+
+	const revoked = await db
+		.update(sessions)
+		.set({ revokedAt: input.now })
+		.where(and(inArray(sessions.id, excessIds), isNull(sessions.revokedAt)))
+		.returning({ id: sessions.id });
+	return revoked.map((row) => row.id);
 }
 
 /**
