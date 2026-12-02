@@ -28,7 +28,7 @@ FairShare Receipts is a hobby project. I am building it to learn AI engineering 
 
 ## Status
 
-Verified on 2026-12-02 by running `bun run lint`, `bun run typecheck`, and `bun run test`.
+Verified on 2026-12-02 with Bun 1.4.5 and Node 26.14.0 by running `bun run lint`, `bun run typecheck`, and `bun run test`.
 
 | Area                                     | State               | Notes                                                                                                            |
 | ---------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -48,7 +48,7 @@ Verified on 2026-12-02 by running `bun run lint`, `bun run typecheck`, and `bun 
 | Layer          | Technology                                                                                     |
 | -------------- | ---------------------------------------------------------------------------------------------- |
 | Language       | TypeScript with strict settings across all workspaces                                          |
-| Monorepo       | Bun workspaces (four workspaces) with root lint, format, test, typecheck                       |
+| Monorepo       | Bun 1.4.5 workspaces (four workspaces) with root lint, format, test, typecheck                 |
 | Mobile         | Expo SDK 58, React Native 0.88, Expo Router                                                    |
 | API            | Hono 4 on Cloudflare Workers, Wrangler 4                                                       |
 | Database       | Cloudflare D1 with Drizzle ORM and drizzle-kit migrations                                      |
@@ -99,7 +99,7 @@ AI tools write code in this repository. The architecture, trade-offs, review, an
 
 ## Getting started
 
-Requires [Bun](https://bun.sh) and Node.js 22.13 or newer (the Expo 58 minimum; verified on Node 26.14.0).
+Requires [Bun](https://bun.sh) 1.4.5 or newer and Node.js 22.13 or newer (the Expo 58 minimum; verified with Bun 1.4.5 and Node 26.14.0). Older Bun versions write only the binary `bun.lockb` and cannot update this repository's text `bun.lock`.
 
 ```bash
 bun install
