@@ -1,0 +1,119 @@
+import { describe, expect, test } from "bun:test";
+import * as v from "valibot";
+
+import {
+	apiErrorSchema,
+	authExchangeInputSchema,
+	authExchangeResponseSchema,
+	authSessionResponseSchema,
+} from "./index";
+
+describe("authExchangeInputSchema", () => {
+	test("accepts a token with an explicit transport", () => {
+		const input = {
+			accessToken: "x".repeat(40),
+			transport: "cookie",
+		};
+		expect(v.safeParse(authExchangeInputSchema, input).success).toBe(true);
+	});
+
+	test("rejects a missing or unknown transport", () => {
+		const token = "x".repeat(40);
+		expect(
+			v.safeParse(authExchangeInputSchema, { accessToken: token }).success,
+		).toBe(false);
+		expect(
+			v.safeParse(authExchangeInputSchema, {
+				accessToken: token,
+				transport: "localStorage",
+			}).success,
+		).toBe(false);
+	});
+
+	test("rejects an empty or oversized token", () => {
+		expect(
+			v.safeParse(authExchangeInputSchema, {
+				accessToken: "",
+				transport: "bearer",
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(authExchangeInputSchema, {
+				accessToken: "x".repeat(9000),
+				transport: "bearer",
+			}).success,
+		).toBe(false);
+	});
+});
+
+describe("auth response schemas", () => {
+	const session = {
+		expiresAt: "2026-12-02T12:00:00.000Z",
+		absoluteExpiresAt: "2027-03-02T12:00:00.000Z",
+	};
+
+	test("parses a cookie exchange response without a token", () => {
+		const parsed = v.safeParse(authExchangeResponseSchema, {
+			principal: { id: "principal_1", kind: "guest" },
+			session,
+			merge: null,
+		});
+		expect(parsed.success).toBe(true);
+	});
+
+	test("parses a bearer exchange response with a merge result", () => {
+		const parsed = v.safeParse(authExchangeResponseSchema, {
+			principal: { id: "principal_1", kind: "account" },
+			session,
+			token: "session-token",
+			merge: { movedMemberIds: ["member_1"], conflictMemberIds: [] },
+		});
+		expect(parsed.success).toBe(true);
+	});
+
+	test("rejects an unknown principal kind and non-ISO timestamps", () => {
+		expect(
+			v.safeParse(authExchangeResponseSchema, {
+				principal: { id: "principal_1", kind: "admin" },
+				session,
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(authSessionResponseSchema, {
+				principal: { id: "principal_1", kind: "guest" },
+				session: { ...session, expiresAt: "tomorrow" },
+			}).success,
+		).toBe(false);
+	});
+});
+
+describe("apiErrorSchema", () => {
+	test("parses known error codes and an optional retry hint", () => {
+		expect(
+			v.safeParse(apiErrorSchema, {
+				error: {
+					code: "rate_limited",
+					message: "Too many attempts",
+					retryAfterSeconds: 30,
+				},
+			}).success,
+		).toBe(true);
+	});
+
+	test("rejects unknown codes and non-positive retry hints", () => {
+		expect(
+			v.safeParse(apiErrorSchema, {
+				error: { code: "teapot", message: "Nope" },
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(apiErrorSchema, {
+				error: {
+					code: "rate_limited",
+					message: "Too many attempts",
+					retryAfterSeconds: 0,
+				},
+			}).success,
+		).toBe(false);
+	});
+});
