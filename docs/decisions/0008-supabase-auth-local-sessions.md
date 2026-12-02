@@ -161,7 +161,7 @@ Costs and risks:
 
 Items marked **Resolved 2026-12-02** are settled by the amendment below; the rest remain open.
 
-- Does anonymous-to-account linking preserve `sub`? Confirm in Phase 0; if not, define the membership-transfer fallback.
+- Does anonymous-to-account linking preserve `sub`? **Resolved 2026-12-02:** verified with `updateUser({ email })`; the update response and user endpoint retained the original `sub`, and the confirmed user became non-anonymous. Keep the membership-transfer fallback only for a future provider change.
 - Native Supabase token storage: AsyncStorage adapter versus SecureStore, including JWT size limits.
 - Send Email Hook to Resend versus custom SMTP; Postmark as an alternative.
 - **Resolved 2026-12-02:** local session durations, sliding refresh, and rotation cadence — see the amendment.
