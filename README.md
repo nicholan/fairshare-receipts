@@ -34,7 +34,7 @@ Verified on 2026-12-02 by running `bun run lint`, `bun run typecheck`, and `bun 
 | ---------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Money, allocation, splitting, debt logic | Implemented         | `packages/shared/src/{money,allocate,split,debts}.ts`, covered by tests                                          |
 | Shared Valibot contracts                 | Implemented         | Trip, claim, settlement, and provider-neutral receipt-extraction schemas                                         |
-| Test suite                               | Implemented         | 68 `bun:test` cases in `packages/shared`                                                                         |
+| Test suite                               | Implemented         | 68 `bun:test` cases in `packages/shared`; 7 Vitest cases in `apps/api` against local D1                          |
 | Database schema and migration            | Implemented (local) | Eleven Drizzle tables; `0000_init.sql`, `0001_identity.sql`, and `0002_drop_guests.sql` applied to local D1 only |
 | Cloudflare bindings                      | Configured          | D1 `DB` and R2 `RECEIPTS`; no read/write code yet                                                                |
 | API                                      | Minimal             | Hono app with a single `GET /`; no tRPC, auth, or persistence calls                                              |
@@ -45,18 +45,18 @@ Verified on 2026-12-02 by running `bun run lint`, `bun run typecheck`, and `bun 
 
 ## Tech stack
 
-| Layer          | Technology                                                               |
-| -------------- | ------------------------------------------------------------------------ |
-| Language       | TypeScript with strict settings across all workspaces                    |
-| Monorepo       | Bun workspaces (four workspaces) with root lint, format, test, typecheck |
-| Mobile         | Expo SDK 58, React Native 0.88, Expo Router                              |
-| API            | Hono 4 on Cloudflare Workers, Wrangler 4                                 |
-| Database       | Cloudflare D1 with Drizzle ORM and drizzle-kit migrations                |
-| Authentication | Supabase Auth (credential verification) + local D1 sessions (planned)    |
-| Object storage | Cloudflare R2 (binding only)                                             |
-| Validation     | Valibot contracts in `packages/shared`                                   |
-| Quality        | Biome 2 (lint and format), `bun:test`, `tsc --noEmit`                    |
-| Planned        | tRPC transport, OCR provider, vision-LLM adapter, evaluation harness     |
+| Layer          | Technology                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| Language       | TypeScript with strict settings across all workspaces                                          |
+| Monorepo       | Bun workspaces (four workspaces) with root lint, format, test, typecheck                       |
+| Mobile         | Expo SDK 58, React Native 0.88, Expo Router                                                    |
+| API            | Hono 4 on Cloudflare Workers, Wrangler 4                                                       |
+| Database       | Cloudflare D1 with Drizzle ORM and drizzle-kit migrations                                      |
+| Authentication | Supabase Auth (credential verification) + local D1 sessions (planned)                          |
+| Object storage | Cloudflare R2 (binding only)                                                                   |
+| Validation     | Valibot contracts in `packages/shared`                                                         |
+| Quality        | Biome 2 (lint and format), `bun:test`, Vitest with `@cloudflare/vitest-plugin`, `tsc --noEmit` |
+| Planned        | tRPC transport, OCR provider, vision-LLM adapter, evaluation harness                           |
 
 ## Engineering decisions worth a look
 
@@ -106,7 +106,7 @@ bun install
 
 bun run lint       # Biome
 bun run typecheck  # tsc --noEmit in all four workspaces
-bun run test       # 68 bun:test cases in packages/shared
+bun run test       # 68 shared bun:test cases + 7 API Vitest cases (local D1)
 
 cd apps/api && bun run dev        # local Worker on Wrangler
 cd apps/mobile && bun run start   # Expo dev server

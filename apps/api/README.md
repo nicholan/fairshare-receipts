@@ -10,8 +10,11 @@ Run from `apps/api` with Bun:
 bun run dev         # local Worker on Wrangler
 bun run deploy      # deploy with --minify (requires Wrangler authentication)
 bun run cf-typegen  # regenerate worker-configuration.d.ts
+bun run test        # Vitest in the Workers runtime; local D1 with migrations
 bun run typecheck   # tsc --noEmit
 ```
+
+The Vitest suite uses `@cloudflare/vitest-plugin` and applies `packages/db/drizzle` migrations to an isolated local D1 database. There is no API test runner for mobile or the db package separately.
 
 `wrangler.jsonc` provides two bindings:
 
