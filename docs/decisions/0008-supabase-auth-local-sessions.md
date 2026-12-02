@@ -1,7 +1,7 @@
 # ADR-0008 — Supabase Auth as credential verifier with local D1 sessions
 
 - **Date:** 2026-12-01
-- **Status:** Accepted
+- **Status:** Accepted; Phase 0 spike and implementation pending. Amended 2026-12-02 (topology, sessions, lifecycle, join codes).
 
 ## Context
 
@@ -159,14 +159,26 @@ Costs and risks:
 
 ## Open Questions
 
+Items marked **Resolved 2026-12-02** are settled by the amendment below; the rest remain open.
+
 - Does anonymous-to-account linking preserve `sub`? Confirm in Phase 0; if not, define the membership-transfer fallback.
 - Native Supabase token storage: AsyncStorage adapter versus SecureStore, including JWT size limits.
 - Send Email Hook to Resend versus custom SMTP; Postmark as an alternative.
-- Local session durations, sliding refresh, and rotation cadence.
+- **Resolved 2026-12-02:** local session durations, sliding refresh, and rotation cadence — see the amendment.
 - Guest merge UX, account deletion, and orphaned Supabase anonymous-user cleanup.
 - Supabase local development (Docker stack) versus a hosted development project.
-- Web / API origin topology and cookie scope.
+- **Resolved 2026-12-02:** web / API origin topology and cookie scope — see the amendment.
 - CAPTCHA and rate-limit configuration for anonymous sign-in and exchange.
+
+## 2026-12-02 amendment — MVP implementation decisions
+
+These decisions apply to the migration and implementation. Supabase anonymous sign-in remains the MVP path; the local-first guest alternative is not adopted.
+
+- **Topology and cookie.** Web and API are same-site subdomains (`app.<domain>` and `api.<domain>`). The local session cookie is `__Host-fairshare_session` with `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, and a `Max-Age` matching the 90-day absolute lifetime; the 30-day idle window is enforced server-side. Cross-site hosting is not supported.
+- **Sessions.** 30-day idle / 90-day absolute, at most 10 active sessions per principal, rotation on exchange and privilege change, `last_seen_at` updated at most once per 24 hours, and scheduled cleanup of expired and revoked rows. Store the Supabase `session_id` claim for exchange idempotency if Phase 0 confirms it is stable across refresh; otherwise use a client-generated device id and cap sessions.
+- **Lifecycle.** Account deletion revokes every local session, deletes the Supabase auth user via the admin API, tombstones the identity for 30 days, deletes the account email, anonymizes the trip member display name, and retains pseudonymous claims and settlements with a documented retention basis. A principal without financial references is hard-deleted after the 30-day grace period. Guests with no memberships are cleaned up after 90 days of inactivity; guests with financial history are never deleted. Settlement member foreign keys must not cascade.
+- **Join codes.** Six characters from the unambiguous alphabet, 30-day expiry, host rotation, a global per-code failure limit, and a per-IP attempt limit. Codes stay plaintext for re-display in the MVP.
+- **Migration.** Identity tables and the `trip_members.principal_id` link are added in migration `0001`, including a backfill for existing local rows. The `guests` table remains part of the model for now; its redundancy is still open.
 
 ## Related
 

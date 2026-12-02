@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+	type AnySQLiteColumn,
 	check,
 	index,
 	integer,
@@ -17,10 +18,131 @@ import {
  * The `currency` check is a database-level backstop: shared Valibot schemas
  * reject non-EUR values first, but a bad write must not bypass them.
  *
- * Identity is intentionally not modelled here. A trip member is an opaque
- * participant record; how a device or account authenticates as that member is
- * still an open decision (see docs/architecture.md section 10).
+ * Identity follows ADR-0007 and ADR-0008: every participant is a principal
+ * (guest or account), a Supabase subject maps to a principal through
+ * `auth_identities`, and local hashed sessions are the only credentials the
+ * domain API accepts. `trip_members.principal_id` links a membership to its
+ * owning principal. The column is nullable only so migration `0001` can
+ * backfill existing local rows; every new membership sets it.
  */
+
+export const principals = sqliteTable(
+	"principals",
+	{
+		id: text("id").primaryKey(),
+		kind: text("kind", { enum: ["guest", "account"] }).notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		/** Set when the account is deleted; the row is anonymized before removal. */
+		deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+	},
+	(table) => [
+		check("principals_kind_valid", sql`${table.kind} IN ('guest', 'account')`),
+	],
+);
+
+export const accounts = sqliteTable("accounts", {
+	principalId: text("principal_id")
+		.primaryKey()
+		.references(() => principals.id, { onDelete: "cascade" }),
+	/** Display/contact only; Supabase remains the credential source. */
+	email: text("email"),
+	emailVerifiedAt: integer("email_verified_at", { mode: "timestamp_ms" }),
+	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+export const guests = sqliteTable("guests", {
+	principalId: text("principal_id")
+		.primaryKey()
+		.references(() => principals.id, { onDelete: "cascade" }),
+	createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+export const authIdentities = sqliteTable(
+	"auth_identities",
+	{
+		id: text("id").primaryKey(),
+		principalId: text("principal_id")
+			.notNull()
+			.references(() => principals.id, { onDelete: "cascade" }),
+		provider: text("provider").notNull(),
+		subject: text("subject").notNull(),
+		email: text("email"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		/**
+		 * Tombstone after account deletion. The exchange endpoint must reject an
+		 * identity with a non-null value instead of creating a new principal.
+		 */
+		deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+	},
+	(table) => [
+		uniqueIndex("auth_identities_provider_subject_unique").on(
+			table.provider,
+			table.subject,
+		),
+		index("auth_identities_principal_id_idx").on(table.principalId),
+	],
+);
+
+export const sessions = sqliteTable(
+	"sessions",
+	{
+		id: text("id").primaryKey(),
+		principalId: text("principal_id")
+			.notNull()
+			.references(() => principals.id, { onDelete: "cascade" }),
+		/** SHA-256 of the opaque token; the raw token exists only on the client. */
+		tokenHash: text("token_hash").notNull(),
+		/**
+		 * Supabase auth session id. When Phase 0 confirms it is stable across
+		 * token refresh, it makes `/auth/exchange` idempotent per Supabase session.
+		 */
+		supabaseSessionId: text("supabase_session_id"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
+		/** Idle expiry; extended at most once per day while the session is active. */
+		expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+		/** Hard cap independent of activity. */
+		absoluteExpiresAt: integer("absolute_expires_at", {
+			mode: "timestamp_ms",
+		}).notNull(),
+		revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+	},
+	(table) => [
+		uniqueIndex("sessions_token_hash_unique").on(table.tokenHash),
+		uniqueIndex("sessions_principal_supabase_session_unique").on(
+			table.principalId,
+			table.supabaseSessionId,
+		),
+		index("sessions_principal_id_idx").on(table.principalId),
+		index("sessions_expires_at_idx").on(table.expiresAt),
+	],
+);
+
+/**
+ * Audit and idempotency record for guest → account membership transfer. The
+ * composite primary key makes a retried exchange a no-op instead of duplicating
+ * memberships.
+ */
+export const principalMerges = sqliteTable(
+	"principal_merges",
+	{
+		guestPrincipalId: text("guest_principal_id")
+			.notNull()
+			.references(() => principals.id, { onDelete: "cascade" }),
+		accountPrincipalId: text("account_principal_id")
+			.notNull()
+			.references(() => principals.id, { onDelete: "cascade" }),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.guestPrincipalId, table.accountPrincipalId] }),
+		check(
+			"principal_merges_distinct",
+			sql`${table.guestPrincipalId} <> ${table.accountPrincipalId}`,
+		),
+	],
+);
 
 export const trips = sqliteTable(
 	"trips",
@@ -30,6 +152,17 @@ export const trips = sqliteTable(
 		/** Must match SUPPORTED_CURRENCY_CODE in @fairshare/shared (ADR-0006). */
 		currency: text("currency", { enum: ["EUR"] }).notNull(),
 		joinCode: text("join_code").notNull(),
+		/** Null for rows created before join-code expiry existed. */
+		joinCodeExpiresAt: integer("join_code_expires_at", {
+			mode: "timestamp_ms",
+		}),
+		/** Per-code failure limiter (ADR-0007 2026-12-02 amendment). */
+		joinCodeFailedAttempts: integer("join_code_failed_attempts")
+			.notNull()
+			.default(0),
+		joinCodeLockedUntil: integer("join_code_locked_until", {
+			mode: "timestamp_ms",
+		}),
 		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 	},
 	(table) => [
@@ -45,11 +178,32 @@ export const tripMembers = sqliteTable(
 		tripId: text("trip_id")
 			.notNull()
 			.references(() => trips.id, { onDelete: "cascade" }),
+		/**
+		 * Nullable only for pre-migration rows; the identity migration backfills
+		 * them and the query layer always sets this for new memberships.
+		 */
+		principalId: text("principal_id").references(() => principals.id, {
+			onDelete: "restrict",
+		}),
 		displayName: text("display_name").notNull(),
 		isHost: integer("is_host", { mode: "boolean" }).notNull().default(false),
 		joinedAt: integer("joined_at", { mode: "timestamp_ms" }).notNull(),
+		/** Set when a member leaves or is removed; the row is retained for history. */
+		removedAt: integer("removed_at", { mode: "timestamp_ms" }),
+		/** Set when a guest membership conflicts with an existing account membership. */
+		mergedIntoMemberId: text("merged_into_member_id").references(
+			(): AnySQLiteColumn => tripMembers.id,
+			{ onDelete: "set null" },
+		),
 	},
-	(table) => [index("trip_members_trip_id_idx").on(table.tripId)],
+	(table) => [
+		index("trip_members_trip_id_idx").on(table.tripId),
+		index("trip_members_principal_id_idx").on(table.principalId),
+		uniqueIndex("trip_members_trip_principal_unique").on(
+			table.tripId,
+			table.principalId,
+		),
+	],
 );
 
 export const receipts = sqliteTable(
@@ -137,12 +291,16 @@ export const settlements = sqliteTable(
 		tripId: text("trip_id")
 			.notNull()
 			.references(() => trips.id, { onDelete: "cascade" }),
+		/**
+		 * Member references restrict instead of cascade: settlement history is
+		 * financial history and must not disappear with a member row (ADR-0007).
+		 */
 		fromMemberId: text("from_member_id")
 			.notNull()
-			.references(() => tripMembers.id, { onDelete: "cascade" }),
+			.references(() => tripMembers.id, { onDelete: "restrict" }),
 		toMemberId: text("to_member_id")
 			.notNull()
-			.references(() => tripMembers.id, { onDelete: "cascade" }),
+			.references(() => tripMembers.id, { onDelete: "restrict" }),
 		amountCents: integer("amount_cents").notNull(),
 		recordedAt: integer("recorded_at", { mode: "timestamp_ms" }).notNull(),
 	},
@@ -155,6 +313,24 @@ export const settlements = sqliteTable(
 		),
 	],
 );
+
+export type Principal = typeof principals.$inferSelect;
+export type NewPrincipal = typeof principals.$inferInsert;
+
+export type Account = typeof accounts.$inferSelect;
+export type NewAccount = typeof accounts.$inferInsert;
+
+export type Guest = typeof guests.$inferSelect;
+export type NewGuest = typeof guests.$inferInsert;
+
+export type AuthIdentity = typeof authIdentities.$inferSelect;
+export type NewAuthIdentity = typeof authIdentities.$inferInsert;
+
+export type Session = typeof sessions.$inferSelect;
+export type NewSession = typeof sessions.$inferInsert;
+
+export type PrincipalMerge = typeof principalMerges.$inferSelect;
+export type NewPrincipalMerge = typeof principalMerges.$inferInsert;
 
 export type Trip = typeof trips.$inferSelect;
 export type NewTrip = typeof trips.$inferInsert;

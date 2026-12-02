@@ -1,7 +1,7 @@
 # ADR-0007 — Anonymous-first principals with optional accounts and passwordless sign-in
 
 - **Date:** 2026-12-01
-- **Status:** Accepted for the identity model; implementation recorded in ADR-0008
+- **Status:** Accepted for the identity model; implementation recorded in ADR-0008. Amended 2026-12-02 (topology, sessions, lifecycle, join codes).
 
 ## Context
 
@@ -64,7 +64,7 @@ The database schema is deliberately identity-agnostic (`trip_members` are opaque
 - `guests` — 1:1 with a guest principal: timestamps.
 - `auth_identities` — `principal_id`, `provider`, `subject`, nullable email; unique `(provider, subject)`.
 - `sessions` — `principal_id`, unique `token_hash`, `created_at`, `expires_at`, `last_seen_at`, `revoked_at`.
-- `login_tokens` — email, unique `token_hash`, purpose, `expires_at`, `consumed_at`, timestamps.
+- `login_tokens` — **superseded by ADR-0008**: Supabase owns magic-link token generation and storage, so this table is not created.
 - `trip_members` — add `principal_id`; existing membership ids remain.
 - The migration must account for existing local rows (there is no production data yet).
 
@@ -102,13 +102,24 @@ Costs and follow-ups:
 
 ## Open Questions
 
+Items marked **Resolved 2026-12-02** are settled by the amendment below; the rest remain open.
+
 - Self-hosted vs managed auth implementation (ADR-0008), including the transactional email provider.
-- Session durations, sliding vs absolute expiry, and device / session limits.
-- Web / API origin topology and cookie scope.
+- **Resolved 2026-12-02:** session durations, sliding vs absolute expiry, and device / session limits — see the amendment.
+- **Resolved 2026-12-02:** web / API origin topology and cookie scope — see the amendment.
 - Guest merge UX for existing accounts and conflict resolution.
-- Account deletion, guest data retention, and settlement / membership history.
+- **Resolved 2026-12-02:** account deletion, guest data retention, and settlement / membership history — see the amendment.
 - Additional social providers beyond Google and Apple.
-- Join-code rotation, revocation, and rate-limit policy.
+- **Resolved 2026-12-02:** join-code rotation, revocation, and rate-limit policy — see the amendment.
+
+## 2026-12-02 amendment — MVP implementation decisions
+
+These decisions refine the model above; the rest of this ADR still applies.
+
+- **Web/API topology.** The web client and API are same-site subdomains (`app.<domain>` and `api.<domain>`). The local session cookie is `__Host-fairshare_session` with `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, and a `Max-Age` matching the absolute session lifetime; the idle window is enforced server-side. Cross-site hosting is not supported.
+- **Sessions.** Local sessions have a 30-day idle timeout and a 90-day absolute lifetime, at most 10 active sessions per principal, rotation on exchange and privilege change, `last_seen_at` updated at most once per 24 hours, and scheduled cleanup of expired and revoked rows. Re-authentication is required before account deletion.
+- **Lifecycle.** Account deletion revokes every local session, deletes the Supabase auth user, tombstones the identity for 30 days, deletes the account email, anonymizes the trip member display name, and retains pseudonymous claims and settlements with a documented retention basis. A principal without financial references is hard-deleted after the 30-day grace period. Guests with no memberships are cleaned up after 90 days of inactivity; guests with financial history are never deleted.
+- **Join codes.** Join codes remain six characters from the unambiguous alphabet, expire after 30 days, can be rotated by the host, and are protected by a global per-code failure limit plus a per-IP attempt limit. Codes stay plaintext for re-display in the MVP.
 
 ## Related
 

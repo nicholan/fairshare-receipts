@@ -2,7 +2,7 @@
 
 ## Goal
 
-FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 is underway: the currency policy is settled (EUR-only, explicit), the D1/Drizzle schema and first migration exist, Worker binding types are generated, the toolchain and docs were re-verified on Node 26.14.0, and the identity model is decided in ADR-0007 with its implementation in ADR-0008 (Supabase Auth as credential verifier, local D1 sessions authoritative). Remaining phase-2 work is identity implementation, the database query layer, tRPC endpoints, and mobile wiring.
+FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 is underway: the currency policy is settled (EUR-only, explicit), the D1/Drizzle schema, first migration, and identity migration `0001` exist locally, Worker binding types are generated, the toolchain and docs were re-verified on Node 26.14.0, and the identity model is decided in ADR-0007 with its implementation in ADR-0008 (Supabase Auth as credential verifier, local D1 sessions authoritative). The 2026-12-02 amendments freeze same-site subdomains, 30/90-day sessions, an anonymize-plus-grace lifecycle, and 30-day join codes. Remaining phase-2 work is the identity query layer and API auth, the database query layer, tRPC endpoints, and mobile wiring.
 
 ## Status
 
@@ -21,6 +21,7 @@ FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 
   - Docs for identity: the ADR index, `docs/architecture.md` (snapshot, §7, §8, §10), and `README.md` (status, decision highlight, next up) now reflect ADR-0007.
   - Auth implementation decision: ADR-0008 selects Supabase Auth as the credential verifier (anonymous sign-ins, Google / Apple, magic links) while the API keeps local D1 accounts, hashed sessions, and membership authorization. A verified Supabase access token is exchanged once at `/auth/exchange` for a local session; domain endpoints never accept Supabase JWTs. Magic-link tokens stay in Supabase, so `login_tokens` is not created.
   - Docs for implementation: ADR-0007 status points to ADR-0008; the ADR index, architecture (snapshot, §2, §7, §8, §10), and README (status, stack, decision, next up) reflect ADR-0008.
+  - Identity schema and decisions: `packages/db/drizzle/0001_identity.sql` adds `principals`, `accounts`, `guests`, `auth_identities`, `sessions`, `principal_merges`, `trip_members.principal_id` (with a backfill for existing members), join-code expiry/failure fields, and non-cascading settlement member references. The migration was applied to local D1. ADR-0007/0008 carry dated 2026-12-02 amendments for topology, sessions, lifecycle, and join codes.
 - In progress:
   - None.
 
@@ -30,7 +31,8 @@ FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 
 - **Currency (ADR-0006):** EUR-only MVP. `currencyCodeSchema` accepts only `"EUR"`; the trip and extraction contracts require it. Do not add multi-currency or implicit defaults.
 - `simplifyAcrossTrips` stays currency-free until another currency exists; it must then take an explicit currency argument.
 - **Identity (ADR-0007):** every participant is a guest or account principal; `trip_members` will gain `principal_id`. Creating an account upgrades the guest principal in place. Sign-in is passwordless only (OAuth Google / Apple or email magic link); no passwords and no automatic account linking by email. Sessions are opaque server-side tokens (HttpOnly cookie on web, bearer in native secure storage). Authorization is membership-scoped; join codes grant joining only and must be rate-limited. Follow ADR-0007 before writing auth code.
-- **Auth implementation (ADR-0008):** Supabase Auth verifies credentials; local D1 accounts and hashed sessions remain authoritative. Never accept a Supabase JWT on a domain endpoint — only `/auth/exchange` verifies it. Magic-link tokens are owned by Supabase; do not create `login_tokens`. A Supabase project does not exist yet; run the Phase 0 spike before writing integration code, and never commit provider keys. The committed schema is still identity-agnostic; identity migration `0001` is pending.
+- **Auth implementation (ADR-0008):** Supabase Auth verifies credentials; local D1 accounts and hashed sessions remain authoritative. Never accept a Supabase JWT on a domain endpoint — only `/auth/exchange` verifies it. Magic-link tokens are owned by Supabase; do not create `login_tokens`. A Supabase project does not exist yet; run the Phase 0 spike before writing integration code, and never commit provider keys. The identity schema now exists locally (migration `0001`); auth code and endpoints do not.
+- **MVP identity decisions (2026-12-02):** same-site subdomains (`app.<domain>` / `api.<domain>`); `__Host-fairshare_session` cookie with `Max-Age` equal to the 90-day absolute lifetime and a 30-day idle window enforced server-side; max 10 sessions per principal with `last_seen_at` throttled to 24h; account deletion anonymizes and keeps pseudonymous financial history with a 30-day grace; join codes stay six characters with 30-day expiry, rotation, and per-code/per-IP limits.
 - OCR/LLM output is candidate data only; user review is required before it feeds collaborative allocation.
 - **Runtime:** Node 26.14.0 is the nvm default; Expo 58 requires >= 22.13.0. Shells started before the upgrade may still resolve 20.0.0 until restarted or `nvm use default`.
 - `apps/mobile/expo-env.d.ts` is generated by Expo and gitignored; never commit or hand-edit it.
@@ -40,15 +42,15 @@ FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 
 ## Files
 
 - `README.md` — project overview: goal, learning intent, stack, verified status, ADR links, setup, Node >= 22.13 prerequisite.
-- `docs/architecture.md` — baseline; `packages/db` description, verification snapshot, development prerequisites, and identity/auth snapshot/§2/§7/§8/§10 updated 2026-12-01.
+- `docs/architecture.md` — baseline; `packages/db` description, verification snapshot, development prerequisites, identity/auth snapshot/§2/§7/§8/§10 updated 2026-12-02.
 - `docs/decisions/0007-anonymous-first-identity.md` — identity model: guest/account principals, in-place upgrade, passwordless sign-in, sessions, membership authorization, logical data model, open questions. `docs/decisions/README.md` indexes it.
 - `docs/decisions/0008-supabase-auth-local-sessions.md` — Supabase Auth as credential verifier, local hashed D1 sessions, data model, client flow, implementation phases, open questions.
 - `apps/api/README.md`, `apps/mobile/README.md` — Bun commands and current implementation state; no npm/npx instructions.
 - `packages/shared/src/{money,allocate,split,debts}.ts` — branded `Cents` (EUR), largest-remainder allocation, `splitReceipt`, `buildBalances`, `simplifyDebts`, `simplifyAcrossTrips`.
 - `packages/shared/src/schemas/` — EUR-only currency, trip/claim/settlement inputs, `receiptExtractionSchema`, `validateReceiptExtraction`, `reconcileExtraction`.
 - `packages/shared/src/schemas/schemas.test.ts` — shared suite, 68 tests.
-- `packages/db/src/schema.ts` — six Drizzle tables, indexes, EUR and non-negative checks.
-- `packages/db/drizzle.config.ts`, `packages/db/drizzle/0000_init.sql` — SQLite dialect; first migration applied to local D1.
+- `packages/db/src/schema.ts` — twelve Drizzle tables (six domain, six identity), indexes, EUR, non-negative, and soft-delete/lifecycle checks.
+- `packages/db/drizzle.config.ts`, `packages/db/drizzle/0000_init.sql`, `packages/db/drizzle/0001_identity.sql` — SQLite dialect; both migrations applied to local D1.
 - `apps/api/wrangler.jsonc` — D1 `DB` (`fairshare-db`, placeholder id, `migrations_dir`), R2 `RECEIPTS`; `AI` commented out.
 - `apps/api/worker-configuration.d.ts` — generated Worker/binding types; do not hand-edit.
 - `apps/api/src/index.ts` — hello-world Hono app only.
@@ -57,31 +59,34 @@ FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 
 
 ## Git State
 
-- Branch: `main`, in sync with `origin/main` at `c812fbd` before this session's commits.
-- Session commits: `fc41fae` docs: refresh stale docs and record the Node 26 toolchain; `5718234` docs: record anonymous-first identity model as ADR-0007; `a02f09a` docs: record Supabase auth implementation as ADR-0008. The handoff was committed after this file was written.
-- Prior commits: `2ac25a8` chore(agent) handoff, `c812fbd` chore(agent) handoff, `6b857fa` docs: trim agent instructions and add context-loading policy, `9d120b3` chore(mobile) TypeScript 7.0.2, `36d936f` chore(agent) README handoff, `3f8a10b` docs README, `041e135` chore(agent), `018ba4b` feat (EUR + D1 schema), `a90024a` chore(agent), `cc023b0` feat(shared) Phase 1, `b783547` docs baseline.
-- Working tree: clean after the handoff commit.
+- Branch: `main` at `7afd6b7`; no commits this session.
+- Working tree: modified `README.md`, `docs/architecture.md`, `docs/decisions/0007-anonymous-first-identity.md`, `docs/decisions/0008-supabase-auth-local-sessions.md`, `packages/db/src/schema.ts`, and `packages/db/drizzle/meta/_journal.json`; new `packages/db/drizzle/0001_identity.sql` and `packages/db/drizzle/meta/0001_snapshot.json`; untracked `.dsh/` holds local DSH bundles (Context7), not project runtime code.
+- Prior commits: `7afd6b7` chore(agent) handoff ADR-0008, `a02f09a` docs ADR-0008, `adb4553` chore(agent), `5718234` docs ADR-0007, `2ac25a8` chore(agent), `c812fbd` chore(agent), `6b857fa` docs: trim agent instructions and add context-loading policy, `9d120b3` chore(mobile) TypeScript 7.0.2, `36d936f` chore(agent) README handoff, `3f8a10b` docs README, `041e135` chore(agent), `018ba4b` feat (EUR + D1 schema), `a90024a` chore(agent), `cc023b0` feat(shared) Phase 1, `b783547` docs baseline.
 - Do not discard or overwrite uncommitted changes.
 
 ## Verification
 
 - `nvm install 26.14.0` — checksum matched; `nvm alias default 26.14.0`; `node -v` reports v26.14.0 (npm 11.21.3).
 - `bun install --frozen-lockfile` — 595 packages installed; the lockfile and working tree were unchanged.
-- `bun run lint` — passed (73 files checked) after adding ADR-0008 and updating the ADR index, architecture, README, and ADR-0007 status.
+- `bun run lint` — passed (77 files checked) after the schema, migration, ADR amendments, architecture, README, and handoff updates.
 - `bun run typecheck` — passed 4/4 workspaces on Node 26.14.0. On Node 20.0.0 it failed in every workspace with `ERR_UNKNOWN_FILE_EXTENSION` from TypeScript 7.0.2's extensionless ESM `bin/tsc`.
-- `bun run test` — passed (68 tests, 0 failures, 5 files, 5265 assertions). Typecheck and tests were re-run after the ADR-0008/docs change.
+- `bun run test` — passed (68 tests, 0 failures, 5 files, 5265 assertions). Typecheck and tests were re-run after the schema change.
+- `cd packages/db && bunx drizzle-kit generate --name identity` — generated `0001_identity.sql`; the first generated version rebuilt `trips` incorrectly, so the non-essential attempt-count check was dropped and the migration regenerated. Backfill SQL for existing members was added by hand.
+- `cd apps/api && bunx wrangler d1 migrations apply fairshare-db --local` — `0000` and `0001` applied; `0001` executed 29 commands successfully.
+- Local D1 probe — 12 application tables plus `d1_migrations`; `PRAGMA foreign_keys = 1`; session/auth/member indexes present. Deleting a member referenced by a settlement failed with `FOREIGN KEY constraint failed`; the temporary rows were removed afterward.
+- `cd packages/db && bunx drizzle-kit check` — migrations consistent (`Everything's fine`).
 - `CI=1 bunx expo start --offline --port 8082` in `apps/mobile` — Metro started, generated `expo-env.d.ts` (110 bytes) after 3 s; the process was stopped and port 8082 is free.
-- Prior-session results still standing: `worker-configuration.d.ts` generated by `wrangler types`; `drizzle/0000_init.sql` generated (6 tables plus indexes) and applied to local D1 (13 statements); local D1 probes confirmed all six tables, the EUR check, and a successful EUR insert/select/delete.
-- Not verified: Metro bundling of `@fairshare/shared`, remote D1 or R2, Wrangler authentication, database query helpers, Supabase integration, the identity migration, `/auth/exchange`, API endpoints, and mobile flows.
+- Prior-session results still standing: `worker-configuration.d.ts` generated by `wrangler types`; `drizzle/0000_init.sql` applied to local D1 (13 statements); the EUR check and basic trip insert/select/delete verified locally.
+- Not verified: Metro bundling of `@fairshare/shared`, remote D1 or R2, Wrangler authentication, identity query helpers, Supabase integration, the Phase 0 spike, `/auth/exchange`, session middleware, API endpoints, and mobile flows.
 
 ## Open Issues / Assumptions
 
 - **Node is environment-managed.** The repository documents the minimum (Node >= 22.13 for Expo 58) but has no `engines` field; the nvm default is now 26.14.0. Shells opened before the upgrade may still resolve 20.0.0 until restarted or `nvm use default`.
 - **Wrangler is not authenticated.** `wrangler whoami` reports not logged in, so `wrangler d1 create fairshare-db` was not run and `database_id` remains `00000000-0000-0000-0000-000000000000`. Do not create remote resources without authorization.
-- **Auth implementation open.** ADR-0008 decides the approach, but no Supabase project, identity schema, session code, auth middleware, or endpoint exists. Phase 0 must verify that anonymous linking preserves `sub`, the exact JWKS URL/claims, Expo SDK 58 compatibility, and native token storage. Also open: Send Email Hook vs SMTP, session durations, web/API origin topology, guest merge UX, account deletion, cleanup jobs, CAPTCHA/rate limits, and join-code rotation.
+- **Auth implementation open.** The identity schema now exists locally (migration `0001`), but no Supabase project, session code, auth middleware, endpoint, or client auth exists. Phase 0 must verify that anonymous linking preserves `sub`, the exact JWKS URL/claims, Expo SDK 58 compatibility, and native token storage. Also open: Send Email Hook vs SMTP, guest merge UX, anonymous-user cleanup implementation, the redundant `guests` table, CAPTCHA/rate limits, and join-code rotation implementation.
 - **Supabase is a new vendor.** No project or credentials exist; creating one requires authorization. Free-tier limits, region, and data-processing terms apply. Keep environment-specific values in `.dev.vars` / examples with placeholders; never put a secret/admin key in the client or repository.
 - `parseAmountToCents` strips non-EUR markers (`$`, `kr`) without reporting them; extraction must treat such sources as unsupported currency (open in architecture section 10).
-- `settlements` member foreign keys use `ON DELETE cascade`, so deleting a trip member would delete their settlement history. No member-deletion flow exists; revisit with the identity/lifecycle decision.
+- `trip_members.principal_id` and `merged_into_member_id` were added by SQLite `ALTER TABLE`, so their actual foreign-key actions are `NO ACTION` even though the schema declares `restrict` / `set null`. `NO ACTION` still blocks deleting a referenced member; a future table rebuild can align the actions. `principal_id` is nullable for legacy rows and migration `0001` backfills it.
 - `worker-configuration.d.ts` is about 620 KB of generated types; regenerate after any binding or config change and keep Biome's exclusion.
 - No API/mobile/db test runner. Root `bun test` scans the whole repo and will collide with a Vitest suite in `apps/api`; revisit the root `test` script when one is added.
 - `apps/api/tsconfig.json` does not extend `tsconfig.base.json` (unrelated to the TypeScript 7 alignment); typecheck passes today.
@@ -90,14 +95,14 @@ FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 
 ## Next Steps
 
 1. Run the ADR-0008 Phase 0 spike: create a development Supabase project (requires authorization), enable anonymous sign-ins, Google / Apple, and email, then verify anonymous-linking `sub` stability, the JWKS URL/claims, Expo SDK 58 flows, and native token storage.
-2. Implement identity migration `0001` (`principals`, `accounts`, `guests`, `auth_identities`, `sessions`, `trip_members.principal_id`; no `login_tokens`) and apply it locally.
+2. Build the identity query helpers in `packages/db` (principal/identity lookup, session issue/rotate/revoke, guest merge, cleanup) and cover them with tests once the API test runner exists.
 3. Add the API auth layer: Supabase JWT verification (`jose` + JWKS), `/auth/exchange`, local session issuance / revocation, session middleware, membership-authorization helpers, and rate limits.
 4. Add client auth: Supabase anonymous sign-in, social/magic-link flows, exchange, session storage, and deep links in `apps/mobile` (web and native).
-5. Build the Drizzle query layer in `packages/db`, then the tRPC skeleton and the first authorized trip/receipt endpoints in `apps/api`.
+5. Build the Drizzle query layer for trips, then the tRPC skeleton and the first authorized trip/receipt endpoints in `apps/api`.
 6. Wire `apps/mobile` to the API (join-by-code flow) and smoke-test Metro bundling of `@fairshare/shared`.
-7. After explicit authorization: `cd apps/api && bunx wrangler login`, run `bunx wrangler d1 create fairshare-db`, replace the placeholder `database_id`, re-run `bun run cf-typegen`, and apply the migration remotely.
-8. Revisit member deletion/settlement audit semantics, anonymous cleanup, and receipt provenance columns when the extraction pipeline is implemented.
+7. After explicit authorization: `cd apps/api && bunx wrangler login`, run `bunx wrangler d1 create fairshare-db`, replace the placeholder `database_id`, re-run `bun run cf-typegen`, and apply the migrations remotely.
+8. Implement session/guest cleanup, account deletion, join-code rotation/limits, and revisit receipt provenance columns when the extraction pipeline is implemented.
 
 ## New Session Startup Prompt
 
-Read `AGENTS.md` (and `apps/mobile/AGENTS.md` only if the task touches the app), then this handoff. Inspect `git status` and `git log --oneline -5` and verify the described state against the repository. Load only the `docs/architecture.md` sections and ADRs relevant to the task; do not preload the whole `docs/` tree. Preserve all existing changes and resume from **Next Steps**. Use Node >= 22.13 (the nvm default is 26.14.0); a fresh checkout needs `bun install` and one `expo start` to generate the gitignored `apps/mobile/expo-env.d.ts`. The currency policy is settled (ADR-0006: EUR-only, explicit currency) — do not change it without a new ADR. The identity model is decided in ADR-0007 and implemented via ADR-0008: Supabase Auth verifies credentials, while local D1 sessions and membership checks stay authoritative. Read both before auth work. No Supabase project exists yet: run the Phase 0 spike before adding the SDK or provider config, and never commit secrets.
+Read `AGENTS.md` (and `apps/mobile/AGENTS.md` only if the task touches the app), then this handoff. Inspect `git status` and `git log --oneline -5` and verify the described state against the repository. Load only the `docs/architecture.md` sections and ADRs relevant to the task; do not preload the whole `docs/` tree. Preserve all existing changes and resume from **Next Steps**. Use Node >= 22.13 (the nvm default is 26.14.0); a fresh checkout needs `bun install` and one `expo start` to generate the gitignored `apps/mobile/expo-env.d.ts`. The currency policy is settled (ADR-0006: EUR-only, explicit currency) — do not change it without a new ADR. The identity model is decided in ADR-0007 and implemented via ADR-0008: Supabase Auth verifies credentials, while local D1 sessions and membership checks stay authoritative. Read both plus their 2026-12-02 amendments before auth work. Identity migration `0001` is applied locally; auth/session code is not written. No Supabase project exists yet: run the Phase 0 spike before adding the SDK or provider config, and never commit secrets.
