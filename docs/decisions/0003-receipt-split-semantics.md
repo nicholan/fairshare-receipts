@@ -14,9 +14,10 @@ Implemented in `packages/shared/src/split.ts` (`splitReceipt`).
 - Item totals are split evenly among the participants claiming that item, via `allocateEvenly`. Duplicate claim ids are de-duplicated.
 - `tax + tip + serviceCharge - discount` ("extras") is allocated proportionally to each participant's claimed subtotal, with the unclaimed subtotal included as its own weight.
 - Unclaimed items and their proportional extras are reported separately (`unclaimedItemsCents`, `unclaimedExtrasCents`) and are never redistributed to claimants.
-- `discountCents` is a non-negative absolute amount and is subtracted. Negative item totals are rejected.
+- `discountCents` is a non-negative absolute amount and is subtracted. Negative item totals are rejected; tax, tip, service charge, discount, and a supplied expected total must be non-negative integer cents, or `splitReceipt` throws `RangeError`.
 - When a printed total is supplied, `discrepancyCents` reports `expected - computed` so a dropped line is visible. `reconciles` only asserts internal conservation of the computed total; it does not mean the receipt adds up.
 - Unknown participant ids, duplicate participant ids, unknown item ids, and duplicate item ids throw `RangeError`.
+- When every item subtotal is zero, extras are split evenly among participants and the unclaimed bucket receives none. This is a recorded edge-case policy, not a derivation from the proportional rule.
 
 ## Consequences
 

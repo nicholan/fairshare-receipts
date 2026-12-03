@@ -52,9 +52,71 @@ export const joinCodeSchema = v.pipe(
 );
 
 /**
- * Generates a join code. `random` is injectable so the result is testable.
+ * Minimal Web Crypto surface the join-code generator needs. Declaring it here
+ * keeps `packages/shared` free of DOM or Node ambient types (the API workspace
+ * type-checks these sources without the DOM lib).
  */
-export function createJoinCode(random: () => number = Math.random): string {
+interface WebCryptoSource {
+	getRandomValues(array: Uint32Array): Uint32Array;
+}
+
+function getWebCrypto(): WebCryptoSource | undefined {
+	const globalScope = globalThis as typeof globalThis & {
+		readonly crypto?: WebCryptoSource;
+	};
+	const candidate = globalScope.crypto;
+
+	if (
+		candidate === undefined ||
+		typeof candidate.getRandomValues !== "function"
+	) {
+		return undefined;
+	}
+
+	return candidate;
+}
+
+/**
+ * Generates a join code from Web Crypto. `crypto.getRandomValues` is available
+ * in Bun, Workers and browsers; if it is missing we fail closed rather than
+ * silently downgrade to `Math.random`.
+ *
+ * A 32-bit value modulo the 32-character alphabet is unbiased because 32
+ * evenly divides 2^32.
+ */
+function secureJoinCode(): string {
+	const cryptoApi = getWebCrypto();
+
+	if (cryptoApi === undefined) {
+		throw new Error(
+			"Cannot generate a join code: Web Crypto (crypto.getRandomValues) is unavailable",
+		);
+	}
+
+	const values = new Uint32Array(JOIN_CODE_LENGTH);
+	cryptoApi.getRandomValues(values);
+
+	let code = "";
+	for (const value of values) {
+		code += JOIN_CODE_ALPHABET[value % JOIN_CODE_ALPHABET.length] ?? "A";
+	}
+	return code;
+}
+
+/**
+ * Generates a join code.
+ *
+ * The default path uses Web Crypto (`crypto.getRandomValues`) and throws when
+ * it is unavailable; it never falls back to `Math.random`. `random` is
+ * injectable for tests and is trusted to return a value in `[0, 1)`. An
+ * out-of-range value keeps the existing fallback of the first alphabet
+ * character instead of producing `undefined`.
+ */
+export function createJoinCode(random?: () => number): string {
+	if (random === undefined) {
+		return secureJoinCode();
+	}
+
 	let code = "";
 	for (let index = 0; index < JOIN_CODE_LENGTH; index += 1) {
 		const position = Math.floor(random() * JOIN_CODE_ALPHABET.length);

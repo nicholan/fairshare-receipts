@@ -8,7 +8,11 @@ import {
 	idSchema,
 	joinCodeSchema,
 } from "./common";
-import { itemDescriptionSchema, itemQuantitySchema } from "./receipt";
+import {
+	itemDescriptionSchema,
+	itemQuantitySchema,
+	MAX_RECEIPT_ITEMS,
+} from "./receipt";
 
 const tripNameSchema = v.pipe(
 	v.string(),
@@ -21,8 +25,12 @@ export const tripCreateInputSchema = v.object({
 	name: tripNameSchema,
 	/** Required: the client must state the currency (ADR-0006). */
 	currency: currencyCodeSchema,
+	/** Display name for the authenticated host; never an identity input. */
 	hostName: displayNameSchema,
-	/** Extra participants invited up front; the host is added automatically. */
+	/**
+	 * Optional display names for invite placeholders. The server must attach a
+	 * principal when a placeholder joins and must never treat a name as access.
+	 */
 	participantNames: v.optional(
 		v.pipe(
 			v.array(displayNameSchema),
@@ -40,7 +48,10 @@ export const tripJoinInputSchema = v.object({
 /** Replaces the full claim set of one item; an empty array unclaims it. */
 export const claimSetInputSchema = v.object({
 	itemId: idSchema,
-	memberIds: v.array(idSchema),
+	memberIds: v.pipe(
+		v.array(idSchema),
+		v.maxLength(100, "Too many claimants for one item"),
+	),
 });
 
 /** User corrections to extracted items, validated with the same item schema. */
@@ -56,6 +67,7 @@ export const receiptItemsUpdateSchema = v.object({
 			}),
 		),
 		v.minLength(1, "A receipt needs at least one item"),
+		v.maxLength(MAX_RECEIPT_ITEMS, "Receipt has too many items"),
 	),
 	taxCents: v.optional(centsSchema, ZERO_CENTS),
 	tipCents: v.optional(centsSchema, ZERO_CENTS),
@@ -63,6 +75,10 @@ export const receiptItemsUpdateSchema = v.object({
 	discountCents: v.optional(centsSchema, ZERO_CENTS),
 });
 
+/**
+ * Member ids here are per-trip identities. Balance/cross-trip aggregation must
+ * map them to the stable principal id before calling `simplifyAcrossTrips`.
+ */
 export const settlementRecordInputSchema = v.object({
 	tripId: idSchema,
 	fromMemberId: idSchema,

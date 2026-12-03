@@ -1,6 +1,11 @@
 import { type Cents, toCents } from "./money";
 
 export interface ContributionInput {
+	/**
+	 * Stable person identifier, normally a principal id. Do not use a per-trip
+	 * `trip_members.id` here: the same person has a different member id in every
+	 * trip, so cross-trip aggregation would not net their balances.
+	 */
 	readonly participantId: string;
 	/** What this participant actually paid towards the trip. */
 	readonly paidCents: Cents;
@@ -63,8 +68,17 @@ interface OpenBalance {
 }
 
 /**
+ * Locale-independent ordering so transfer order is stable across runtimes.
+ * `localeCompare` depends on host ICU data and the process language.
+ */
+function compareParticipantIds(left: string, right: string): number {
+	return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/**
  * Greedy max-creditor/max-debtor matching. Produces at most n-1 transfers for
- * n participants and is deterministic (amounts then participant id).
+ * n participants and is deterministic (amounts then participant id in
+ * codepoint order).
  */
 export function simplifyDebts(
 	balances: readonly ParticipantBalance[],
@@ -90,7 +104,7 @@ export function simplifyDebts(
 
 	const byRemaining = (left: OpenBalance, right: OpenBalance) =>
 		right.remaining - left.remaining ||
-		left.participantId.localeCompare(right.participantId);
+		compareParticipantIds(left.participantId, right.participantId);
 
 	creditors.sort(byRemaining);
 	debtors.sort(byRemaining);
@@ -134,6 +148,10 @@ export function simplifyDebts(
 /**
  * Aggregates contributions across several trips before simplifying, which is
  * what minimises the number of real-world bank transfers overall.
+ *
+ * `participantId` must be stable across trips (a principal/person id). The API
+ * layer is responsible for mapping each trip's member ids to that stable key;
+ * passing `trip_members.id` values would defeat the aggregation.
  */
 export function simplifyAcrossTrips(
 	trips: readonly (readonly ContributionInput[])[],

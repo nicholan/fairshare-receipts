@@ -59,12 +59,29 @@ function dedupe(ids: readonly string[]): string[] {
 }
 
 /**
+ * Validates a receipt-level amount as a non-negative integer number of cents.
+ * `undefined` means zero; fractional, unsafe or negative values throw.
+ */
+function nonNegativeCents(value: Cents | undefined, label: string): Cents {
+	if (value === undefined) {
+		return ZERO_CENTS;
+	}
+
+	const cents = toCents(value);
+	if (cents < 0) {
+		throw new RangeError(`${label} must be a non-negative amount of cents`);
+	}
+	return cents;
+}
+
+/**
  * Computes who owes what for a single receipt.
  *
  * Items are split evenly between their claimants (largest remainder), then
  * tax, tip, service charge and discount are allocated proportionally to each
- * participant's claimed subtotal. Everything stays in integer cents and the
- * result reconciles exactly to the receipt total, with unclaimed money tracked
+ * participant's claimed subtotal. Receipt-level amounts are re-validated as
+ * non-negative integer cents. Everything stays in integer cents and the result
+ * reconciles exactly to the receipt total, with unclaimed money tracked
  * separately instead of being silently redistributed.
  */
 export function splitReceipt(input: SplitInput): SplitResult {
@@ -81,6 +98,18 @@ export function splitReceipt(input: SplitInput): SplitResult {
 		}
 		knownParticipants.add(participantId);
 	}
+
+	const taxCents = nonNegativeCents(input.taxCents, "taxCents");
+	const tipCents = nonNegativeCents(input.tipCents, "tipCents");
+	const serviceChargeCents = nonNegativeCents(
+		input.serviceChargeCents,
+		"serviceChargeCents",
+	);
+	const discountCents = nonNegativeCents(input.discountCents, "discountCents");
+	const expectedTotalCents =
+		input.expectedTotalCents === undefined
+			? null
+			: nonNegativeCents(input.expectedTotalCents, "expectedTotalCents");
 
 	const itemTotals = new Map<string, Cents>();
 	for (const item of items) {
@@ -137,10 +166,7 @@ export function splitReceipt(input: SplitInput): SplitResult {
 	}
 
 	const extrasCents = toCents(
-		(input.taxCents ?? ZERO_CENTS) +
-			(input.tipCents ?? ZERO_CENTS) +
-			(input.serviceChargeCents ?? ZERO_CENTS) -
-			(input.discountCents ?? ZERO_CENTS),
+		taxCents + tipCents + serviceChargeCents - discountCents,
 	);
 
 	const weights: number[] = [];
@@ -178,8 +204,6 @@ export function splitReceipt(input: SplitInput): SplitResult {
 			unclaimedItemsCents +
 			unclaimedExtrasCents,
 	);
-
-	const expectedTotalCents = input.expectedTotalCents ?? null;
 
 	return {
 		participants: shares,

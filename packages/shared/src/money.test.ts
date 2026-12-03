@@ -30,6 +30,10 @@ describe("parseAmountToCents", () => {
 		["+3.00", 300],
 		["1,234", 123400],
 		["1.234", 123400],
+		["1 234,56", 123456],
+		["1 234 567,89", 123456789],
+		["1\u00a0234,56", 123456],
+		["1\u202f234,56", 123456],
 		["19,99 EUR", 1999],
 		["19,99EUR", 1999],
 		["12,50kr", 1250],
@@ -51,6 +55,29 @@ describe("parseAmountToCents", () => {
 
 	test("rejects more than two decimal digits", () => {
 		expect(() => parseAmountToCents("1.234,567")).toThrow(RangeError);
+	});
+
+	test("rejects malformed separators instead of reinterpreting them", () => {
+		const malformed = [
+			"1.2345",
+			"1,234.56.78",
+			"1.2.3",
+			"0.001",
+			"12.",
+			"12,",
+			"1234.567",
+			"1,2345",
+			"12 34",
+			"1,,234",
+			"1 234 56",
+			"0,001",
+			"1234,567",
+			"1,23,456",
+		];
+
+		for (const input of malformed) {
+			expect(() => parseAmountToCents(input)).toThrow(RangeError);
+		}
 	});
 
 	test("normalises negative zero instead of leaking -0", () => {

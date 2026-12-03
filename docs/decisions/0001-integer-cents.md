@@ -13,7 +13,7 @@ The implementation lives in `packages/shared/src/money.ts` and is consumed by `a
 
 - Domain amounts are integer minor units: `type Cents = number & { readonly __brand: "Cents" }`.
 - `toCents(value)` is the only conversion gate. It rejects non-safe-integers and is applied after every arithmetic operation (`addCents`, `subtractCents`, `sumCents`, ...).
-- Human or model-provided text is converted by `parseAmountToCents`, which splits the digit string and uses integer arithmetic. No floating-point intermediate is used.
+- Human or model-provided text is converted by `parseAmountToCents`, which validates the digit/grouping grammar and uses integer arithmetic. No floating-point intermediate is used. Ambiguous or malformed separators are rejected instead of guessed.
 - `formatCents` is the only function that divides by 100, and it is display-only.
 - Amounts are bounded by `MAX_AMOUNT_CENTS` (999_999_999), enforced in the Valibot `centsSchema`.
 
@@ -30,8 +30,8 @@ Trade-offs and follow-ups:
 - Branded numbers are awkward in test expectations; `src/test-helpers.ts` (`plain`) strips the brand for assertions only.
 - The brand exists only at compile time. Values crossing a trust boundary must be re-validated (`centsSchema`/`toCents`) and never assumed from JSON.
 - The type encodes magnitude but not currency. Currency identity is carried separately (trip and extraction `currency`); preventing cross-currency netting is the caller's responsibility. Resolved for the MVP by ADR-0006: EUR is the only supported currency and is required explicitly.
-- The model assumes two decimal places. `currencyCodeSchema` accepts any ISO 4217 code, so currencies with 0 or 3 minor units (e.g. JPY, KWD) are not handled correctly yet.
-- Parsing heuristic: a single separator followed by three digits is treated as a thousands separator (`1.234` becomes 123400). This is a recorded policy, not a universal truth.
+- The model assumes two decimal places. `currencyCodeSchema` now accepts only EUR (ADR-0006), so currencies with 0 or 3 minor units are rejected rather than silently misrepresented.
+- Parsing heuristic: a single separator followed by exactly three digits is treated as a thousands separator (`1.234` becomes 123400, `1,234` becomes 123400). Grouping must otherwise be well-formed; multiple decimal separators, three or more fraction digits, and invalid groups are rejected. Whitespace groups are validated the same way.
 
 ## Alternatives Considered
 

@@ -4,11 +4,15 @@ import * as v from "valibot";
 import { toCents } from "../money";
 import { plain } from "../test-helpers";
 import {
+	claimSetInputSchema,
 	createJoinCode,
 	currencyCodeSchema,
 	displayNameSchema,
+	JOIN_CODE_ALPHABET,
+	JOIN_CODE_LENGTH,
 	joinCodeSchema,
 	receiptExtractionSchema,
+	receiptItemsUpdateSchema,
 	reconcileExtraction,
 	tripCreateInputSchema,
 	validateReceiptExtraction,
@@ -73,6 +77,38 @@ describe("receiptExtractionSchema", () => {
 		).toThrow(/EUR/);
 	});
 
+	test("bounds untrusted item and claimant arrays", () => {
+		const items = Array.from({ length: 201 }, (_, index) => ({
+			description: `Item ${index}`,
+			quantity: 1,
+			unitPriceCents: 100,
+			totalCents: 100,
+		}));
+
+		expect(
+			v.safeParse(receiptExtractionSchema, {
+				currency: "EUR",
+				items,
+				totalCents: 20_100,
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptItemsUpdateSchema, {
+				receiptId: "receipt_1",
+				items: items.map((item, index) => ({
+					id: `item_${index}`,
+					...item,
+				})),
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(claimSetInputSchema, {
+				itemId: "item_1",
+				memberIds: Array.from({ length: 101 }, (_, index) => `member_${index}`),
+			}).success,
+		).toBe(false);
+	});
+
 	test("rejects fractional, negative or empty values", () => {
 		expect(() =>
 			v.parse(receiptExtractionSchema, {
@@ -134,10 +170,39 @@ describe("reconcileExtraction", () => {
 });
 
 describe("join codes", () => {
-	test("generates codes from the unambiguous alphabet", () => {
+	test("generates deterministic codes from an injected source", () => {
 		expect(createJoinCode(() => 0)).toBe("AAAAAA");
 		expect(createJoinCode(() => 0.999999)).toBe("999999");
-		expect(v.safeParse(joinCodeSchema, createJoinCode()).success).toBe(true);
+	});
+
+	test("falls back to a known character for out-of-range injected values", () => {
+		// Injected sources are trusted to stay in [0, 1). Values at or above 1
+		// keep the historical fallback of the first alphabet character.
+		expect(createJoinCode(() => 1)).toBe("AAAAAA");
+		expect(createJoinCode(() => 2)).toBe("AAAAAA");
+	});
+
+	test("does not use Math.random by default", () => {
+		const originalRandom = Math.random;
+		Math.random = () => {
+			throw new Error("Math.random must not be used for join codes");
+		};
+
+		try {
+			expect(createJoinCode()).toHaveLength(JOIN_CODE_LENGTH);
+		} finally {
+			Math.random = originalRandom;
+		}
+	});
+
+	test("generates secure default codes from the alphabet", () => {
+		const code = createJoinCode();
+
+		expect(code).toHaveLength(JOIN_CODE_LENGTH);
+		expect(v.safeParse(joinCodeSchema, code).success).toBe(true);
+		for (const character of code) {
+			expect(JOIN_CODE_ALPHABET).toContain(character);
+		}
 	});
 
 	test("rejects ambiguous or malformed codes", () => {

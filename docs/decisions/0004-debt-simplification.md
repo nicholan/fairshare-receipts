@@ -16,6 +16,7 @@ Implemented in `packages/shared/src/debts.ts` (`buildBalances`, `simplifyDebts`,
 - Each match reduces at least one side to zero, so the result contains at most `n - 1` transfers for `n` participants and preserves every net position.
 - `unallocatedCents` reports the sum of net positions. A positive value means creditors are owed money that no debtor can settle (for example, unclaimed items); it is surfaced rather than hidden.
 - `simplifyAcrossTrips` aggregates `paidCents`/`owedCents` per participant across trips before simplifying, which is what actually reduces transfers overall.
+- `participantId` is a stable **principal/person** key, not a per-trip `trip_members.id`. The API layer must map each trip's member rows to the principal before building contributions; otherwise the same person appears under a different id in every trip and cross-trip netting silently fails.
 
 ## Consequences
 

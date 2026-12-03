@@ -78,6 +78,25 @@ describe("simplifyDebts", () => {
 		expect(summary.unallocatedCents).toBe(0);
 	});
 
+	test("breaks equal-amount ties by codepoint order, not locale order", () => {
+		const summary = simplifyDebts(
+			buildBalances([
+				{ participantId: "a", paidCents: toCents(100), owedCents: toCents(0) },
+				{ participantId: "A", paidCents: toCents(100), owedCents: toCents(0) },
+				{ participantId: "_", paidCents: toCents(100), owedCents: toCents(0) },
+				{ participantId: "z", paidCents: toCents(0), owedCents: toCents(300) },
+			]),
+		);
+
+		// Codepoint order is "A" < "_" < "a"; locale collation would put "_" first.
+		expect(plain(summary.transfers)).toEqual([
+			{ fromParticipantId: "z", toParticipantId: "A", amountCents: 100 },
+			{ fromParticipantId: "z", toParticipantId: "_", amountCents: 100 },
+			{ fromParticipantId: "z", toParticipantId: "a", amountCents: 100 },
+		]);
+		expect(summary.unallocatedCents).toBe(0);
+	});
+
 	test("returns nothing when everyone is square", () => {
 		const summary = simplifyDebts(
 			buildBalances([

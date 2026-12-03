@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { toCents } from "./money";
+import { type Cents, toCents } from "./money";
 import { type SplitInput, splitReceipt } from "./split";
 import { plain } from "./test-helpers";
 
@@ -114,6 +114,52 @@ describe("splitReceipt", () => {
 		);
 		expect(plain(result.totalCents)).toBe(100);
 		expect(result.reconciles).toBe(true);
+	});
+
+	test("documents the all-zero-weight policy: extras split evenly among participants", () => {
+		const result = splitReceipt({
+			participants: ["ana", "bo"],
+			items: [{ id: "i1", totalCents: toCents(0) }],
+			claims: { i1: ["ana"] },
+			taxCents: toCents(101),
+		});
+
+		// Ambiguity made explicit: when every item weight is zero there is no
+		// subtotal to attribute extras to, so the current policy splits them evenly
+		// among participants and sends nothing to the unclaimed bucket.
+		expect(
+			plain(result.participants.map((share) => share.extrasCents)),
+		).toEqual([51, 50]);
+		expect(plain(result.unclaimedExtrasCents)).toBe(0);
+		expect(plain(result.totalCents)).toBe(101);
+		expect(result.reconciles).toBe(true);
+	});
+
+	test("rejects negative or fractional receipt-level amounts", () => {
+		expect(() => splitReceipt({ ...baseInput, taxCents: toCents(-1) })).toThrow(
+			RangeError,
+		);
+		expect(() => splitReceipt({ ...baseInput, tipCents: toCents(-1) })).toThrow(
+			RangeError,
+		);
+		expect(() =>
+			splitReceipt({ ...baseInput, serviceChargeCents: toCents(-1) }),
+		).toThrow(RangeError);
+		expect(() =>
+			splitReceipt({ ...baseInput, discountCents: toCents(-1) }),
+		).toThrow(RangeError);
+		expect(() =>
+			splitReceipt({ ...baseInput, expectedTotalCents: toCents(-1) }),
+		).toThrow(RangeError);
+		expect(() =>
+			splitReceipt({ ...baseInput, taxCents: 1.5 as unknown as Cents }),
+		).toThrow(RangeError);
+		expect(() =>
+			splitReceipt({
+				...baseInput,
+				expectedTotalCents: 0.5 as unknown as Cents,
+			}),
+		).toThrow(RangeError);
 	});
 
 	test("rejects inconsistent input", () => {

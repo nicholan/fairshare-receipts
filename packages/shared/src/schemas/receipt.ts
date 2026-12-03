@@ -5,6 +5,9 @@ import { centsSchema, currencyCodeSchema } from "./common";
 
 const ISO_DATE_OR_TIMESTAMP = /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/;
 
+/** Bounds an untrusted item array before it reaches split or persistence code. */
+export const MAX_RECEIPT_ITEMS = 200;
+
 export const itemDescriptionSchema = v.pipe(
 	v.string(),
 	v.trim(),
@@ -39,6 +42,7 @@ export const receiptExtractionSchema = v.object({
 	items: v.pipe(
 		v.array(extractedItemSchema),
 		v.minLength(1, "A receipt needs at least one item"),
+		v.maxLength(MAX_RECEIPT_ITEMS, "Receipt has too many items"),
 	),
 	taxCents: v.optional(centsSchema, ZERO_CENTS),
 	tipCents: v.optional(centsSchema, ZERO_CENTS),
