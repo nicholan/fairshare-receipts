@@ -11,6 +11,9 @@ build/
 coverage/
 *.tsbuildinfo
 
+# local DeepSeek Harness state
+.dsh/
+
 # environment
 .env
 .env.*
