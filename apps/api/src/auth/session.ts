@@ -69,11 +69,13 @@ export async function issueSession(
 		absoluteExpiresAt: new Date(input.now.getTime() + input.policy.absoluteMs),
 	});
 
-	// The new / rotated session has the newest lastSeenAt, so it survives.
+	// The new / rotated session has the newest lastSeenAt, but pin its id so a
+	// timestamp tie can never prune the credential being returned.
 	await revokeSessionsBeyondLimit(db, {
 		principalId: input.principalId,
 		keep: input.policy.maxSessions,
 		now: input.now,
+		protectedSessionId: session.id,
 	});
 
 	return { session, token };

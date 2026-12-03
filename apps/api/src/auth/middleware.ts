@@ -74,10 +74,11 @@ function readBearerToken(header: string | undefined): string | null {
 }
 
 /**
- * Default CSRF / origin protection for cookie-authenticated state changes.
- * Applying it globally means new mutating routes are protected unless they
- * deliberately opt out, instead of relying on each handler to remember.
- * Bearer clients carry no ambient credential and are not subject to it.
+ * Default CSRF / origin protection for state changes that carry the ambient
+ * session cookie, whether or not it resolves to an active session. Applying it
+ * globally means new mutating routes are protected unless they deliberately
+ * opt out, instead of relying on each handler to remember. Bearer-only
+ * requests carry no ambient credential and are not subject to it.
  */
 export function createCookieOriginGuard(options: {
 	readonly getAllowedOrigins: (c: AppContext) => readonly string[];
@@ -86,12 +87,15 @@ export function createCookieOriginGuard(options: {
 		const method = c.req.method.toUpperCase();
 		const isMutation =
 			method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
-		// `/auth/exchange` chooses its transport from the body and enforces the
-		// origin itself only for cookie transport; a browser may hold a cookie
-		// while exchanging with bearer transport.
-		const isExchange = c.req.path === "/auth/exchange";
+		// Any request carrying the ambient cookie needs an Origin check,
+		// including `/auth/exchange` when the body declares bearer transport or
+		// when a stale bearer header made the cookie session unresolved. The
+		// exchange handler also checks cookie transport before a cookie exists.
 		const auth = c.get("auth");
-		if (isMutation && !isExchange && auth?.source === "cookie") {
+		if (
+			isMutation &&
+			(auth?.source === "cookie" || readSessionCookie(c) !== null)
+		) {
 			assertAllowedOrigin(c, options.getAllowedOrigins(c));
 		}
 		await next();

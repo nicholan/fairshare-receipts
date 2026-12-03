@@ -216,6 +216,50 @@ describe("POST /auth/exchange", () => {
 		).toBe(200);
 	});
 
+	it("issues a fresh session when re-exchanging after logout", async () => {
+		const app = createTestApp();
+		const subject = crypto.randomUUID();
+		const sessionId = crypto.randomUUID();
+
+		const first = await app.request(
+			"/auth/exchange",
+			exchangeRequest(await signSupabaseToken({ sub: subject, sessionId }))
+				.init,
+			env,
+		);
+		const firstToken = requireToken(await readExchange(first));
+		const firstStored = await findSessionByTokenHash(
+			makeDb(),
+			await hashSessionToken(firstToken),
+		);
+
+		const logout = await app.request(
+			"/auth/logout",
+			{ method: "POST", headers: { Authorization: `Bearer ${firstToken}` } },
+			env,
+		);
+		expect(logout.status).toBe(204);
+
+		const second = await app.request(
+			"/auth/exchange",
+			exchangeRequest(await signSupabaseToken({ sub: subject, sessionId }))
+				.init,
+			env,
+		);
+		expect(second.status).toBe(200);
+		const secondToken = requireToken(await readExchange(second));
+		const secondStored = await findSessionByTokenHash(
+			makeDb(),
+			await hashSessionToken(secondToken),
+		);
+
+		expect(secondStored?.session.id).not.toBe(firstStored?.session.id);
+		expect(
+			(await app.request("/auth/session", sessionRequest(secondToken), env))
+				.status,
+		).toBe(200);
+	});
+
 	it("upgrades a guest in place and keeps memberships", async () => {
 		const app = createTestApp();
 		const db = makeDb();
@@ -487,6 +531,48 @@ describe("POST /auth/exchange", () => {
 		expect(malformed.status).toBe(400);
 	});
 
+	it("rejects oversized and non-JSON request bodies", async () => {
+		const app = createTestApp();
+
+		const oversized = await app.request(
+			"/auth/exchange",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"CF-Connecting-IP": TEST_CLIENT_IP,
+				},
+				body: JSON.stringify({
+					accessToken: "x".repeat(20 * 1024),
+					transport: "bearer",
+				}),
+			},
+			env,
+		);
+		expect(oversized.status).toBe(413);
+		expect((await readError(oversized)).error.code).toBe("payload_too_large");
+
+		const wrongType = await app.request(
+			"/auth/exchange",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "text/plain",
+					"CF-Connecting-IP": TEST_CLIENT_IP,
+				},
+				body: JSON.stringify({
+					accessToken: await signSupabaseToken(),
+					transport: "bearer",
+				}),
+			},
+			env,
+		);
+		expect(wrongType.status).toBe(415);
+		expect((await readError(wrongType)).error.code).toBe(
+			"unsupported_media_type",
+		);
+	});
+
 	it("rejects cookie transport from a disallowed or missing origin", async () => {
 		const app = createTestApp();
 		const token = await signSupabaseToken();
@@ -516,12 +602,13 @@ describe("POST /auth/exchange", () => {
 		const app = createTestApp({
 			exchangeRateLimit: { limit: 2, windowMs: 60_000 },
 		});
+		const limitedIp = "203.0.113.77";
 
 		for (let attempt = 0; attempt < 2; attempt += 1) {
 			const response = await app.request(
 				"/auth/exchange",
 				exchangeRequest(await signSupabaseToken(), {
-					ip: TEST_CLIENT_IP,
+					ip: limitedIp,
 				}).init,
 				env,
 			);
@@ -531,7 +618,7 @@ describe("POST /auth/exchange", () => {
 		const limited = await app.request(
 			"/auth/exchange",
 			exchangeRequest(await signSupabaseToken(), {
-				ip: TEST_CLIENT_IP,
+				ip: limitedIp,
 			}).init,
 			env,
 		);
@@ -797,6 +884,48 @@ describe("GET /auth/session and POST /auth/logout", () => {
 		).toBe(401);
 	});
 
+	it("revokes both credentials on a mixed cookie and bearer logout", async () => {
+		const app = createTestApp();
+		const cookieExchange = await app.request(
+			"/auth/exchange",
+			exchangeRequest(await signSupabaseToken(), {
+				transport: "cookie",
+			}).init,
+			env,
+		);
+		const cookie = requireSessionIdCookie(cookieExchange);
+
+		const bearerExchange = await app.request(
+			"/auth/exchange",
+			exchangeRequest(await signSupabaseToken()).init,
+			env,
+		);
+		const bearerToken = requireToken(await readExchange(bearerExchange));
+
+		const logout = await app.request(
+			"/auth/logout",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${bearerToken}`,
+					Cookie: `__Host-fairshare_session=${cookie}`,
+					Origin: TEST_WEB_ORIGIN,
+				},
+			},
+			env,
+		);
+		expect(logout.status).toBe(204);
+
+		expect(
+			(await app.request("/auth/session", sessionRequest(cookie, true), env))
+				.status,
+		).toBe(401);
+		expect(
+			(await app.request("/auth/session", sessionRequest(bearerToken), env))
+				.status,
+		).toBe(401);
+	});
+
 	it("rejects a cookie logout without an allowed origin", async () => {
 		const app = createTestApp();
 		const exchange = await app.request(
@@ -931,7 +1060,7 @@ describe("cookie mutation origin guard", () => {
 		expect(allowed.status).toBe(200);
 	});
 
-	it("allows bearer exchange even when a session cookie is also present", async () => {
+	it("requires an origin for bearer exchange while a session cookie is present", async () => {
 		const app = createTestApp();
 		const cookieExchange = await app.request(
 			"/auth/exchange",
@@ -942,7 +1071,7 @@ describe("cookie mutation origin guard", () => {
 		);
 		const cookie = requireSessionIdCookie(cookieExchange);
 
-		const response = await app.request(
+		const blocked = await app.request(
 			"/auth/exchange",
 			{
 				...exchangeRequest(await signSupabaseToken()).init,
@@ -954,9 +1083,83 @@ describe("cookie mutation origin guard", () => {
 			},
 			env,
 		);
-		expect(response.status).toBe(200);
-		const body = await readExchange(response);
+		expect(blocked.status).toBe(403);
+		expect((await readError(blocked)).error.code).toBe("forbidden");
+
+		const allowed = await app.request(
+			"/auth/exchange",
+			{
+				...exchangeRequest(
+					await signSupabaseToken({
+						isAnonymous: false,
+						email: "bearer@example.com",
+						emailVerified: true,
+					}),
+				).init,
+				headers: {
+					"Content-Type": "application/json",
+					"CF-Connecting-IP": TEST_CLIENT_IP,
+					Cookie: `__Host-fairshare_session=${cookie}`,
+					Origin: TEST_WEB_ORIGIN,
+				},
+			},
+			env,
+		);
+		expect(allowed.status).toBe(200);
+		const body = await readExchange(allowed);
 		expect(body.token).toBeDefined();
+		// The ambient cookie session must not participate in a bearer exchange.
+		expect(body.merge).toBeNull();
+		expect(
+			(await app.request("/auth/session", sessionRequest(cookie, true), env))
+				.status,
+		).toBe(200);
+	});
+
+	it("does not merge a cookie guest from an unallowlisted origin", async () => {
+		const app = createTestApp();
+		const victim = await app.request(
+			"/auth/exchange",
+			exchangeRequest(await signSupabaseToken(), {
+				transport: "cookie",
+			}).init,
+			env,
+		);
+		const victimCookie = requireSessionIdCookie(victim);
+
+		const attack = await app.request(
+			"/auth/exchange",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"CF-Connecting-IP": TEST_CLIENT_IP,
+					Cookie: `__Host-fairshare_session=${victimCookie}`,
+					Origin: "http://localhost:9999",
+				},
+				body: JSON.stringify({
+					accessToken: await signSupabaseToken({
+						isAnonymous: false,
+						email: "attacker@example.com",
+						emailVerified: true,
+					}),
+					transport: "bearer",
+				}),
+			},
+			env,
+		);
+
+		expect(attack.status).toBe(403);
+		expect((await readError(attack)).error.code).toBe("forbidden");
+		expect(
+			(
+				await app.request(
+					"/auth/session",
+					sessionRequest(victimCookie, true),
+					env,
+				)
+			).status,
+		).toBe(200);
 	});
 
 	it("lets bearer-authenticated mutations proceed without an origin", async () => {

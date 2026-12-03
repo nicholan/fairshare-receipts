@@ -35,13 +35,10 @@ export function getSupabaseVerifier(env: AppBindings): SupabaseTokenVerifier {
 		verifierCache.set(cacheKey, verifier);
 		return verifier;
 	} catch (error) {
-		throw new ApiError(
-			500,
-			"internal_error",
-			"Authentication is not configured",
-			{
-				cause: error,
-			},
-		);
+		// Keep configuration details out of the response; the cause is retained
+		// for a server-side handler that chooses to log it without secrets.
+		throw new ApiError(500, "internal_error", "Internal server error", {
+			cause: error,
+		});
 	}
 }

@@ -11,7 +11,7 @@ Hono API on Cloudflare Workers for FairShare Receipts. The current Worker expose
 | `POST` | `/auth/logout`   | Local cookie or bearer token           | Revoke the local session and clear the web cookie  |
 | `GET`  | `/`              | None                                   | Placeholder root response                          |
 
-`/auth/exchange` requires explicit `transport: "cookie" | "bearer"`. Cookie transport sets the `__Host-fairshare_session` cookie and omits the raw token from the response; bearer transport returns `token`. Cookie requests must include an allowlisted `Origin`. Errors use `{ "error": { "code", "message", "retryAfterSeconds"? } }`.
+`/auth/exchange` requires explicit `transport: "cookie" | "bearer"`, `Content-Type: application/json`, and a body of at most 16 KiB. Cookie transport sets the `__Host-fairshare_session` cookie and omits the raw token from the response; bearer transport returns `token`. Any request carrying the session cookie — including bearer transport — must include an allowlisted `Origin`; a cookie session is not used as the exchange’s current session in bearer mode. Logout revokes both a bearer credential and a separately presented cookie session. Errors use `{ "error": { "code", "message", "retryAfterSeconds"? } }`, including `payload_too_large` (413) and `unsupported_media_type` (415).
 
 ## Commands
 
@@ -25,7 +25,7 @@ bun run test        # Vitest in the Workers runtime; local D1 with migrations
 bun run typecheck   # tsc --noEmit
 ```
 
-The Vitest suite uses `@cloudflare/vitest-plugin` and applies `packages/db/drizzle` migrations to an isolated local D1 database. It covers identity queries, JWT verification, exchange/session/logout, guest upgrade and merge, rate limits, CORS/origin checks, and membership authorization. There is no API test runner for mobile or the db package separately.
+The Vitest suite (7 files, 67 cases) uses `@cloudflare/vitest-plugin` and applies `packages/db/drizzle` migrations to an isolated local D1 database. It covers identity queries, JWT verification (including required role claims), exchange/session/logout, guest upgrade and merge, rate limits and identifier hashing, cleanup, CORS/origin checks, and membership authorization. There is no API test runner for mobile or the db package separately.
 
 ## Configuration
 
@@ -34,14 +34,16 @@ Local values live in `.dev.vars` (git-ignored, mode `600`). The committed `.dev.
 - `SUPABASE_URL` — used to derive the issuer (`<url>/auth/v1`) and the default JWKS URL.
 - `SUPABASE_JWKS_URL` — optional explicit JWKS override.
 - `WEB_ORIGIN` — comma-separated allowed browser origins for CORS and cookie-origin checks.
+- `RATE_LIMIT_PEPPER` — optional long random secret; when set, rate-limit identifiers are HMAC-SHA-256 rather than plain SHA-256. Set it in deployed environments.
 - `SUPABASE_SERVICE_ROLE_KEY` — not used by the auth layer; reserved for a future server-side Supabase admin job. Keep it server-side only.
 
 No Supabase secret is required to verify access tokens. In deployed environments, provide these as Worker vars/secrets; the auth routes fail closed if the issuer cannot be resolved.
 
-`wrangler.jsonc` provides two bindings:
+`wrangler.jsonc` provides two bindings and an hourly Cron Trigger:
 
 - `DB` — D1 database `fairshare-db`. The `database_id` is a placeholder and all migrations have only been applied to local D1.
 - `RECEIPTS` — R2 bucket `fairshare-receipts`. No read/write code exists yet.
+- `triggers.crons` — `17 * * * *` runs `runCleanup`, deleting expired/revoked sessions and rate-limit windows older than one day. Local Wrangler does not schedule it.
 
 The `AI` binding is commented out until the extraction pipeline lands.
 

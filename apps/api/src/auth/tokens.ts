@@ -21,7 +21,30 @@ export async function sha256Hex(value: string): Promise<string> {
 		"SHA-256",
 		new TextEncoder().encode(value),
 	);
-	const bytes = new Uint8Array(digest);
+	return toHex(new Uint8Array(digest));
+}
+
+/**
+ * Keyed hash for pseudonymous rate-limit identifiers. A server-side pepper
+ * prevents the small IPv4 space from being reversed by enumeration.
+ */
+export async function hmacSha256Hex(
+	secret: string,
+	value: string,
+): Promise<string> {
+	const encoder = new TextEncoder();
+	const key = await crypto.subtle.importKey(
+		"raw",
+		encoder.encode(secret),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	const digest = await crypto.subtle.sign("HMAC", key, encoder.encode(value));
+	return toHex(new Uint8Array(digest));
+}
+
+function toHex(bytes: Uint8Array): string {
 	let hex = "";
 	for (const byte of bytes) {
 		hex += byte.toString(16).padStart(2, "0");

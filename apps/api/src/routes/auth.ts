@@ -5,6 +5,7 @@ import {
 	authExchangeInputSchema,
 } from "@fairshare/shared";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
 	clearSessionCookie,
 	readSessionCookie,
@@ -14,7 +15,7 @@ import { type ExchangeResult, exchangeSupabaseToken } from "../auth/exchange";
 import type { SupabaseTokenVerifier } from "../auth/jwt";
 import { requireAuthContext } from "../auth/middleware";
 import { assertAllowedOrigin } from "../auth/origin";
-import type { SessionPolicy } from "../auth/session";
+import { resolveSession, type SessionPolicy } from "../auth/session";
 import { ApiError } from "../http/errors";
 import {
 	checkRateLimit,
@@ -23,6 +24,9 @@ import {
 } from "../http/rate-limit";
 import { parseJsonBody } from "../http/validation";
 import type { AppContext, AppEnv } from "../types";
+
+/** An access token is small; this also bounds unauthenticated JSON parsing. */
+const AUTH_EXCHANGE_MAX_BODY_BYTES = 16 * 1024;
 
 export interface AuthRouteDeps {
 	readonly now: () => Date;
@@ -40,61 +44,85 @@ export function createAuthRoutes(deps: AuthRouteDeps): Hono<AppEnv> {
 		await next();
 	});
 
-	router.post("/exchange", async (c) => {
-		const body = await parseJsonBody(c, authExchangeInputSchema);
-		const now = deps.now();
+	router.post(
+		"/exchange",
+		bodyLimit({
+			maxSize: AUTH_EXCHANGE_MAX_BODY_BYTES,
+			onError: () => {
+				throw new ApiError(
+					413,
+					"payload_too_large",
+					"Request body is too large",
+				);
+			},
+		}),
+		async (c) => {
+			const now = deps.now();
 
-		// Cookie transport is ambient-credential auth: require a same-origin
-		// browser request before any token verification.
-		if (body.transport === "cookie") {
-			assertAllowedOrigin(c, deps.getAllowedOrigins(c));
-		}
+			// Rate-limit before parsing so unauthenticated requests cannot spend
+			// parser CPU ahead of the abuse control.
+			const decision = await checkRateLimit(c.get("db"), {
+				scope: "auth.exchange",
+				identifier: clientIdentifier(c.req.raw),
+				config: deps.exchangeRateLimit,
+				now,
+				pepper: c.env.RATE_LIMIT_PEPPER,
+			});
+			if (!decision.allowed) {
+				throw new ApiError(
+					429,
+					"rate_limited",
+					"Too many authentication attempts; try again later",
+					{ retryAfterSeconds: decision.retryAfterSeconds },
+				);
+			}
 
-		const decision = await checkRateLimit(c.get("db"), {
-			scope: "auth.exchange",
-			identifier: clientIdentifier(c.req.raw),
-			config: deps.exchangeRateLimit,
-			now,
-		});
-		if (!decision.allowed) {
-			throw new ApiError(
-				429,
-				"rate_limited",
-				"Too many authentication attempts; try again later",
-				{ retryAfterSeconds: decision.retryAfterSeconds },
-			);
-		}
+			const body = await parseJsonBody(c, authExchangeInputSchema);
 
-		const auth = c.get("auth");
-		const result = await exchangeSupabaseToken(c.get("db"), {
-			accessToken: body.accessToken,
-			verifier: deps.getVerifier(c),
-			currentSession:
-				auth === null
+			// Cookie transport is ambient-credential auth, and a session cookie
+			// can resolve even when the body declares bearer transport. Require a
+			// same-origin browser request in both cases, before token verification.
+			if (body.transport === "cookie" || readSessionCookie(c) !== null) {
+				assertAllowedOrigin(c, deps.getAllowedOrigins(c));
+			}
+
+			const auth = c.get("auth");
+			// Never use an ambient cookie session for a bearer exchange. The
+			// browser client must choose cookie transport if it wants the cookie
+			// session to participate; this keeps a CSRF miss from merging a guest.
+			const currentSession =
+				auth === null ||
+				(body.transport === "bearer" && auth.source === "cookie")
 					? null
-					: { principal: auth.principal, session: auth.session },
-			now,
-			policy: deps.policy,
-		});
+					: { principal: auth.principal, session: auth.session };
 
-		const response = buildExchangeResponse(result);
-		if (body.transport === "cookie") {
-			// Never let the cookie outlive the stored absolute session expiry.
-			const maxAgeSeconds = Math.max(
-				1,
-				Math.floor(
-					(result.session.absoluteExpiresAt.getTime() - now.getTime()) / 1000,
-				),
+			const result = await exchangeSupabaseToken(c.get("db"), {
+				accessToken: body.accessToken,
+				verifier: deps.getVerifier(c),
+				currentSession,
+				now,
+				policy: deps.policy,
+			});
+
+			const response = buildExchangeResponse(result);
+			if (body.transport === "cookie") {
+				// Never let the cookie outlive the stored absolute session expiry.
+				const maxAgeSeconds = Math.max(
+					1,
+					Math.floor(
+						(result.session.absoluteExpiresAt.getTime() - now.getTime()) / 1000,
+					),
+				);
+				writeSessionCookie(c, result.token, maxAgeSeconds);
+				return c.json(response satisfies AuthExchangeResponse, 200);
+			}
+
+			return c.json(
+				{ ...response, token: result.token } satisfies AuthExchangeResponse,
+				200,
 			);
-			writeSessionCookie(c, result.token, maxAgeSeconds);
-			return c.json(response satisfies AuthExchangeResponse, 200);
-		}
-
-		return c.json(
-			{ ...response, token: result.token } satisfies AuthExchangeResponse,
-			200,
-		);
-	});
+		},
+	);
 
 	router.get("/session", (c) => {
 		const auth = requireAuthContext(c);
@@ -116,19 +144,35 @@ export function createAuthRoutes(deps: AuthRouteDeps): Hono<AppEnv> {
 	router.post("/logout", async (c) => {
 		const now = deps.now();
 		const auth = c.get("auth");
+		const cookieToken = readSessionCookie(c);
 
 		// Cookie-origin protection is applied globally in `createApp`; this
-		// handler only revokes and clears.
+		// handler revokes every credential the request actually carries, so a
+		// mixed cookie + bearer request cannot leave one session alive.
+		const sessionIds = new Set<string>();
 		if (auth !== null) {
-			await revokeSession(c.get("db"), {
-				sessionId: auth.session.id,
-				revokedAt: now,
-			});
+			sessionIds.add(auth.session.id);
 		}
+		if (cookieToken !== null) {
+			const cookieSession = await resolveSession(c.get("db"), {
+				token: cookieToken,
+				now,
+				policy: deps.policy,
+			});
+			if (cookieSession !== null) {
+				sessionIds.add(cookieSession.session.id);
+			}
+		}
+
+		await Promise.all(
+			[...sessionIds].map((sessionId) =>
+				revokeSession(c.get("db"), { sessionId, revokedAt: now }),
+			),
+		);
 
 		// Clear even when the cookie was already invalid so browsers do not keep
 		// sending a dead token.
-		if (auth?.source === "cookie" || readSessionCookie(c) !== null) {
+		if (cookieToken !== null) {
 			clearSessionCookie(c);
 		}
 

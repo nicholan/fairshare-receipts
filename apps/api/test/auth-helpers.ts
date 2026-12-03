@@ -44,16 +44,21 @@ export interface TestClaims {
 	readonly role?: string;
 	readonly omitSessionId?: boolean;
 	readonly omitSubject?: boolean;
+	readonly omitIsAnonymous?: boolean;
+	readonly omitRole?: boolean;
 }
 
 export async function signSupabaseToken(
 	claims: TestClaims = {},
 ): Promise<string> {
 	const nowSeconds = Math.floor(Date.now() / 1000);
-	const payload: Record<string, unknown> = {
-		is_anonymous: claims.isAnonymous ?? true,
-		role: claims.role ?? "authenticated",
-	};
+	const payload: Record<string, unknown> = {};
+	if (claims.omitIsAnonymous !== true) {
+		payload.is_anonymous = claims.isAnonymous ?? true;
+	}
+	if (claims.omitRole !== true) {
+		payload.role = claims.role ?? "authenticated";
+	}
 	if (claims.omitSubject !== true) {
 		payload.sub = claims.sub ?? crypto.randomUUID();
 	}
@@ -82,6 +87,7 @@ export function createTestApp(
 	} = {},
 ): Hono<AppEnv> {
 	return createApp({
+		exchangeRateLimit: { limit: 1_000, windowMs: 60_000 },
 		...options,
 		verifySupabaseToken: testVerifier,
 		allowedOrigins: options.allowedOrigins ?? [TEST_WEB_ORIGIN],

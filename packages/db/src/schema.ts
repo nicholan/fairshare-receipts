@@ -280,6 +280,11 @@ export const receiptItems = sqliteTable(
 	],
 );
 
+/**
+ * The API must verify that `item_id` and `member_id` resolve to the same trip.
+ * SQLite cannot express that composite invariant without denormalizing trip_id
+ * onto receipts/items, so this is a query-layer authorization rule.
+ */
 export const itemClaims = sqliteTable(
 	"item_claims",
 	{
@@ -297,6 +302,10 @@ export const itemClaims = sqliteTable(
 	],
 );
 
+/**
+ * The API must verify that both members and `trip_id` refer to the same trip;
+ * the foreign keys alone do not encode that composite relationship.
+ */
 export const settlements = sqliteTable(
 	"settlements",
 	{

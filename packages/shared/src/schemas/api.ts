@@ -10,6 +10,8 @@ export const apiErrorCodeSchema = v.picklist([
 	"forbidden",
 	"not_found",
 	"conflict",
+	"payload_too_large",
+	"unsupported_media_type",
 	"rate_limited",
 	"internal_error",
 ]);

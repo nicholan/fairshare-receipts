@@ -9,6 +9,9 @@ SUPABASE_JWKS_URL=https://your-project-ref.supabase.co/auth/v1/.well-known/jwks.
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-or-secret-key
 # Comma-separated browser origins allowed for CORS and cookie-origin checks.
 WEB_ORIGIN=http://localhost:8081
+# Optional server-side pepper for HMAC-hashed rate-limit identifiers. Set a
+# long random value in deployed environments; leave empty locally if desired.
+RATE_LIMIT_PEPPER=
 
 # Extraction provider (not implemented yet)
 # EXTRACTION_PROVIDER=workers-ai

@@ -12,6 +12,8 @@ export interface AppBindings extends CloudflareBindings {
 	readonly SUPABASE_URL?: string;
 	readonly SUPABASE_JWKS_URL?: string;
 	readonly WEB_ORIGIN?: string;
+	/** Optional HMAC pepper for pseudonymous rate-limit identifiers. */
+	readonly RATE_LIMIT_PEPPER?: string;
 }
 
 export type AuthSource = "cookie" | "bearer";

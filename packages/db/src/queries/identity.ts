@@ -273,7 +273,8 @@ export async function markIdentityDeleted(
 
 /**
  * Creates a session, or rotates the token and expiry of the existing session
- * for the same Supabase session id. A revoked session is never revived.
+ * for the same Supabase session id. A revoked or absolutely expired row is
+ * replaced with a fresh session instead of being rotated into a dead token.
  */
 export async function upsertSession(
 	db: Database,
@@ -294,27 +295,36 @@ export async function upsertSession(
 			.limit(1);
 
 		if (existing !== undefined) {
-			// Rotation never extends the hard lifetime cap, even if the caller
-			// passes a longer idle expiry.
-			const expiresAt = new Date(
-				Math.min(
-					input.expiresAt.getTime(),
-					existing.absoluteExpiresAt.getTime(),
-				),
-			);
-			const [rotated] = await db
-				.update(sessions)
-				.set({
-					tokenHash: input.tokenHash,
-					lastSeenAt: input.lastSeenAt,
-					expiresAt,
-				})
-				.where(eq(sessions.id, existing.id))
-				.returning();
-			if (rotated === undefined) {
-				throw new Error("Failed to rotate session");
+			const unusable =
+				existing.revokedAt !== null ||
+				existing.absoluteExpiresAt.getTime() <= input.createdAt.getTime();
+			if (unusable) {
+				// Free the unique (principal, supabase_session_id) slot so the
+				// caller gets a genuinely fresh session after re-authentication.
+				await db.delete(sessions).where(eq(sessions.id, existing.id));
+			} else {
+				// Rotation never extends the hard lifetime cap, even if the caller
+				// passes a longer idle expiry.
+				const expiresAt = new Date(
+					Math.min(
+						input.expiresAt.getTime(),
+						existing.absoluteExpiresAt.getTime(),
+					),
+				);
+				const [rotated] = await db
+					.update(sessions)
+					.set({
+						tokenHash: input.tokenHash,
+						lastSeenAt: input.lastSeenAt,
+						expiresAt,
+					})
+					.where(eq(sessions.id, existing.id))
+					.returning();
+				if (rotated === undefined) {
+					throw new Error("Failed to rotate session");
+				}
+				return rotated;
 			}
-			return rotated;
 		}
 	}
 
@@ -435,6 +445,8 @@ export async function revokeSessionsBeyondLimit(
 		readonly principalId: string;
 		readonly keep: number;
 		readonly now: Date;
+		/** Session just issued by the caller; always kept when present. */
+		readonly protectedSessionId?: string;
 	},
 ): Promise<string[]> {
 	if (!Number.isInteger(input.keep) || input.keep < 1) {
@@ -459,7 +471,18 @@ export async function revokeSessionsBeyondLimit(
 		)
 		.limit(SESSION_PRUNE_SCAN_LIMIT);
 
-	const excessIds = active.slice(input.keep).map((row) => row.id);
+	const orderedIds = active.map((row) => row.id);
+	if (input.protectedSessionId !== undefined) {
+		const protectedIndex = orderedIds.indexOf(input.protectedSessionId);
+		if (protectedIndex > 0) {
+			const [protectedId] = orderedIds.splice(protectedIndex, 1);
+			if (protectedId !== undefined) {
+				orderedIds.unshift(protectedId);
+			}
+		}
+	}
+
+	const excessIds = orderedIds.slice(input.keep);
 	if (excessIds.length === 0) {
 		return [];
 	}
@@ -494,10 +517,14 @@ export async function deleteExpiredSessions(
 }
 
 /**
- * Moves guest memberships to the account where the account has no membership in
- * that trip. Conflicting memberships stay in place and are marked with the
- * account member they collide with. The unique `principal_merges` row makes a
- * retry idempotent; the batch rolls back if the audit insert conflicts.
+ * Moves active guest memberships to the account where the account has no
+ * membership in that trip. Removed guest rows grant no access and are left
+ * untouched so a merge cannot move (or block on) historical memberships.
+ * Conflicting memberships stay in place and are marked with the account member
+ * they collide with. Removed account rows still count as an existing
+ * membership, so a host's removal is not undone by a guest merge. The unique
+ * `principal_merges` row makes a retry idempotent; the batch rolls back if the
+ * audit insert conflicts.
  */
 export async function mergeGuestIntoAccount(
 	db: Database,
@@ -524,7 +551,12 @@ export async function mergeGuestIntoAccount(
 	const guestMembers = await db
 		.select()
 		.from(tripMembers)
-		.where(eq(tripMembers.principalId, input.guestPrincipalId));
+		.where(
+			and(
+				eq(tripMembers.principalId, input.guestPrincipalId),
+				isNull(tripMembers.removedAt),
+			),
+		);
 	const accountMembers = await db
 		.select()
 		.from(tripMembers)

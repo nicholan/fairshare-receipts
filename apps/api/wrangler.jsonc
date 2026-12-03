@@ -24,5 +24,9 @@
 	],
 	"observability": {
 		"enabled": true
+	},
+	// Hourly cleanup of expired/revoked sessions and old rate-limit windows.
+	"triggers": {
+		"crons": ["17 * * * *"]
 	}
 }

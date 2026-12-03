@@ -18,7 +18,8 @@ const supabaseAccessTokenClaimsSchema = v.object({
 	is_anonymous: v.optional(v.boolean()),
 	email: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(320)))),
 	email_verified: v.optional(v.boolean()),
-	role: v.optional(v.string()),
+	/** Required: a user token must not be interpreted as a service/anon key. */
+	role: v.literal("authenticated"),
 });
 
 export interface SupabaseIdentityClaims {
@@ -78,16 +79,12 @@ export function createSupabaseTokenVerifier(
 		}
 		const claims = parsed.output;
 
-		// Reject service / anon keys if one is ever presented as a user token.
-		if (claims.role !== undefined && claims.role !== "authenticated") {
-			throw new SupabaseTokenError("Access token role is not a user");
-		}
-
 		const email = claims.email ?? null;
 		return {
 			subject: claims.sub,
 			sessionId: claims.session_id,
-			isAnonymous: claims.is_anonymous === true,
+			// Missing is_anonymous is not proof of an account; fail toward guest.
+			isAnonymous: claims.is_anonymous !== false,
 			email: email === null || email.trim() === "" ? null : email,
 			emailVerified: claims.email_verified === true,
 		};

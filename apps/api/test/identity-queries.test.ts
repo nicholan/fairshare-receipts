@@ -239,6 +239,7 @@ describe("guest merge", () => {
 
 		const sharedTripId = testId("trip");
 		const guestOnlyTripId = testId("trip");
+		const removedTripId = testId("trip");
 		await db.insert(trips).values([
 			{
 				id: sharedTripId,
@@ -252,6 +253,13 @@ describe("guest merge", () => {
 				name: "Guest trip",
 				currency: "EUR",
 				joinCode: `G${testId("code")}`,
+				createdAt: now,
+			},
+			{
+				id: removedTripId,
+				name: "Removed trip",
+				currency: "EUR",
+				joinCode: `R${testId("code")}`,
 				createdAt: now,
 			},
 		]);
@@ -284,6 +292,15 @@ describe("guest merge", () => {
 				isHost: true,
 				joinedAt: now,
 			},
+			{
+				id: testId("member"),
+				tripId: removedTripId,
+				principalId: guest.id,
+				displayName: "Former guest",
+				isHost: false,
+				joinedAt: now,
+				removedAt: now,
+			},
 		]);
 
 		const result = await mergeGuestIntoAccount(db, {
@@ -294,6 +311,15 @@ describe("guest merge", () => {
 
 		expect(result.movedMemberIds).toEqual([guestOnlyMemberId]);
 		expect(result.conflictMemberIds).toEqual([guestConflictMemberId]);
+
+		const removedMembership = (
+			await db
+				.select()
+				.from(tripMembers)
+				.where(eq(tripMembers.tripId, removedTripId))
+		)[0];
+		expect(removedMembership?.principalId).toBe(guest.id);
+		expect(removedMembership?.removedAt).toEqual(now);
 
 		const [moved] = await db
 			.select()

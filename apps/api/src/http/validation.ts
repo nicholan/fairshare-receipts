@@ -12,6 +12,19 @@ import { ApiError } from "./errors";
 export async function parseJsonBody<
 	TSchema extends BaseSchema<unknown, unknown, BaseIssue<unknown>>,
 >(c: AppContext, schema: TSchema): Promise<InferOutput<TSchema>> {
+	const contentType = c.req
+		.header("content-type")
+		?.split(";")[0]
+		?.trim()
+		.toLowerCase();
+	if (contentType !== "application/json") {
+		throw new ApiError(
+			415,
+			"unsupported_media_type",
+			"Content-Type must be application/json",
+		);
+	}
+
 	let input: unknown;
 	try {
 		input = await c.req.json();

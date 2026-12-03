@@ -98,6 +98,13 @@ describe("apiErrorSchema", () => {
 				},
 			}).success,
 		).toBe(true);
+		for (const code of ["payload_too_large", "unsupported_media_type"]) {
+			expect(
+				v.safeParse(apiErrorSchema, {
+					error: { code, message: "Request rejected" },
+				}).success,
+			).toBe(true);
+		}
 	});
 
 	test("rejects unknown codes and non-positive retry hints", () => {

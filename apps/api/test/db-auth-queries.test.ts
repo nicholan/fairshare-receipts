@@ -12,13 +12,14 @@ import {
 	rateLimits,
 	revokeSession,
 	revokeSessionsBeyondLimit,
+	sessions,
 	syncAccountContact,
 	touchSession,
 	tripMembers,
 	trips,
 	upsertSession,
 } from "@fairshare/db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { describe, expect, it } from "vitest";
 
@@ -104,6 +105,44 @@ describe("session pruning and touch", () => {
 		expect(revoked).toEqual(
 			expect.arrayContaining([sessionIds[0], sessionIds[1]]),
 		);
+	});
+
+	it("never prunes the protected newly issued session", async () => {
+		const db = makeDb();
+		const principal = await createGuestPrincipal(db, {
+			id: testId("guest"),
+			now,
+		});
+		const sessionIds = ["s1", "s2", "s3"];
+
+		for (const id of sessionIds) {
+			await upsertSession(db, {
+				id,
+				principalId: principal.id,
+				tokenHash: testId("hash"),
+				supabaseSessionId: testId("supabase-session"),
+				createdAt: now,
+				lastSeenAt: now,
+				expiresAt: new Date(now.getTime() + 30 * DAY_MS),
+				absoluteExpiresAt: new Date(now.getTime() + 90 * DAY_MS),
+			});
+		}
+
+		const revoked = await revokeSessionsBeyondLimit(db, {
+			principalId: principal.id,
+			keep: 2,
+			now,
+			protectedSessionId: "s1",
+		});
+
+		expect(revoked).toEqual(["s2"]);
+		const remaining = await db
+			.select({ id: sessions.id })
+			.from(sessions)
+			.where(
+				and(eq(sessions.principalId, principal.id), isNull(sessions.revokedAt)),
+			);
+		expect(remaining.map((row) => row.id).sort()).toEqual(["s1", "s3"]);
 	});
 
 	it("does not touch a revoked session", async () => {

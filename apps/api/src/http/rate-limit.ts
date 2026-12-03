@@ -1,6 +1,6 @@
 import { consumeRateLimit, type Database } from "@fairshare/db";
 
-import { sha256Hex } from "../auth/tokens";
+import { hmacSha256Hex, sha256Hex } from "../auth/tokens";
 
 export interface RateLimitConfig {
 	readonly limit: number;
@@ -35,6 +35,19 @@ export function clientIdentifier(request: Request): string {
 }
 
 /**
+ * Hashes a caller identifier before storage. With a pepper configured this is
+ * an HMAC, not a plain digest, so the IPv4 space cannot be enumerated from D1.
+ */
+export async function hashRateLimitIdentifier(
+	identifier: string,
+	pepper?: string,
+): Promise<string> {
+	return pepper === undefined || pepper === ""
+		? sha256Hex(identifier)
+		: hmacSha256Hex(pepper, identifier);
+}
+
+/**
  * Fixed-window limiter backed by D1. Identifiers are hashed before storage so
  * raw IP addresses are not persisted. Returns the decision for this request.
  */
@@ -45,6 +58,7 @@ export async function checkRateLimit(
 		readonly identifier: string;
 		readonly config: RateLimitConfig;
 		readonly now: Date;
+		readonly pepper?: string;
 	},
 ): Promise<RateLimitDecision> {
 	const windowIndex = Math.floor(input.now.getTime() / input.config.windowMs);
@@ -55,7 +69,10 @@ export async function checkRateLimit(
 		Math.ceil((windowEndsAt - input.now.getTime()) / 1000),
 	);
 
-	const identifierHash = await sha256Hex(input.identifier);
+	const identifierHash = await hashRateLimitIdentifier(
+		input.identifier,
+		input.pepper,
+	);
 	const count = await consumeRateLimit(db, {
 		key: `${input.scope}:${identifierHash}:${windowIndex}`,
 		windowStart,

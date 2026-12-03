@@ -30,9 +30,9 @@ export function parseAllowedOrigins(
 }
 
 /**
- * CSRF / origin guard for cookie-authenticated state changes. Requests without
- * an explicit, allowed Origin are rejected; bearer-authenticated clients do not
- * rely on ambient credentials and are not subject to this check.
+ * CSRF / origin guard for state changes carrying the ambient session cookie.
+ * Requests without an explicit, allowed Origin are rejected; bearer-only
+ * clients do not rely on ambient credentials and are not subject to this check.
  */
 export function assertAllowedOrigin(
 	c: AppContext,

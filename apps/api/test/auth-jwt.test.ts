@@ -120,6 +120,17 @@ describe("Supabase access token verification", () => {
 		await expectRejected(await signSupabaseToken({ role: "service_role" }));
 	});
 
+	it("rejects a token with no role claim", async () => {
+		await expectRejected(await signSupabaseToken({ omitRole: true }));
+	});
+
+	it("treats a missing is_anonymous claim as a guest", async () => {
+		const claims = await testVerifier(
+			await signSupabaseToken({ omitIsAnonymous: true }),
+		);
+		expect(claims.isAnonymous).toBe(true);
+	});
+
 	it("rejects malformed tokens", async () => {
 		await expectRejected("not-a-jwt");
 		await expectRejected("a.b.c");
