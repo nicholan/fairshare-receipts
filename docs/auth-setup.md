@@ -58,7 +58,11 @@ confirm the target account is future work.
    manual linking; a guest linking Google/GitHub uses `linkIdentity()`. If
    manual linking is disabled, the client reports the configuration error and
    the user can use the existing-account sign-in mode instead (memberships are
-   then merged by the API).
+   then merged by the API). The in-place link also requires that the provider
+   identity does not already belong to another Supabase user. A Google account
+   that was already used to sign in will return `identity_already_exists`; use
+   **Existing account** sign-in for that account, which merges the guest's
+   memberships, or test the in-place link with a different provider account.
 3. **Email:** enable email sign-in and magic links. The default
    `{{ .ConfirmationURL }}` works with the client callback. Custom SMTP and the
    Send Email Hook remain Phase 5 work; Supabase's default mailer is enough for

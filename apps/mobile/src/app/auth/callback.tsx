@@ -31,6 +31,7 @@ export default function AuthCallbackScreen() {
 	const tokenHash = normalizeParam(params.token_hash);
 	const error = normalizeParam(params.error);
 	const errorCode = normalizeParam(params.error_code);
+	const hasProviderError = error !== undefined || errorCode !== undefined;
 
 	useEffect(() => {
 		let cancelled = false;
@@ -51,8 +52,10 @@ export default function AuthCallbackScreen() {
 				}
 				// A reload or a re-opened single-use link can fail after a valid
 				// local session already exists. Prefer that session to a dead-end
-				// error screen.
-				if (await restoreLocalSession()) {
+				// error screen, but never hide a provider/linking error: an
+				// identity_already_exists or access_denied callback must be shown,
+				// otherwise a failed guest upgrade looks like "nothing happened".
+				if (!hasProviderError && (await restoreLocalSession())) {
 					if (!cancelled) {
 						router.replace("/");
 					}
@@ -72,6 +75,7 @@ export default function AuthCallbackScreen() {
 		completeAuthCallback,
 		error,
 		errorCode,
+		hasProviderError,
 		restoreLocalSession,
 		router,
 		tokenHash,
