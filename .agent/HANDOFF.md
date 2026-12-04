@@ -190,15 +190,17 @@ layer.**
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `d6f0fbd`. Local commits ahead include
-  `816bb65` (prior docs-only handoff), `af2814f` (Phase 3 client auth),
-  `3477493` (prior handoff), `da505a4` (review hardening), `c7fbbc7` (prior
-  handoff), `58bf417` (local Android development build), `b4b6eaa` (home
-  layout), `b73bcef` (provider callback errors), and this handoff record.
-- Nothing was pushed.
+- Branch `main`; `origin/main` is at `7aa5270`, which includes the Phase 3
+  implementation, review hardening, home/callback fixes, local Android build
+  configuration, and the local build/start scripts. This handoff record is the
+  only additional local commit until pushed.
 - No EAS configuration is committed and no EAS build was used. The local
-  Android build is `bunx expo run:android`; generated native directories are
-  gitignored.
+  Android build uses `expo-dev-client`, `bun run build:android`, and
+  `bun run install:android`; generated native directories are gitignored.
+- Local commands: `bun run start:api`, `bun run start:web`,
+  `bun run start:mobile`, `bun run build:android`, `bun run install:android`.
+  The new scripts wrap the manually verified prebuild/Gradle/adb flow; the
+  scripts themselves were not separately run end-to-end after being added.
 - No deployment, remote D1/R2 resource, or remote migration was performed.
   `.dsh/` remains ignored.
 
