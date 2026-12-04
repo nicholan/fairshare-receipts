@@ -81,6 +81,7 @@ export default function HomeScreen() {
 		<ThemedView style={styles.container}>
 			<SafeAreaView style={styles.safeArea}>
 				<ScrollView
+					style={styles.scrollView}
 					contentContainerStyle={styles.scrollContent}
 					showsVerticalScrollIndicator={false}
 				>
@@ -248,11 +249,17 @@ const styles = StyleSheet.create({
 	},
 	safeArea: {
 		flex: 1,
+		width: "100%",
 		alignItems: "center",
+	},
+	scrollView: {
+		flex: 1,
+		width: "100%",
 	},
 	scrollContent: {
 		width: "100%",
 		maxWidth: MaxContentWidth,
+		alignSelf: "center",
 		paddingHorizontal: Spacing.four,
 		paddingTop: Spacing.six,
 		paddingBottom: BottomTabInset + Spacing.four,
