@@ -6,13 +6,16 @@ FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2
 (database, API, identity) is complete at the API layer. This session implemented
 **ADR-0008 Phase 3 client authentication** in `apps/mobile`, then completed a
 security and quality hardening pass over that work. Local checks and Expo
-bundles pass; manual Supabase/Cloudflare/Google configuration and a live device
-smoke test remain. Trip/balance endpoints are intentionally **not** started: the
-principal-key mapping and cross-trip claim/settlement validation come first.
+bundles pass, and the core auth flows have been smoke-tested on web and on a
+physical Pixel 10a using a local Android development build. Remaining provider
+and edge-case checks (native magic-link return after the email rate limit,
+GitHub, CAPTCHA) are not blocking the next development step. Trip/balance
+endpoints are intentionally **not** started: the principal-key mapping and
+cross-trip claim/settlement validation come first.
 
-**Client auth is implemented, reviewed, and locally verified. Next session
-starts with the manual auth configuration/smoke test, then the principal-keyed
-query layer.**
+**Client auth is implemented, reviewed, and verified for the core web and
+Android-device paths. The next development step is the principal-keyed query
+layer.**
 
 ## Status
 
@@ -55,10 +58,23 @@ query layer.**
     chunking, and the authorized-fetch wrapper. Root `test` now includes mobile;
     CI runs it plus a web `expo export`. Mobile test files have their own
     typecheck project.
+  - **Local Android development build.** Installed `expo-dev-client`, switched
+    the Android/iOS scripts to `expo run:*`, set the `fairshare` app/package
+    identifiers, and documented the local toolchain. No EAS configuration is
+    used or committed.
+  - **Device smoke test.** On a physical Pixel 10a: guest sign-in/logout,
+    magic-link account creation/sign-in, Google sign-in to an existing account,
+    and Google identity linking with a new account all work. An existing Google
+    identity linking attempt now shows `identity_already_exists` instead of
+    silently restoring the guest session.
+  - **UI fixes.** Home content is constrained to the viewport instead of growing
+    to the 800 dp max content width; the layout fits a phone. The auth callback
+    no longer restores the guest session over provider errors.
   - **Docs.** Updated `README.md`, `apps/mobile/README.md`,
     `docs/architecture.md`, `docs/auth-setup.md`, and ADR-0008.
 - In progress:
-  - None in code. Manual dashboard configuration and live smoke testing remain.
+  - None in code. Remaining checks are native magic-link return after the
+    Supabase email rate limit resets, GitHub, and CAPTCHA.
 - Prior work still in place:
   - API auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS
     verification, local hashed sessions, guest upgrade/merge, CORS, D1 rate
@@ -99,7 +115,14 @@ query layer.**
   API upgrades in place. Signing in to an existing account uses the normal flow
   and the API merges memberships only where the account has none. Conflicts are
   surfaced; resolution UI is future work. Manual linking must be enabled in
-  Supabase for the OAuth link path.
+  Supabase for the OAuth link path. An in-place link cannot reuse a provider
+  identity that already belongs to another Supabase user; that path returns
+  `identity_already_exists`, and the existing-account flow is the correct merge
+  path.
+- **Local Android builds, not EAS.** `expo-dev-client` is installed and the
+  Android/iOS scripts run `expo run:*` against the local toolchain. Do not add
+  EAS build configuration or a project ID unless the user explicitly asks for
+  it.
 - **SecureStore is chunked** because Supabase session JSON can exceed the
   platforms' historical ~2 KiB payload limit. Do not replace it with a single
   unframed value without checking that limit.
@@ -142,6 +165,8 @@ query layer.**
   guest/sign-in/upgrade flows, callback handling, cookie confirmation, logout.
 - `apps/mobile/src/auth/errors.ts` — user-safe auth/API error mapping.
 - `apps/mobile/src/auth/transport.ts` — explicit cookie/bearer selection.
+- `apps/mobile/app.json` / `package.json` — `fairshare` name/Android package,
+  `expo-dev-client`, and local `expo run:*` scripts.
 - `apps/mobile/src/app/_layout.tsx` — ThemeProvider, AuthProvider, root Stack.
 - `apps/mobile/src/app/(tabs)/` — tab layout, home, explore.
 - `apps/mobile/src/app/auth/sign-in.tsx` — magic link, Google/GitHub, guest
@@ -165,13 +190,17 @@ query layer.**
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `d6f0fbd`. Local commits ahead are
+- Branch `main`; `origin/main` is at `d6f0fbd`. Local commits ahead include
   `816bb65` (prior docs-only handoff), `af2814f` (Phase 3 client auth),
-  `3477493` (prior handoff), `da505a4` (this review-hardening pass), and the
-  handoff record commit.
+  `3477493` (prior handoff), `da505a4` (review hardening), `c7fbbc7` (prior
+  handoff), `58bf417` (local Android development build), `b4b6eaa` (home
+  layout), `b73bcef` (provider callback errors), and this handoff record.
 - Nothing was pushed.
-- No deployment, remote D1/R2 resource, remote migration, or Expo EAS build was
-  performed. `.dsh/` remains ignored.
+- No EAS configuration is committed and no EAS build was used. The local
+  Android build is `bunx expo run:android`; generated native directories are
+  gitignored.
+- No deployment, remote D1/R2 resource, or remote migration was performed.
+  `.dsh/` remains ignored.
 
 ## Verification
 
@@ -182,38 +211,45 @@ query layer.**
   68 Vitest cases in `apps/api` (7 files), and 22 `bun:test` cases in
   `apps/mobile` (5 files); 180 total.
 - `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/...` —
-  passed after the changes.
-- `cd apps/mobile && bunx expo export --platform ios ...` — passed.
-- `cd apps/mobile && bunx expo export --platform android ...` — passed.
+  passed after the changes, including with `expo-dev-client` installed.
+- Web smoke test: anonymous guest sign-in/logout and magic-link account
+  creation/sign-in passed.
+- Physical Pixel 10a, local development build: guest sign-in, magic-link
+  account creation/sign-in, Google sign-in to an existing account, and Google
+  identity linking with a new account passed. The home layout fits the phone.
+  An already-linked Google identity now surfaces `identity_already_exists`
+  instead of silently returning to the guest home.
 - `BUN_INSTALL_CACHE_DIR=/tmp/bun-cache bun install --frozen-lockfile
   --ignore-scripts` — passed, no lock changes.
 - `git diff --check` — passed.
 - `bun audit` — 4 pre-existing vulnerabilities (1 high `ws`, 3 moderate
   `esbuild`/`minimatch`) in the existing tree; none introduced by the Supabase
   dependency in this diff. Not fixed in this pass.
-- `bunx expo install --check` — not completed in this session; it was blocked by
-  a sandbox `EPERM` on `~/.expo/native-modules-cache`. The Phase 3 handoff
-  reports pre-existing SDK patch drift.
-- Not verified: real Supabase publishable-key flows against the dev project
-  (anonymous, PKCE magic link, Google/GitHub, CAPTCHA), development-build
-  redirect handling on a device, native browser return, real SecureStore
-  behavior, remote D1/R2, deployment.
+- `bunx expo install --check` — reports pre-existing SDK patch drift
+  (`expo` 58.0.26 vs ~58.1.1, several patch-level Expo packages, TypeScript 7
+  vs Expo's expected ~6). No broad upgrade was made; the app works with the
+  pinned versions.
+- Not yet verified: native magic-link return after the Supabase email rate limit
+  resets, GitHub sign-in, CAPTCHA, native session restore after a cold app
+  restart (manual check), remote D1/R2, deployment.
 
 ## Open Issues / Assumptions
 
-- **Manual Phase 0 configuration is pending.** Add the redirect URLs, re-enable
-  CAPTCHA with a Turnstile secret, configure Google in the Supabase dashboard,
-  and set the mobile site key/auth web URL. The exact steps and URL list are in
-  `docs/auth-setup.md`.
-- **Live client flows are unverified.** No mobile device, publishable key, or
-  dashboard access was available.
+- **Remaining provider checks.** GitHub and CAPTCHA are not configured/tested.
+  Native magic-link return still needs a retry after Supabase's 2-per-hour email
+  limit resets. Google, redirect URLs, and manual linking are configured and
+  working on web + Android.
 - **Cross-browser magic links are intentionally unsupported.** PKCE codes are
   bound to the requesting client, and `token_hash` auto-verification is rejected
   to prevent login CSRF. A future explicit-confirmation flow is needed if
   cross-browser links become a requirement.
-- **Guest upgrade requires manual linking for OAuth** and appropriate Secure
-  Email Change settings. The email `updateUser` path does not need manual
-  linking.
+- **Guest upgrade requires manual linking for OAuth.** An existing provider
+  identity cannot be linked to a guest; it returns `identity_already_exists` and
+  the existing-account merge path should be used instead. The email
+  `updateUser` path does not need manual linking.
+- **Local development build only.** `expo-dev-client` is installed and the
+  scripts use `expo run:*`; do not commit EAS configuration unless explicitly
+  requested.
 - **Concurrent native PKCE flows** are not flow-id pinned; one sign-in flow at a
   time is assumed. Web auth-js can use `sb_flow_id` from the URL; the native
   callback does not pass it.
@@ -241,13 +277,10 @@ query layer.**
 
 ## Next Steps
 
-1. Manual Phase 0: add Supabase redirect URLs (`mobile://auth/callback`,
-   `exp://**`/`exps://**`), keep `{{ .ConfirmationURL }}` (no `TokenHash`),
-   re-enable CAPTCHA (Turnstile site/secret + `EXPO_PUBLIC_TURNSTILE_SITE_KEY`),
-   configure Google, set `EXPO_PUBLIC_AUTH_WEB_URL`; then smoke-test anonymous,
-   PKCE magic-link, Google/GitHub, upgrade, refresh, logout, and native secure
-   storage on a development build. Confirm the generated callback/CAPTCHA URLs
-   match the allowlist exactly.
+1. Finish the small remaining auth checks: retry the native magic-link return
+   after Supabase's email rate limit resets; configure/test GitHub and CAPTCHA
+   only when needed. Confirm native session restore after a cold app restart.
+   Do not add EAS configuration.
 2. Build the Drizzle trip/receipt query layer with a principal-keyed balance
    mapping; test one principal with different member ids across two trips.
 3. Enforce query-layer cross-trip integrity for claims and settlements (item and
@@ -273,9 +306,11 @@ checkout needs `bun install` and one `expo start` to generate the gitignored
 Identity is ADR-0007/0008: Supabase verifies credentials, local D1 hashed
 sessions are authoritative, only `/auth/exchange` accepts a Supabase JWT, only
 PKCE `/auth/callback` codes are accepted, and domain requests must use the local
-session only. Manual redirect/CAPTCHA/Google configuration and a live device
-smoke test remain (see `docs/auth-setup.md`). Do not re-add `token_hash`
-auto-verification. Do not start trip, balance, or join endpoints until the
-principal-key mapping and cross-trip claim/settlement validation are implemented
-and tested. `expo lint` is broken under TypeScript 7; use root Biome. Do not
-deploy or run remote migrations without authorization.
+session only. Google login, the core web flows, and the local Android
+development build have been verified; native magic-link retry, GitHub, and
+CAPTCHA remain. Do not re-add `token_hash` auto-verification. The local Android
+build uses `expo-dev-client` and `expo run:android`; EAS configuration is not
+used. Do not start trip, balance, or join endpoints until the principal-key
+mapping and cross-trip claim/settlement validation are implemented and tested.
+`expo lint` is broken under TypeScript 7; use root Biome. Do not deploy or run
+remote migrations without authorization.
