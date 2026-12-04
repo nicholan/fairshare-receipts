@@ -2,133 +2,253 @@
 
 ## Goal
 
-FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 (database, API, identity) is in progress. This session completed a **security and correctness hardening pass** over the Phase 2 auth layer and the shared domain helpers in response to a code review. Client auth, the trip/receipt query layer, tRPC, and mobile wiring remain.
+FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2
+(database, API, identity) is complete at the API layer. This session implemented
+**ADR-0008 Phase 3 client authentication** in `apps/mobile` and completed the
+local Phase 0 checks that can run without dashboard credentials. The manual
+Supabase/Cloudflare/Google configuration and a live device smoke test remain.
+Trip/balance endpoints were intentionally **not** started: the principal-key
+mapping and cross-trip claim/settlement validation come first.
 
-**Hardening pass status:** committed as `ea50edc`, `ace3328`, and `d6f0fbd`; pushed to `origin/main`; the first GitHub Actions CI run passed on 2026-12-04. A docs-only handoff update is local until pushed.
-
-**Next session starts with client auth (ADR-0008 Phase 3), then the principal-keyed balance/query layer and the first trip endpoints.**
+**Client auth is implemented and locally verified. Next session starts with the
+manual auth configuration/smoke test, then the principal-keyed query layer.**
 
 ## Status
 
 - Completed this session:
-  - **CSRF / origin hardening.** Every mutation carrying `__Host-fairshare_session` now requires an allowlisted `Origin`, including `/auth/exchange` with `transport: "bearer"`; the exchange handler also checks cookie transport before a cookie exists. A cookie session is never used as `currentSession` for bearer transport. Regression tests cover a victim cookie plus an unallowlisted same-site `Origin` and the allowed-origin path.
-  - **Exchange body limits.** `/auth/exchange` requires `Content-Type: application/json` and a body of at most 16 KiB; the rate limit runs before parsing. Added shared error codes `payload_too_large` (413) and `unsupported_media_type` (415).
-  - **Session rotation fix.** `upsertSession` replaces revoked or absolutely expired rows with a fresh session instead of rotating them into a dead token. The newly issued session id is pinned during the 10-session prune. Logout revokes both a bearer credential and a separately presented cookie session.
-  - **Strict amount parser.** `parseAmountToCents` now rejects malformed grouping, multiple decimal groups, 3+ fraction digits, trailing separators, and ambiguous leading-zero groups (`1,234.56.78`, `1.2345`, `0.001`, `1.2.3`, `12.`, `1234.567`), while preserving the documented 3-digit grouping heuristic and valid forms (`1.234,56`, `1,234.56`, `1 234,56`, `1'234.50`, currency markers, signs, parentheses).
-  - **Domain hardening.** `splitReceipt` validates tax/tip/service/discount/expected total as non-negative integer cents; debt tie-breaking uses locale-independent codepoint order; join codes default to Web Crypto (`crypto.getRandomValues`) and fail closed rather than using `Math.random`.
-  - **JWT claim strictness.** `role` is now a required literal `"authenticated"`; a missing `is_anonymous` claim is treated as a guest. The misconfiguration 500 returns the generic internal-error message.
-  - **Rate-limit privacy and cleanup.** Optional `RATE_LIMIT_PEPPER` makes D1 keys HMAC-SHA-256 instead of plain IP digests. The Worker has a scheduled handler and `wrangler.jsonc` declares an hourly Cron Trigger (`17 * * * *`) that deletes expired/revoked sessions and rate-limit windows older than one day.
-  - **Identity/merge safety.** Guest merges only move active guest memberships; removed guest rows are ignored, while removed account rows still block a move so a host removal is not silently undone. The principal-vs-member key requirement is documented in `ContributionInput`/`simplifyAcrossTrips`, settlement contracts, ADR-0004, and the architecture open questions. Cross-trip integrity requirements for `item_claims`/`settlements` are recorded in the schema and architecture; they still need query-layer enforcement.
-  - **Tooling.** `apps/api/tsconfig.json` now extends the base config with `noUncheckedIndexedAccess`/`isolatedModules`. Added a GitHub Actions CI workflow (lint, generated Expo env types, typecheck, tests, Drizzle check), ignored `.dsh/`, and updated `cross-spawn`/`node-forge` through `bun audit fix`.
-  - **Tests.** Shared suite is 88 cases in 6 files; API suite is 67 cases in 7 files (155 total). New coverage: CSRF exchange regression, body limits/content type, post-logout re-exchange, mixed logout, protected-session pruning, strict JWT claims, rate-limit hashing, scheduled cleanup, removed-membership merge behavior, strict parser cases, split extras validation, codepoint tie-break, and secure join codes.
-  - **Docs.** Updated README, `apps/api/README.md`, `docs/architecture.md`, ADR-0001, ADR-0003, ADR-0004, and ADR-0008.
+  - **Client auth core.** Supabase JS 2.120.0 with PKCE, lazy anonymous sign-in,
+    magic links (`signInWithOtp` for sign-in; `updateUser({ email })` for a guest
+    upgrade), Google/GitHub OAuth (`signInWithOAuth` for sign-in;
+    `linkIdentity` for a guest upgrade), callback handling, local-session
+    bootstrap, one-shot 401 re-exchange, and logout. Email and OAuth callbacks
+    support both PKCE `code` and `token_hash` email templates.
+  - **Secret/token routing.** Only `exchangeSupabaseToken` accepts a Supabase
+    access token. Domain requests use `authorizedFetch`, which deletes any
+    caller-supplied `Authorization`/`Cookie` header and attaches only the local
+    session. Web uses the API's HttpOnly cookie; native uses the local bearer.
+  - **Exchange constraints preserved.** The client sends JSON with an explicit
+    `transport`, refuses an exchange body over 16 KiB, uses credentialed cookie
+    transport on web, and bearer transport on native. Native also sends the
+    current local guest token on exchange for membership merge; that is never
+    the Supabase JWT. The server Origin guard/CSRF rules are unchanged.
+  - **Native storage.** Chunked SecureStore adapter for the Supabase session
+    (UTF-8-safe chunks of at most 1800 bytes, generation metadata, per-key
+    serialization). The local bearer token is a separate short SecureStore
+    value.
+  - **Native PKCE crypto.** `expo-crypto`-backed shim for
+    `crypto.getRandomValues`, `crypto.subtle.digest("SHA-256")`, `TextEncoder`,
+    and `btoa`. Without these, Supabase silently uses a `plain` challenge and a
+    non-cryptographic verifier. Web uses the browser APIs directly.
+  - **Web storage/cookies.** Supabase session in guarded `localStorage`; local
+    session stays in the `__Host-fairshare_session` HttpOnly cookie. Domain
+    requests use `credentials: "include"`.
+  - **Route/UI structure.** Tabs moved under `(tabs)`; root Stack, sign-in,
+    callback, and native CAPTCHA routes added. Home shows guest/account state,
+    upgrade prompt, merge-conflict count, and guest sign-out warning.
+  - **CAPTCHA.** Web renders Turnstile inline; native opens the web
+    `/auth/captcha` page in the system browser, which redirects to
+    `mobile://auth/captcha` with a one-time token. `expo-crypto` was added; no
+    WebView dependency. Re-enabling CAPTCHA in Supabase is still a dashboard
+    action.
+  - **Google.** Client flow is implemented; the Google provider still needs
+    Google Cloud + Supabase dashboard configuration.
+  - **Tests.** Added a shared `magicLinkEmailSchema` test group and an API
+    regression test proving a valid Supabase token is rejected as a local
+    session on a domain route while the exchanged local token is accepted.
+  - **Docs.** Added `docs/auth-setup.md`; updated README, mobile README,
+    architecture, and ADR-0008.
+
 - In progress:
-  - None. Next session starts with client auth and the query layer.
+  - None in code. Manual dashboard configuration and live smoke testing remain.
 - Prior work still in place:
-  - Currency policy (ADR-0006): EUR-only, explicit.
+  - API auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS
+    verification, local hashed sessions, guest upgrade/merge, CORS, D1 rate
+    limits, hourly cleanup. Security hardening from `ea50edc`/`ace3328`/`d6f0fbd`.
   - Twelve Drizzle tables; migrations `0000`–`0003` applied to local D1.
-  - API auth layer: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS verification, local hashed sessions, guest upgrade/merge, CORS, D1 rate limits, membership helpers.
-  - Supabase Phase 0 verified for anonymous claims, stable `sub`/`session_id`, in-place email conversion. CAPTCHA remains disabled and must be re-enabled; Google is not configured.
+  - Currency EUR-only (ADR-0006); Phase 1 domain logic and contracts complete.
 
 ## Decisions and Constraints
 
-- Money uses branded integer cents; allocations use largest-remainder with deterministic tie-breaking. Do not change amount semantics without a new ADR.
-- Currency is EUR-only and explicit. `currencyCodeSchema` accepts only `"EUR"`; do not add implicit defaults.
-- Identity is ADR-0007/0008: Supabase verifies credentials; local D1 hashed sessions and membership checks are authoritative. Only `/auth/exchange` may accept a Supabase JWT.
-- **Session/CSRF policy (updated):**
-  - Any mutation carrying the session cookie requires an allowlisted `Origin`, regardless of declared body transport or whether the cookie currently resolves.
-  - A cookie session is not used as `currentSession` for bearer exchange; web clients that want the cookie session must use `transport: "cookie"`.
-  - `/auth/exchange` accepts JSON only, is capped at 16 KiB, and is rate-limited before parsing.
-  - Revoked or absolutely expired session rows are replaced on re-exchange; the returned token must always resolve. The newly issued session is pinned in the cap.
-  - Logout revokes every credential the request actually carries (bearer plus cookie) and clears the cookie.
-- JWT verification requires `role = "authenticated"`, `sub`, `session_id`, and pins ES256, issuer, audience, and expiry. A missing `is_anonymous` claim is a guest.
-- `RATE_LIMIT_PEPPER` should be set to a long random value in deployed environments; without it, rate-limit identifiers are plain IPv4 SHA-256 digests and remain enumerable.
-- `ContributionInput.participantId` is a **stable principal/person id**, never a per-trip `trip_members.id`. The balance layer must map member rows to principals before `simplifyAcrossTrips`.
-- Guest merge: active guest memberships move where the account has no row; removed guest rows are ignored; removed account rows count as an existing membership and conflict. Conflicts are marked with `mergedIntoMemberId`; claims and host status are not transferred yet.
-- Cross-trip integrity is an API query-layer invariant until the schema is denormalized: an `item_claims` item and member must belong to the same trip; a settlement's members must belong to its `trip_id`.
-- `splitReceipt` validates receipt-level extras as non-negative integer cents. All-zero item weights split extras evenly among participants and assign none to the unclaimed bucket (recorded edge-case policy).
-- Join codes use Web Crypto by default; injected random sources are test-only. Join endpoints still need per-code/per-IP limits and retry on the unique join-code index.
-- `.dev.vars` is git-ignored, mode `600`; `.dev.vars.example` contains placeholders only. Do not commit keys, tokens, receipt data, or production identifiers.
-- `.agent/HANDOFF.md` is committed at the end of every session; keep it free of secrets and receipt data.
+- **Exchange is the only Supabase-token boundary.** Never send a Supabase JWT
+  to a domain endpoint. The `authorizedFetch` wrapper is the intended domain
+  entry point; it discards caller Authorization headers.
+- **Transport is explicit.** Web = `cookie` + credentialed requests; native =
+  `bearer`. Do not infer transport from whether a cookie happens to exist.
+- **Exchange stays JSON-only, 16 KiB max.** Any cookie-bearing mutation still
+  needs an allowlisted Origin; these server rules were not changed.
+- **Local session is authoritative.** Bootstrap checks `GET /auth/session`
+  before Supabase, so a valid cookie/bearer restores the principal even without
+  a Supabase session. A 401 triggers exactly one re-exchange.
+- **Guest upgrade vs account sign-in.** Guest email uses `updateUser({ email })`
+  and guest OAuth uses `linkIdentity()` so Supabase can preserve `sub` and the
+  API upgrades in place. Signing in to an existing account uses the normal flow
+  and the API merges memberships only where the account has none. Conflicts are
+  surfaced; resolution UI is future work. Manual linking must be enabled in
+  Supabase for the in-place path.
+- **SecureStore is chunked** because Supabase session JSON can exceed the
+  platforms' historical ~2 KiB payload limit. Do not replace it with a single
+  unframed value without checking that limit.
+- **Web Supabase storage is `localStorage`**, which XSS can read. The local
+  authorization session is HttpOnly and not readable by page JS. Do not add the
+  local token to localStorage.
+- **PKCE flow.** `detectSessionInUrl` is false on every platform; the explicit
+  callback exchanges the code once. Concurrent PKCE flows are not pinned with
+  `flowId`; the client assumes one callback at a time.
+- **CAPTCHA tokens are one-shot and in memory.** Web Turnstile is inline;
+  native uses the hosted web page/browser handoff. `EXPO_PUBLIC_TURNSTILE_SITE_KEY`
+  must be set when Supabase CAPTCHA is enabled, and native CAPTCHA requires a
+  reachable `EXPO_PUBLIC_AUTH_WEB_URL`.
+- **No new native WebView.** Native CAPTCHA uses `expo-web-browser`; do not swap
+  to an in-app WebView without reviewing hostname allowlisting and Expo build
+  impact.
+- **`expo lint` is not usable here.** Expo auto-generates ESLint config using
+  `eslint-config-expo`/typescript-eslint, which does not support the repo's
+  TypeScript 7. The auto-added config/deps were removed. Root `bun run lint`
+  (Biome) is the mobile lint gate.
+- **Do not start trip/balance endpoints** until the balance layer maps
+  `trip_members.id` to principal ids and cross-trip claim/settlement integrity is
+  enforced and tested.
+- `.agent/HANDOFF.md` is committed at the end of every session; keep it free of
+  secrets and receipt data.
 
 ## Files
 
-- `apps/api/src/auth/middleware.ts` — DB/auth resolution, global cookie-Origin guard (any cookie-bearing mutation), `requireAuthContext`.
-- `apps/api/src/routes/auth.ts` — `/auth/exchange` (16 KiB JSON body, rate limit before parse, origin checks, bearer/cookie transport), `/auth/session`, `/auth/logout` (multi-credential revoke).
-- `apps/api/src/auth/exchange.ts` — principal resolution, guest upgrade/merge, session issuance/revocation.
-- `apps/api/src/auth/session.ts` — issue/resolve, 30/90-day policy, touch throttle, protected prune.
-- `apps/api/src/auth/jwt.ts` — jose/JWKS verifier, required role, guest default.
-- `apps/api/src/auth/tokens.ts` — opaque token, SHA-256/HMAC helpers.
-- `apps/api/src/http/validation.ts` — JSON content-type gate and schema validation.
-- `apps/api/src/http/rate-limit.ts` — fixed-window limiter, optional HMAC identifier hashing.
-- `apps/api/src/cleanup.ts` — scheduled session/rate-limit cleanup.
-- `apps/api/src/index.ts` — Worker `fetch` + `scheduled` exports.
-- `apps/api/src/types.ts` — `AppBindings` (including `RATE_LIMIT_PEPPER`) / `AppEnv`.
-- `apps/api/src/app.ts` — Hono app factory: CORS, DB/auth middleware, origin guard, routes, error envelope.
-- `apps/api/test/` — 7 Vitest files, 67 cases; includes `cleanup.test.ts`, `rate-limit.test.ts`, CSRF/body-limit/session regression tests.
-- `packages/shared/src/money.ts` — strict amount parser and cent arithmetic.
-- `packages/shared/src/split.ts` — split semantics and receipt-level validation.
-- `packages/shared/src/debts.ts` — principal-keyed balances, codepoint tie-breaking, cross-trip aggregation.
-- `packages/shared/src/schemas/common.ts` — join codes via Web Crypto.
-- `packages/shared/src/schemas/api.ts` — error envelope with `payload_too_large` / `unsupported_media_type`.
-- `packages/shared/src/schemas/trip.ts` — trip/claim/settlement contracts; comments clarify display names vs identity and member-vs-principal keys.
-- `packages/db/src/queries/identity.ts` — sessions, recovery, session pruning, guest merge (active guest rows only).
-- `packages/db/src/schema.ts` — cross-trip integrity comments for claims/settlements.
-- `apps/api/tsconfig.json` — extends the strict base config.
-- `.github/workflows/ci.yml` — lint, generated Expo env types, typecheck, tests, Drizzle check.
-- `README.md`, `apps/api/README.md`, `docs/architecture.md`, `docs/decisions/0001-integer-cents.md`, `0003-receipt-split-semantics.md`, `0004-debt-simplification.md`, `0008-supabase-auth-local-sessions.md` — updated.
-- `apps/api/.dev.vars` — local only, mode `600`, git-ignored; may not yet contain `RATE_LIMIT_PEPPER` (optional locally).
+- `apps/mobile/src/auth/config.ts` — public env validation, readable failures.
+- `apps/mobile/src/auth/supabase.ts` — lazy Supabase client, PKCE, URL detection
+  disabled, native crypto shim initialization.
+- `apps/mobile/src/auth/storage.ts` / `storage.web.ts` — chunked SecureStore /
+  guarded localStorage for Supabase state.
+- `apps/mobile/src/auth/local-session.ts` / `.web.ts` — native local bearer
+  token; web no-op (HttpOnly cookie is authoritative).
+- `apps/mobile/src/auth/webcrypto.ts` / `.web.ts` — native S256 PKCE shim.
+- `apps/mobile/src/auth/api.ts` — exchange, session, logout, 16 KiB guard,
+  `fetchWithLocalSession` (401 refresh + Authorization stripping).
+- `apps/mobile/src/auth/auth-context.tsx` — provider, bootstrap, refresh,
+  guest/sign-in/upgrade flows, callback dedupe, logout.
+- `apps/mobile/src/auth/errors.ts` — user-safe auth/API error mapping.
+- `apps/mobile/src/auth/transport.ts` — explicit cookie/bearer selection.
+- `apps/mobile/src/auth/utf8.ts` — byte-length helpers for SecureStore/exchange.
+- `apps/mobile/src/app/_layout.tsx` — ThemeProvider, AuthProvider, root Stack.
+- `apps/mobile/src/app/(tabs)/` — tab layout, home, explore.
+- `apps/mobile/src/app/auth/sign-in.tsx` — magic link, Google/GitHub, guest
+  upgrade/existing-account modes, CAPTCHA.
+- `apps/mobile/src/app/auth/callback.tsx` — code/token_hash callback route.
+- `apps/mobile/src/app/auth/captcha.tsx` — web CAPTCHA handoff page.
+- `apps/mobile/src/components/{auth-button,captcha-control,captcha-control.web,turnstile-widget,turnstile-widget.web}.tsx` — auth UI.
+- `apps/mobile/.env.example` — public API/Supabase/Turnstile/auth-web values.
+- `apps/api/test/auth-api.test.ts` — exchange-only Supabase token regression.
+- `packages/shared/src/schemas/auth.ts` — added `magicLinkEmailSchema`.
+- `docs/auth-setup.md` — redirect URLs, providers, CAPTCHA, Google, Phase 0
+  record and manual steps.
+- `README.md`, `apps/mobile/README.md`, `docs/architecture.md`,
+  `docs/decisions/0008-supabase-auth-local-sessions.md` — updated.
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `d6f0fbd` (`chore: add CI and record session verification`). The hardening commits `ea50edc` and `ace3328` are its parents.
-- The working tree is clean. The only local-ahead commit is a docs-only handoff update; push it when convenient or at the end of the next session.
-- GitHub Actions CI passed on 2026-12-04, including lint, generated Expo types, typecheck, tests, and the Drizzle check.
-- No deployment, remote D1/R2 resource, or remote migration has been performed. `.dsh/` remains ignored.
+- Branch `main`; `origin/main` is at `d6f0fbd`. Local commits ahead are
+  `816bb65` (prior docs-only handoff), `af2814f` (`feat(mobile): add Supabase
+  client authentication`), and the handoff record commit. Nothing was pushed.
+- No deployment, remote D1/R2 resource, remote migration, or push was performed.
+- `.dsh/` remains ignored.
 
 ## Verification
 
-- `bun run lint` — passed, 107 files checked.
-- `bun run typecheck` — passed 4/4 workspaces on Bun 1.4.5 / Node 26.14.0.
-- `bun run test` — passed: 88 `bun:test` cases in `packages/shared` (6 files) and 67 Vitest cases in `apps/api` (7 files), 155 total.
-- `cd packages/db && bunx drizzle-kit check` — passed (`Everything's fine`).
-- `cd apps/api && bunx wrangler deploy --dry-run --outdir .wrangler/dry-run` — bundled successfully (356.80 KiB, gzip 76.82 KiB), confirming the scheduled handler and imports bundle for Workers. Wrangler needed `XDG_CONFIG_HOME`/`XDG_CACHE_HOME`/`WRANGLER_LOG_PATH` overrides in this sandbox.
-- `bun audit` — 4 advisories remain (1 high, 3 moderate), all dev/build tooling blocked by dependent ranges: `esbuild` via `@esbuild-kit/core-utils`/drizzle-kit, `minimatch` via `@expo/fingerprint`, and `ws` via miniflare/Expo tooling. `cross-spawn` and `node-forge` were upgraded and their advisories cleared.
-- GitHub Actions CI — **passed on 2026-12-04** (user-confirmed; includes the generated Expo env types, typecheck, tests, and Drizzle check).
-- Not verified: real Supabase access token through `/auth/exchange` against the dev project, remote D1/R2, Wrangler authentication, Expo/mobile flows, native secure storage, CAPTCHA/Google, join-code endpoints, or guest/account lifecycle cleanup.
-- Temporary review probes were removed; no probe files remain.
+- `bun run lint` — passed, 130 files checked (Biome).
+- `bun run typecheck` — passed 4/4 workspaces.
+- `bun run test` — passed: 90 `bun:test` cases in `packages/shared` (6 files) and
+  68 Vitest cases in `apps/api` (7 files), 158 total.
+- `cd apps/mobile && bun run typecheck` — passed (included in the 4/4 above).
+- `bunx expo install --check` — installs are allowed, but reports pre-existing
+  SDK drift: `expo` 58.0.26 vs expected 58.1.1, `@expo/ui` 58.0.29 vs 58.1.0,
+  several patch-level Expo packages, and TypeScript 7.0.2 vs Expo's expected
+  ~6.0.3. No SDK/TypeScript upgrade was made.
+- `bunx expo-doctor` — 2 checks failed: the version drift above and Bun
+  duplicate-install warnings for Expo packages. Observed with the existing
+  pinned Expo 58.0.26 and Bun isolated layout; not caused by the auth changes.
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export2` — passed after the `expo-crypto` addition; Metro bundled
+  `@fairshare/shared`, Supabase, and the web storage/CAPTCHA routes.
+- `cd apps/mobile && bunx expo export --platform ios --output-dir /tmp/fairshare-ios-export2` — passed; native SecureStore/Supabase/crypto modules
+  bundled.
+- `cd apps/mobile && bunx expo export --platform android --output-dir /tmp/fairshare-android-export2` — passed after the `expo-crypto` addition.
+- `cd apps/mobile && bunx expo lint` / `bun run lint` — **failed**: no ESLint
+  config existed; Expo auto-installed ESLint + `eslint-config-expo`, then failed
+  because typescript-eslint does not support TypeScript 7. The generated config
+  and devDependencies were removed. Use root Biome instead.
+- `bun audit` / Drizzle check / Worker dry-run were not re-run this session; the
+  Drizzle schema/migrations were not touched.
+- Not verified: real Supabase publishable-key flows against the dev project
+  (anonymous, magic link, Google/GitHub, CAPTCHA), native browser return on a
+  device, real SecureStore behavior, remote D1/R2, deployment.
 
 ## Open Issues / Assumptions
 
-- **Client auth is not built.** `apps/mobile` remains Expo Router starter screens; no Supabase client, exchange, secure storage, or API calls.
-- **Principal-key mapping is not implemented.** The balance/query layer must aggregate by principal id across trips; `settlementRecordInputSchema` still exposes per-trip member ids. Covered by ADR-0004/architecture, not yet code.
-- **Cross-trip claim/settlement integrity is not enforced.** The query layer must validate that an item and member share a trip, and that settlement members belong to `trip_id`. No endpoints exist yet.
-- **Guest-merge conflict resolution is incomplete.** Conflicts are marked, but claims and host status are not transferred and no UI/endpoint resolves them. Removed guest rows are ignored; removed account rows block a move by design.
-- **Guest/account lifecycle cleanup, account deletion, and join-code attempt limits are not implemented.** Only expired/revoked sessions and old rate-limit windows are scheduled for deletion. A soft-removed member cannot rejoin by inserting a new row because `(trip_id, principal_id)` is unique; join flow must reactivate the existing row.
-- **No `email_verified` source.** Supabase access tokens observed in Phase 0 did not expose it; `accounts.email_verified_at` stays null. Email remains display/contact only.
-- **`trip_members.principal_id` / `merged_into_member_id` FK actions are `NO ACTION` in the applied SQLite migration** even though the schema declares `restrict` / `set null`; a future table rebuild can align them.
-- **Rate-limit pepper must be configured in production.** Without `RATE_LIMIT_PEPPER`, stored identifiers remain plain SHA-256 IPv4 digests. Existing rows are not rehashed and expire via cleanup.
-- **Remaining dependency advisories are dev/build-only** and upstream-range-blocked. Do not add broad overrides without testing Expo/Wrangler/Vitest.
-- **CI first run is green (2026-12-04).** Keep future changes green; the workflow generates the one-line gitignored `apps/mobile/expo-env.d.ts` before typecheck.
-- **Local `__Host-` cookies** are accepted by common browsers on `http://localhost`, but verify the supported web clients against local Wrangler.
-- **Remote deployment is not set up.** `database_id` is still `00000000-0000-0000-0000-000000000000`; Wrangler is not authenticated; no remote D1/R2 or migrations.
-- **Unused local admin key.** `apps/api/.dev.vars` contains a Supabase service/admin key reserved for future cleanup, but the auth layer does not use it. Remove it locally if not needed.
-- **`tripCreateInputSchema` remains pre-identity**: `hostName` is display-only and `participantNames` are invite placeholders; the server must derive the host from the session and attach principals on join.
-- **No mobile/db dedicated test runners.** New domain tests belong in `packages/shared`; API tests use Vitest with local D1.
-- **OCR/LLM/R2 upload code does not exist.** No file validation, extraction provenance, or provider integration to review yet.
+- **Manual Phase 0 configuration is pending.** Add the redirect URLs, re-enable
+  CAPTCHA with a Turnstile secret, and configure Google in the Supabase
+  dashboard; set the mobile site key/auth web URL. The exact steps and URL list
+  are in `docs/auth-setup.md`. These need dashboard credentials and cannot be
+  completed from the repository.
+- **Live client flows are unverified.** No mobile device, publishable key, or
+  dashboard access was available in this session.
+- **Guest upgrade requires manual linking** and appropriate Secure Email Change
+  settings. If disabled, the client reports it and the existing-account
+  sign-in/merge path remains available.
+- **Concurrent PKCE flows** are not flow-id pinned; one sign-in flow at a time is
+  assumed. The callback route exchanges the most recent verifier.
+- **Web Supabase session is in `localStorage`.** XSS can read the Supabase
+  refresh token; the local HttpOnly session is separate. A stricter web storage
+  model is future hardening.
+- **A local guest session without a Supabase session cannot upgrade.** The user
+  must sign out/start a new session; guest memberships then become unreachable,
+  as ADR-0007 documents for lost storage.
+- **Guest-merge conflict resolution is incomplete.** Conflicts are counted and
+  surfaced, not resolved; claims/host status are not transferred.
+- **`expo lint` tooling remains broken** under TypeScript 7; root Biome passes.
+- **Expo SDK patch drift and Bun duplicate-package warnings** are pre-existing
+  and visible in `expo-doctor`. Do not add broad upgrades without a dedicated
+  SDK/Expo verification pass.
+- **Trip/balance/query endpoints remain intentionally unstarted.** The principal
+  mapping and cross-trip claim/settlement validation must land first.
+- **No mobile/db dedicated test runners.** Client auth has typecheck/lint/bundle
+  coverage only; API/shared tests remain the executable suites.
+- **Remote deployment is not set up.** `database_id` is still a placeholder;
+  Wrangler is not authenticated; no remote D1/R2 or migrations.
 
 ## Next Steps
 
-1. Add client auth in `apps/mobile`: Supabase anonymous sign-in, Google/GitHub and magic-link flows, `/auth/exchange`, local session storage (HttpOnly cookie on web, secure storage on native), logout, and deep links.
-2. Finish the ADR-0008 Phase 0 spike: Expo SDK 58 flows and native token storage, re-enable CAPTCHA, add Google.
-3. Build the Drizzle trip/receipt query layer, mapping member rows to principal ids for balances; test cross-trip netting with one principal in two trips.
-4. Add authorized trip/join endpoints behind the existing session middleware and membership helpers; implement per-code/per-IP join limits and reactivation of soft-removed memberships.
-5. Implement query-layer cross-trip validation for claims and settlements, plus the guest-merge conflict resolution UX.
-6. Add guest/account lifecycle cleanup, account deletion, and the email verification source.
-7. Wire the mobile join-by-code flow and smoke-test Metro bundling of `@fairshare/shared`.
-8. After explicit authorization: `cd apps/api && bunx wrangler login`, create remote D1, replace the placeholder `database_id`, regenerate types, apply migrations remotely, set up R2, and configure `RATE_LIMIT_PEPPER` as a Worker secret.
-9. Implement OCR → deterministic parser → quality gate → vision-LLM escalation with a labeled receipt corpus and an evaluation harness.
+1. Manual Phase 0: add Supabase redirect URLs, re-enable CAPTCHA (Turnstile
+   site/secret + `EXPO_PUBLIC_TURNSTILE_SITE_KEY`), configure Google, set
+   `EXPO_PUBLIC_AUTH_WEB_URL`; then smoke-test anonymous, magic-link,
+   Google/GitHub, upgrade, refresh, logout, and native secure storage on a
+   development build.
+2. Build the Drizzle trip/receipt query layer with a principal-keyed balance
+   mapping; test one principal with different member ids across two trips.
+3. Enforce query-layer cross-trip integrity for claims and settlements (item and
+   member share a trip; settlement members belong to `trip_id`) with tests.
+4. Only after 2–3: add authorized trip/join endpoints, per-code/per-IP limits,
+   soft-removed member reactivation, and the mobile join flow.
+5. Add guest/account lifecycle cleanup, account deletion, and guest-merge
+   conflict resolution UX.
+6. Continue the receipt extraction pipeline and evaluation harness.
+7. After explicit authorization: configure remote D1/R2, replace the placeholder
+   `database_id`, apply migrations remotely, and set `RATE_LIMIT_PEPPER` as a
+   Worker secret.
 
 ## New Session Startup Prompt
 
-Read `AGENTS.md` (and `apps/mobile/AGENTS.md` only if the task touches the app), then this handoff. Inspect `git status`, `git log --oneline -8`, and verify the described state against the repository. Load only the `docs/architecture.md` sections and ADRs relevant to the task; do not preload the whole `docs/` tree. Preserve all existing changes and resume from **Next Steps**. Use Bun 1.4.5 or newer and Node >= 22.13 (nvm default 26.14.0); a fresh checkout needs `bun install` and one `expo start` to generate the gitignored `apps/mobile/expo-env.d.ts`. Currency is EUR-only and explicit (ADR-0006). Identity is ADR-0007/0008: Supabase verifies credentials, but local D1 hashed sessions and membership checks are authoritative; only `/auth/exchange` may accept a Supabase JWT. The security hardening pass is complete: any cookie-bearing mutation requires Origin, `/auth/exchange` is JSON-only and capped at 16 KiB, revoked/expired sessions are replaced on re-exchange, JWT role is required, rate-limit identifiers can be HMAC-peppered, and hourly cleanup is scheduled. Identity/rate-limit migrations `0001`–`0003` are applied to local D1. Next is client auth; Phase 0 still needs Expo SDK 58/native storage checks, CAPTCHA re-enable, and Google. The hardening pass is pushed and CI is green; a docs-only handoff update may be one commit ahead. Do not deploy or run remote migrations without authorization.
+Read `AGENTS.md` (and `apps/mobile/AGENTS.md` when touching the app), then this
+handoff. Inspect `git status`, `git log --oneline -8`, and verify the described
+state against the repository. Load only the relevant `docs/architecture.md`
+sections and ADRs; do not preload the whole `docs/` tree. Preserve all existing
+changes. Use Bun 1.4.5 or newer and Node >= 22.13 (nvm default 26.14.0); a fresh
+checkout needs `bun install` and one `expo start` to generate the gitignored
+`apps/mobile/expo-env.d.ts`. Currency is EUR-only and explicit (ADR-0006).
+Identity is ADR-0007/0008: Supabase verifies credentials, local D1 hashed
+sessions are authoritative, only `/auth/exchange` accepts a Supabase JWT, and
+domain requests must use the local session only. The API hardening pass is
+complete and CI was green at `d6f0fbd`. ADR-0008 Phase 3 client auth is
+implemented locally; manual redirect/CAPTCHA/Google configuration and a live
+device smoke test remain (see `docs/auth-setup.md`). Do not start trip, balance,
+or join endpoints until the principal-key mapping and cross-trip
+claim/settlement validation are implemented and tested. `expo lint` is broken
+under TypeScript 7; use root Biome. Do not deploy or run remote migrations
+without authorization.
