@@ -2,294 +2,196 @@
 
 ## Goal
 
-FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2
-(database, API, identity) is complete at the API layer. This session implemented
-**ADR-0008 Phase 3 client authentication** in `apps/mobile`, then completed a
-security and quality hardening pass over that work. Local checks and Expo
-bundles pass, and the core auth flows have been smoke-tested on web and on a
-physical Pixel 10a using a local Android development build. Remaining provider
-and edge-case checks (native magic-link return after the email rate limit,
-GitHub, CAPTCHA) are not blocking the next development step. Trip/balance
-endpoints are intentionally **not** started: the principal-key mapping and
-cross-trip claim/settlement validation come first.
+FairShare Receipts — Phase 1 domain logic and Phase 2 API/identity are
+complete. This session built the **principal-keyed trip/receipt query layer**
+and the **query-layer cross-trip integrity checks** that the handoff gated
+before any trip, balance, join, or receipt endpoint. The mapping, reads, and
+failing-path integrity tests are implemented. No HTTP/tRPC endpoint, write
+mutation, schema migration, or mobile screen was added.
 
-**Client auth is implemented, reviewed, and verified for the core web and
-Android-device paths. The next development step is the principal-keyed query
-layer.**
+**The next development step is authorized trip/member/receipt endpoints and the
+claim/settlement write path that calls the new integrity checks.**
 
 ## Status
 
 - Completed this session:
-  - **Client auth core.** Supabase JS 2.120.0 with PKCE, lazy anonymous sign-in,
-    magic links (`signInWithOtp` for sign-in; `updateUser({ email })` for a guest
-    upgrade), Google/GitHub OAuth (`signInWithOAuth` for sign-in;
-    `linkIdentity` for a guest upgrade), callback handling, local-session
-    bootstrap, one-shot 401 re-exchange, and logout.
-  - **Callback security review.** Only the PKCE authorization `code` is
-    accepted. Supabase `token_hash` callbacks are rejected instead of calling
-    `verifyOtp`: a token hash is not PKCE-bound, so an attacker-owned account
-    could be used to sign a victim in and merge the victim's guest memberships.
-    This is the supported security posture until a cross-browser confirmation
-    UX is designed.
-  - **Local session authority.** Removed the Supabase `SIGNED_OUT` listener that
-    cleared the local token. A Supabase refresh-token loss no longer deletes a
-    valid native guest session or leaves a contradictory web cookie state; only
-    explicit sign-out revokes the local session.
-  - **Redirect hardening.** Added a pure redirect builder: web and Expo Go use
-    absolute Expo URLs; development builds and standalone apps use a hostless
-    `<scheme>://auth/callback` (and `<scheme>://auth/captcha`), avoiding the
-    dev-server host that `Linking.createURL` can inject. CAPTCHA returns carry a
-    per-attempt nonce, and the web page accepts only the exact app CAPTCHA route
-    (`mobile:`/`exp:`/`exps:`).
-  - **Cookie confirmation.** After a web cookie exchange, the client calls
-    `GET /auth/session` before showing a signed-in state, so blocked secure
-    cookies produce a readable HTTPS/cookie error instead of a phantom session
-    that 401s on every domain request.
-  - **Stale-result guard.** Added an auth generation guard so a slow bootstrap,
-    callback, refresh, or sign-out cannot overwrite newer state or a newer
-    token. Merge/email state is preserved for the same principal across
-    refreshes. Session helpers now take the transport explicitly rather than
-    inferring cookie use from token presence.
-  - **Error contract.** Added `origin_not_allowed` to the shared API error
-    contract; the client now distinguishes a blocked app origin from a deleted
-    account.
-  - **Tests and CI.** Added a mobile `bun:test` suite (22 cases) covering
-    redirect construction, callback planning, CAPTCHA redirects, UTF-8
-    chunking, and the authorized-fetch wrapper. Root `test` now includes mobile;
-    CI runs it plus a web `expo export`. Mobile test files have their own
-    typecheck project.
-  - **Local Android development build.** Installed `expo-dev-client`, switched
-    the Android/iOS scripts to `expo run:*`, set the `fairshare` app/package
-    identifiers, and documented the local toolchain. No EAS configuration is
-    used or committed.
-  - **Device smoke test.** On a physical Pixel 10a: guest sign-in/logout,
-    magic-link account creation/sign-in, Google sign-in to an existing account,
-    and Google identity linking with a new account all work. An existing Google
-    identity linking attempt now shows `identity_already_exists` instead of
-    silently restoring the guest session.
-  - **UI fixes.** Home content is constrained to the viewport instead of growing
-    to the 800 dp max content width; the layout fits a phone. The auth callback
-    no longer restores the guest session over provider errors.
-  - **Docs.** Updated `README.md`, `apps/mobile/README.md`,
-    `docs/architecture.md`, `docs/auth-setup.md`, and ADR-0008.
+  - **Principal-keyed balance input.** Added `toPrincipalContributions` to
+    `packages/shared/src/debts.ts`. It rewrites member-keyed `paidCents` /
+    `owedCents` rows as principal-keyed `ContributionInput`s, sums multiple
+    contributions and multiple member rows for the same principal, dedupes
+    nothing silently, rejects duplicate member links and unknown members, and
+    orders output by principal id. Amounts still pass through `toCents`; no
+    floating point or currency conversion was introduced.
+  - **Trip/member/receipt reads.** Added `getTrip`, `listTripMembers`,
+    `listTripsForPrincipal`, and `listTripMemberPrincipals` in
+    `packages/db/src/queries/trips.ts`; added `getReceipt`,
+    `listReceiptsForTrip`, and `getReceiptItem` in
+    `packages/db/src/queries/receipts.ts`. All use parameterized Drizzle APIs.
+  - **Cross-trip integrity checks.** Added `checkItemClaimIntegrity` and
+    `checkSettlementIntegrity` in `packages/db/src/queries/integrity.ts`:
+    - a claim resolves the item through its receipt to get the trip, then
+      requires every claimed member to belong to that trip;
+    - a settlement requires the trip to exist and both members to belong to
+      that exact trip, and rejects identical members;
+    - results are typed failure unions, not thrown exceptions, so the future
+      API layer can map them to its error contract. The checks are read-only and
+      do not replace authentication or membership authorization.
+  - **Tests.** Added 4 shared cases for the mapping (including aggregation of one
+    principal with different member ids across two trips) and 10 API cases for
+    reads, mapping, and claim/settlement success/failure paths. The API suite
+    runs against local D1 with migrations.
+  - **Docs.** Updated `docs/architecture.md` (snapshot, package boundaries,
+    claims/balances flow, persistence, open questions), ADR-0004's implementation
+    references, `README.md` status, and stale facts in `AGENTS.md` (twelve
+    tables, current query layer, mobile test runner). No new ADR was needed: the
+    member → principal mapping and cross-trip rules were already recorded in
+    ADR-0004 and the schema comments; this session implemented them.
 - In progress:
-  - None in code. Remaining checks are native magic-link return after the
-    Supabase email rate limit resets, GitHub, and CAPTCHA.
+  - None in code. Remaining auth provider checks are optional follow-ups, not
+    blockers for the query layer.
 - Prior work still in place:
   - API auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS
     verification, local hashed sessions, guest upgrade/merge, CORS, D1 rate
-    limits, hourly cleanup. Security hardening from `ea50edc`/`ace3328`/`d6f0fbd`.
-  - Twelve Drizzle tables; migrations `0000`–`0003` applied to local D1.
+    limits, hourly cleanup. Do not regress the ADR-0008 invariants.
+  - Twelve Drizzle tables; migrations `0000`–`0003` applied to local D1 only.
   - Currency EUR-only (ADR-0006); Phase 1 domain logic and contracts complete.
+  - Mobile client auth (ADR-0008 Phase 3) implemented and smoke-tested on web
+    and a physical Pixel 10a local Android development build.
 
 ## Decisions and Constraints
 
-- **Exchange is the only Supabase-token boundary.** Never send a Supabase JWT
-  to a domain endpoint. The `authorizedFetch` wrapper is the intended domain
-  entry point; it discards caller Authorization headers.
-- **Only PKCE codes are accepted at `/auth/callback`.** Do not re-add automatic
-  `verifyOtp({ token_hash })` verification. If cross-browser magic links are
-  required, design an explicit confirmation flow that shows the target account
-  and does not auto-merge a guest session.
-- **Transport is explicit.** Web = `cookie` + credentialed requests; native =
-  `bearer`. Do not infer transport from whether a token or cookie happens to
-  exist.
-- **Exchange stays JSON-only, 16 KiB max.** Any cookie-bearing mutation still
-  needs an allowlisted Origin; these server rules were not changed.
-- **Local session is authoritative.** Bootstrap checks `GET /auth/session`
-  before Supabase, so a valid cookie/bearer restores the principal even without
-  a Supabase session. A 401 triggers exactly one re-exchange. Supabase
-  `SIGNED_OUT` must not revoke the local session.
-- **Redirect URLs are deterministic.** Development/standalone native builds use
-  `<scheme>://auth/callback` and `<scheme>://auth/captcha`; Expo Go uses its
-  absolute `exp(s)://.../--/...` URL; web uses its absolute origin. Keep the
-  Supabase allowlist in sync. Do not go back to a relative
-  `Linking.createURL("auth/callback")` path.
-- **Web cookie confirmation is required.** Keep the `GET /auth/session` check
-  after cookie exchange; otherwise secure-cookie failures are invisible.
-- **CAPTCHA returns are nonce-bound.** Web renders Turnstile inline; native
-  opens the hosted `/auth/captcha` page. The page accepts only the exact app
-  CAPTCHA route, and the native control verifies the per-attempt nonce.
-- **Guest upgrade vs account sign-in.** Guest email uses `updateUser({ email })`
-  and guest OAuth uses `linkIdentity()` so Supabase can preserve `sub` and the
-  API upgrades in place. Signing in to an existing account uses the normal flow
-  and the API merges memberships only where the account has none. Conflicts are
-  surfaced; resolution UI is future work. Manual linking must be enabled in
-  Supabase for the OAuth link path. An in-place link cannot reuse a provider
-  identity that already belongs to another Supabase user; that path returns
-  `identity_already_exists`, and the existing-account flow is the correct merge
-  path.
-- **Local Android builds, not EAS.** `expo-dev-client` is installed and the
-  Android/iOS scripts run `expo run:*` against the local toolchain. Do not add
-  EAS build configuration or a project ID unless the user explicitly asks for
-  it.
-- **SecureStore is chunked** because Supabase session JSON can exceed the
-  platforms' historical ~2 KiB payload limit. Do not replace it with a single
-  unframed value without checking that limit.
-- **Web Supabase storage is `localStorage`**, which XSS can read. The local
-  authorization session is HttpOnly and not readable by page JS. Do not add the
-  local token to localStorage.
-- **PKCE flow.** `detectSessionInUrl` is false on every platform; the explicit
-  callback exchanges the code once. Native concurrent PKCE flows still assume
-  one flow at a time; the SDK's `sb_flow_id` is not forwarded by the callback.
-- **CAPTCHA tokens are one-shot and in memory.** `EXPO_PUBLIC_TURNSTILE_SITE_KEY`
-  must be set when Supabase CAPTCHA is enabled, and native CAPTCHA requires a
-  reachable `EXPO_PUBLIC_AUTH_WEB_URL`.
-- **`expo lint` is not usable here.** Use root `bun run lint` (Biome).
-- **Do not start trip/balance endpoints** until the balance layer maps
-  `trip_members.id` to principal ids and cross-trip claim/settlement integrity is
-  enforced and tested.
-- `.agent/HANDOFF.md` is committed at the end of every session; keep it free of
-  secrets and receipt data.
+- **The principal id is the stable balance key.** `trip_members.id` is per trip;
+  the same person has a different member id in every trip. Never pass member ids
+  to `buildBalances` / `simplifyAcrossTrips`. Use
+  `listTripMemberPrincipals` + `toPrincipalContributions`.
+- **The mapping fails closed.** Duplicate member links, contributions for an
+  unknown member, a non-integer amount, or a membership with a null
+  `principal_id` are errors, not silently dropped rows. Migration `0001`
+  backfilled `principal_id`; the column is nullable only for pre-migration rows.
+- **Removed members remain in history.** `listTripMembers`,
+  `listTripsForPrincipal`, and `listTripMemberPrincipals` include removed
+  memberships so financial history and cross-trip balances stay complete.
+  `findTripAccess` remains the active-membership authorization query; future UI
+  must filter `removedAt` itself.
+- **Integrity checks are read-only.** `checkItemClaimIntegrity` and
+  `checkSettlementIntegrity` must be called by the future claim/settlement
+  mutation before insert. They do not authorize the caller; the API must still
+  run `requireTripMember` / resource-specific authorization first.
+- **Claims are a set.** `checkItemClaimIntegrity` accepts the full proposed
+  member-id set, deduplicates it, and treats an empty set as a valid unclaim
+  (the item must still exist). Validate every proposed row, not just one.
+- **Settlements are trip-scoped.** Both member rows must belong to the supplied
+  `trip_id`; the schema FKs cannot express this. The check also rejects a
+  missing trip and identical members.
+- **No payer attribution exists yet.** `receipts` has no payer column, so
+  `paidCents` cannot be derived from persisted data. The new mapping accepts
+  caller-supplied paid/owed amounts and must not infer a payer from the uploader
+  or client. Designing payer attribution is an open decision.
+- **Money.** Keep all amounts integer cents and EUR-only (ADR-0006). The mapping
+  does not divide, convert, or re-round; it only sums safe integers.
+- **No new dependencies.** The mapping reuses `packages/shared`; the DB helpers
+  reuse Drizzle and the existing `Database` type. Do not add a `packages/db` →
+  `packages/shared` dependency just to share types.
+- **No EAS.** Local Android builds use `expo-dev-client` and the local
+  toolchain. Do not commit EAS configuration or a project id.
+- **No remote migration/deployment.** `database_id` is still a placeholder and
+  no remote D1/R2 resource exists.
 
 ## Files
 
-- `apps/mobile/src/auth/config.ts` — public env validation, readable failures.
-- `apps/mobile/src/auth/redirect.ts` / `redirect-core.ts` — deterministic
-  redirect URLs and the pure builder used by tests.
-- `apps/mobile/src/auth/callback-params.ts` — PKCE-only callback planning;
-  rejects `token_hash`.
-- `apps/mobile/src/auth/captcha-redirect.ts` — exact native CAPTCHA return
-  allowlist.
-- `apps/mobile/src/auth/supabase.ts` — lazy Supabase client, PKCE, URL
-  detection disabled, native crypto shim initialization.
-- `apps/mobile/src/auth/storage.ts` / `storage.web.ts` — chunked SecureStore /
-  guarded localStorage for Supabase state.
-- `apps/mobile/src/auth/local-session.ts` / `.web.ts` — native local bearer
-  token; web no-op (HttpOnly cookie is authoritative).
-- `apps/mobile/src/auth/webcrypto.ts` / `.web.ts` — native S256 PKCE shim.
-- `apps/mobile/src/auth/utf8.ts` — byte-length helpers and `splitUtf8`.
-- `apps/mobile/src/auth/api.ts` — exchange, session, logout, 16 KiB guard,
-  `fetchWithLocalSession` (401 refresh + Authorization stripping).
-- `apps/mobile/src/auth/auth-context.tsx` — provider, bootstrap, epoch guard,
-  guest/sign-in/upgrade flows, callback handling, cookie confirmation, logout.
-- `apps/mobile/src/auth/errors.ts` — user-safe auth/API error mapping.
-- `apps/mobile/src/auth/transport.ts` — explicit cookie/bearer selection.
-- `apps/mobile/app.json` / `package.json` — `fairshare` name/Android package,
-  `expo-dev-client`, and local `expo run:*` scripts.
-- `apps/mobile/src/app/_layout.tsx` — ThemeProvider, AuthProvider, root Stack.
-- `apps/mobile/src/app/(tabs)/` — tab layout, home, explore.
-- `apps/mobile/src/app/auth/sign-in.tsx` — magic link, Google/GitHub, guest
-  upgrade/existing-account modes, CAPTCHA.
-- `apps/mobile/src/app/auth/callback.tsx` — PKCE callback route and local-session
-  recovery after a consumed/reloaded link.
-- `apps/mobile/src/app/auth/captcha.tsx` — web CAPTCHA handoff page.
-- `apps/mobile/src/components/{auth-button,captcha-control,captcha-control.web,turnstile-widget,turnstile-widget.web}.tsx` — auth UI.
-- `apps/mobile/src/auth/{api,utf8,redirect-core,callback-params,captcha-redirect}.test.ts`
-  — mobile unit tests.
-- `apps/mobile/tsconfig.test.json` — Bun-type test project used by typecheck.
-- `apps/api/test/auth-api.test.ts` — exchange-only Supabase token regression;
-  origin assertions use `origin_not_allowed`.
-- `packages/shared/src/schemas/auth.ts` — `magicLinkEmailSchema`.
-- `packages/shared/src/schemas/api.ts` — added `origin_not_allowed`.
-- `docs/auth-setup.md` — redirect URLs, providers, CAPTCHA, Phase 0 record, and
-  the token-hash warning.
-- `README.md`, `apps/mobile/README.md`, `docs/architecture.md`,
-  `docs/decisions/0008-supabase-auth-local-sessions.md` — updated.
-- `.github/workflows/ci.yml` — mobile tests via root test and a web export.
+- `packages/shared/src/debts.ts` — `MemberPrincipalLink`,
+  `MemberContributionInput`, `toPrincipalContributions`.
+- `packages/shared/src/debts.test.ts` — mapping aggregation, duplicate
+  contributions, unknown-member and duplicate-link failures.
+- `packages/db/src/queries/trips.ts` — `getTrip`, `listTripMembers`,
+  `listTripsForPrincipal`, `listTripMemberPrincipals`; existing `findTripAccess`.
+- `packages/db/src/queries/receipts.ts` — `getReceipt`, `listReceiptsForTrip`,
+  `getReceiptItem` (item → receipt join).
+- `packages/db/src/queries/integrity.ts` — `checkItemClaimIntegrity`,
+  `checkSettlementIntegrity`, typed failure unions.
+- `packages/db/src/index.ts` — exports the new query modules.
+- `apps/api/test/trip-queries.test.ts` — 10 D1-backed cases for reads, principal
+  aggregation across two trips, and claim/settlement failing paths.
+- `docs/architecture.md` — snapshot, §2/§3/§5/§7/§10 updated.
+- `docs/decisions/0004-debt-simplification.md` — implementation references and
+  mapping/payer consequences.
+- `README.md` — status counts and query-layer row.
+- `AGENTS.md` — corrected table count, current query state, and test runner fact.
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `7aa5270`, which includes the Phase 3
-  implementation, review hardening, home/callback fixes, local Android build
-  configuration, and the local build/start scripts. This handoff record is the
-  only additional local commit until pushed.
-- No EAS configuration is committed and no EAS build was used. The local
-  Android build uses `expo-dev-client`, `bun run build:android`, and
-  `bun run install:android`; generated native directories are gitignored.
-- Local commands: `bun run start:api`, `bun run start:web`,
-  `bun run start:mobile`, `bun run build:android`, `bun run install:android`.
-  The new scripts wrap the manually verified prebuild/Gradle/adb flow; the
-  scripts themselves were not separately run end-to-end after being added.
+- Branch `main`; `origin/main` is at `7aa5270`.
+- Local main adds the prior handoff commit `65b5bf3`, this session's
+  `3d35371` (shared principal mapping), `6c4912b` (db reads + integrity checks),
+  and the docs/handoff commit containing this file. No remote push was made.
+- No EAS configuration is committed and no EAS build was used.
 - No deployment, remote D1/R2 resource, or remote migration was performed.
   `.dsh/` remains ignored.
 
 ## Verification
 
-- `bun run lint` — passed, 140 files checked (Biome).
-- `bun run typecheck` — passed 4/4 workspaces. Mobile now typechecks app code and
-  the test project separately.
-- `bun run test` — passed: 90 `bun:test` cases in `packages/shared` (6 files),
-  68 Vitest cases in `apps/api` (7 files), and 22 `bun:test` cases in
-  `apps/mobile` (5 files); 180 total.
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/...` —
-  passed after the changes, including with `expo-dev-client` installed.
-- Web smoke test: anonymous guest sign-in/logout and magic-link account
-  creation/sign-in passed.
-- Physical Pixel 10a, local development build: guest sign-in, magic-link
-  account creation/sign-in, Google sign-in to an existing account, and Google
-  identity linking with a new account passed. The home layout fits the phone.
-  An already-linked Google identity now surfaces `identity_already_exists`
-  instead of silently returning to the guest home.
-- `BUN_INSTALL_CACHE_DIR=/tmp/bun-cache bun install --frozen-lockfile
-  --ignore-scripts` — passed, no lock changes.
-- `git diff --check` — passed.
-- `bun audit` — 4 pre-existing vulnerabilities (1 high `ws`, 3 moderate
-  `esbuild`/`minimatch`) in the existing tree; none introduced by the Supabase
-  dependency in this diff. Not fixed in this pass.
-- `bunx expo install --check` — reports pre-existing SDK patch drift
-  (`expo` 58.0.26 vs ~58.1.1, several patch-level Expo packages, TypeScript 7
-  vs Expo's expected ~6). No broad upgrade was made; the app works with the
-  pinned versions.
-- Not yet verified: native magic-link return after the Supabase email rate limit
-  resets, GitHub sign-in, CAPTCHA, native session restore after a cold app
-  restart (manual check), remote D1/R2, deployment.
+- `bun run lint` — passed, 143 files checked (Biome).
+- `bun run typecheck` — passed 4/4 workspaces (shared, db, api, mobile).
+- `bun run test` — passed: 94 `bun:test` cases in `packages/shared` (6 files),
+  78 Vitest cases in `apps/api` (8 files), and 22 `bun:test` cases in
+  `apps/mobile` (5 files); 194 total.
+- `git diff --check` — passed after the code and docs edits.
+- The new API tests ran against local D1 through `@cloudflare/vitest-plugin`;
+  migrations `0000`–`0003` are applied by the test setup. No remote database was
+  touched.
+- Not run: mobile/device smoke tests (no mobile code changed), `bun audit`,
+  `expo export`, remote migrations, or deployment.
 
 ## Open Issues / Assumptions
 
-- **Remaining provider checks.** GitHub and CAPTCHA are not configured/tested.
-  Native magic-link return still needs a retry after Supabase's 2-per-hour email
-  limit resets. Google, redirect URLs, and manual linking are configured and
-  working on web + Android.
-- **Cross-browser magic links are intentionally unsupported.** PKCE codes are
-  bound to the requesting client, and `token_hash` auto-verification is rejected
-  to prevent login CSRF. A future explicit-confirmation flow is needed if
-  cross-browser links become a requirement.
-- **Guest upgrade requires manual linking for OAuth.** An existing provider
-  identity cannot be linked to a guest; it returns `identity_already_exists` and
-  the existing-account merge path should be used instead. The email
-  `updateUser` path does not need manual linking.
-- **Local development build only.** `expo-dev-client` is installed and the
-  scripts use `expo run:*`; do not commit EAS configuration unless explicitly
-  requested.
-- **Concurrent native PKCE flows** are not flow-id pinned; one sign-in flow at a
-  time is assumed. Web auth-js can use `sb_flow_id` from the URL; the native
-  callback does not pass it.
-- **Server-side exchange rotation is not serialized by the client epoch.** The
-  generation guard prevents stale state/token application, but two concurrent
-  exchanges for the same Supabase session can still race server-side rotation.
-- **Web Supabase session is in `localStorage`.** XSS can read the Supabase
-  refresh token; the local HttpOnly session is separate. A stricter web storage
-  model is future hardening.
-- **A local guest session without a Supabase session cannot upgrade.** The user
-  must sign out/start a new session; guest memberships then become unreachable,
-  as ADR-0007 documents for lost storage.
-- **Guest-merge conflict resolution is incomplete.** Conflicts are counted and
-  surfaced, not resolved; claims/host status are not transferred.
-- **`expo lint` tooling remains broken** under TypeScript 7; root Biome passes.
-- **Expo SDK patch drift and Bun duplicate-package warnings** are pre-existing
-  and visible in `expo-doctor`. Do not add broad upgrades without a dedicated
-  SDK/Expo verification pass.
-- **Trip/balance/query endpoints remain intentionally unstarted.** The principal
-  mapping and cross-trip claim/settlement validation must land first.
-- **No mobile device/end-to-end runner.** Client auth has unit, typecheck, lint,
-  and bundle coverage; native runtime and live provider behavior remain manual.
-- **Remote deployment is not set up.** `database_id` is still a placeholder;
-  Wrangler is not authenticated; no remote D1/R2 or migrations.
+- **No payer attribution.** The balance layer can map keys but cannot yet
+  compute `paidCents` from persisted receipts. This blocks a complete balance
+  endpoint, not the mapping itself. Decide the data model and record an ADR
+  before adding a `payer` column or inferring a payer.
+- **No claim/settlement writes or endpoints.** The integrity checks are
+  implemented but no mutation calls them yet. The write path must:
+  authorize the principal for the specific trip, call the matching check, and
+  persist atomically (a D1 batch for claim-set replacement). Failing checks must
+  write nothing.
+- **Stale/removed-member claims are not rejected by the new checks.** They only
+  enforce cross-trip integrity. ADR-0003 still requires the API to sanitize
+  stale claims before `splitReceipt`; the active-membership/claim policy is
+  future endpoint work.
+- **Integrity failures are data-only.** They return reasons plus opaque ids; the
+  future API must map them to public errors without leaking trip existence or
+  internal ids.
+- **`listTripsForPrincipal` / `listTripMembers` include removed memberships.**
+  This is deliberate for history/balances; UI and authorization code must not
+  treat the list as active access.
+- **`packages/db` still has no dedicated test runner.** New query tests live in
+  the API Vitest suite; keep that pattern until a db runner exists.
+- **A null `principal_id` throws in `listTripMemberPrincipals`.** This is a
+  fail-closed invariant; migration `0001` backfilled existing rows, and new
+  membership code must always set it.
+- **Remaining auth checks.** Native magic-link retry after the Supabase email
+  rate limit, GitHub, CAPTCHA, and a manual cold-restart check are optional
+  follow-ups. Google, web auth, and the local Android build are verified.
+- **Remote deployment is not set up.** `database_id` is a placeholder; Wrangler
+  is not authenticated; no remote D1/R2 or migrations.
+- **Pre-existing tooling notes.** `expo lint` is unusable under TypeScript 7;
+  use root Biome. Expo SDK patch drift and Bun duplicate-package warnings are
+  pre-existing.
 
 ## Next Steps
 
-1. Finish the small remaining auth checks: retry the native magic-link return
-   after Supabase's email rate limit resets; configure/test GitHub and CAPTCHA
-   only when needed. Confirm native session restore after a cold app restart.
-   Do not add EAS configuration.
-2. Build the Drizzle trip/receipt query layer with a principal-keyed balance
-   mapping; test one principal with different member ids across two trips.
-3. Enforce query-layer cross-trip integrity for claims and settlements (item and
-   member share a trip; settlement members belong to `trip_id`) with tests.
-4. Only after 2–3: add authorized trip/join endpoints, per-code/per-IP limits,
-   soft-removed member reactivation, and the mobile join flow.
-5. Add guest/account lifecycle cleanup, account deletion, and guest-merge
+1. Add authorized trip/member/receipt read endpoints (HTTP or the agreed tRPC
+   layer) using `findTripAccess` / `requireTripMember`; keep non-member
+   responses indistinguishable from not-found.
+2. Add claim-set and settlement write paths that call
+   `checkItemClaimIntegrity` / `checkSettlementIntegrity` before writing, in an
+   atomic D1 batch or transaction, with tests proving a failed check writes
+   nothing.
+3. Design receipt payer attribution (member/principal payer, who may set it,
+   how it interacts with split/settlement recalculation) and record it in an ADR
+   before a balance endpoint depends on it.
+4. Then add join-code, soft-removed member reactivation, and the mobile
+   trip/join flow.
+5. Continue guest/account lifecycle cleanup, account deletion, and merge
    conflict resolution UX.
 6. Continue the receipt extraction pipeline and evaluation harness.
 7. After explicit authorization: configure remote D1/R2, replace the placeholder
@@ -308,11 +210,15 @@ checkout needs `bun install` and one `expo start` to generate the gitignored
 Identity is ADR-0007/0008: Supabase verifies credentials, local D1 hashed
 sessions are authoritative, only `/auth/exchange` accepts a Supabase JWT, only
 PKCE `/auth/callback` codes are accepted, and domain requests must use the local
-session only. Google login, the core web flows, and the local Android
-development build have been verified; native magic-link retry, GitHub, and
-CAPTCHA remain. Do not re-add `token_hash` auto-verification. The local Android
-build uses `expo-dev-client` and `expo run:android`; EAS configuration is not
-used. Do not start trip, balance, or join endpoints until the principal-key
-mapping and cross-trip claim/settlement validation are implemented and tested.
-`expo lint` is broken under TypeScript 7; use root Biome. Do not deploy or run
-remote migrations without authorization.
+session only. The principal-keyed query layer is implemented: use
+`listTripMemberPrincipals` + `toPrincipalContributions` for balances, and call
+`checkItemClaimIntegrity` / `checkSettlementIntegrity` before any claim or
+settlement write. There is no receipt payer attribution yet, so do not infer
+`paidCents`. Do not add trip, balance, or join endpoints without first wiring
+resource-specific authorization and the integrity checks. Google login, the core
+web flows, and the local Android development build are verified; native
+magic-link retry, GitHub, and CAPTCHA remain optional. Do not re-add `token_hash`
+auto-verification. The local Android build uses `expo-dev-client` and
+`expo run:android`; EAS configuration is not used. `expo lint` is broken under
+TypeScript 7; use root Biome. Do not deploy or run remote migrations without
+authorization.

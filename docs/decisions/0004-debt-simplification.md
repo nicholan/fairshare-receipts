@@ -7,7 +7,7 @@
 
 After receipts are split, each participant has a net position (paid minus owed). Settling every pair separately produces many transfers. The product promise is to reduce the number of transfers, including across multiple trips.
 
-Implemented in `packages/shared/src/debts.ts` (`buildBalances`, `simplifyDebts`, `simplifyAcrossTrips`).
+Implemented in `packages/shared/src/debts.ts` (`buildBalances`, `simplifyDebts`, `simplifyAcrossTrips`, `toPrincipalContributions`) and `packages/db/src/queries/trips.ts` (`listTripMemberPrincipals`).
 
 ## Decision
 
@@ -17,10 +17,14 @@ Implemented in `packages/shared/src/debts.ts` (`buildBalances`, `simplifyDebts`,
 - `unallocatedCents` reports the sum of net positions. A positive value means creditors are owed money that no debtor can settle (for example, unclaimed items); it is surfaced rather than hidden.
 - `simplifyAcrossTrips` aggregates `paidCents`/`owedCents` per participant across trips before simplifying, which is what actually reduces transfers overall.
 - `participantId` is a stable **principal/person** key, not a per-trip `trip_members.id`. The API layer must map each trip's member rows to the principal before building contributions; otherwise the same person appears under a different id in every trip and cross-trip netting silently fails.
+- `toPrincipalContributions` performs that mapping. It takes membership links plus member-keyed `paidCents`/`owedCents`, rejects duplicate member links and contributions for unknown members, sums multiple contributions (and multiple member rows) for the same principal, and returns contributions ordered by principal id. The database layer supplies the links via `listTripMemberPrincipals`, which fails closed when a legacy membership has no `principal_id`.
+- Only EUR contributions may reach these helpers: ADR-0006 constrains persisted trips to EUR, and there is no conversion policy.
 
 ## Consequences
 
 - Deterministic, cheap (`O(n log n)`), and easy to test against conservation invariants.
+- The principal mapping is implemented and tested, including one principal with different member ids across two trips; duplicate and unknown member links are rejected rather than silently mis-aggregated.
+- The current schema has no receipt payer attribution, so `paidCents` remains a caller-supplied amount; deriving it from persisted receipts is a separate open design decision.
 - **Not** a minimal-transfer solution. Minimising the number of transfers is a combinatorial problem; the greedy result is a good, explainable approximation and must not be described as optimal.
 - Cross-trip aggregation can produce a transfer between two people who never shared a single trip. That is intended (it reduces total transfers) but the product must allow it.
 - **Currency is not part of the function signature.** Callers must not pass contributions from trips in different currencies. Resolved for the MVP by ADR-0006: only EUR trips can be persisted, so all contributions are EUR; this signature must gain an explicit currency before any other currency is introduced.

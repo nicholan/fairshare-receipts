@@ -11,9 +11,9 @@ FairShare Receipts is a Bun monorepo for collaborative receipt splitting: scan a
 ## Repository Layout
 
 - `apps/mobile` — Expo / React Native client and navigation.
-- `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; tRPC and Drizzle queries are not wired yet.
+- `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; auth routes exist, while tRPC and domain endpoints are not wired yet.
 - `packages/shared` — Pure TypeScript types, Valibot schemas, and domain/math helpers (money, split, debts).
-- `packages/db` — Drizzle schema, queries, and migrations (eleven tables; identity query helpers implemented, trip queries next).
+- `packages/db` — Drizzle schema, queries, and migrations (twelve tables; identity, session, rate-limit, trip/member/receipt read, and cross-trip integrity query helpers implemented).
 - `docs/` — Architecture baseline and ADRs.
 - `.agent/` — Session handoff state (`HANDOFF.md`, committed at the end of each session) and its template.
 
@@ -22,7 +22,7 @@ FairShare Receipts is a Bun monorepo for collaborative receipt splitting: scan a
 Run commands from the repository root using Bun 1.4.5 or newer. Older Bun versions write only the binary `bun.lockb` and cannot update the committed text `bun.lock`.
 
 - `bun run lint` / `bun run lint:fix` / `bun run format` — Biome check, auto-fix, and format.
-- `bun run test` — `bun:test` in `packages/shared` plus the Vitest suite in `apps/api`; no mobile or db runner yet.
+- `bun run test` — `bun:test` in `packages/shared`, Vitest in `apps/api`, and `bun:test` in `apps/mobile`; no `packages/db` runner yet.
 - `bun run typecheck` — `tsc --noEmit` in every workspace.
 
 Inspect the relevant `package.json` script when a command's effects are unclear. `lint:fix` and `format` modify files, so review their diff. Do not invent test, build, migration, or deployment commands; run the checks the repository defines and report any that could not run.
