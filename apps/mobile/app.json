@@ -1,7 +1,7 @@
 {
 	"expo": {
-		"name": "mobile",
-		"slug": "mobile",
+		"name": "fairshare",
+		"slug": "fairshare",
 		"version": "1.0.0",
 		"orientation": "portrait",
 		"icon": "./assets/images/icon.png",
@@ -17,7 +17,8 @@
 				"backgroundImage": "./assets/images/android-icon-background.png",
 				"monochromeImage": "./assets/images/android-icon-monochrome.png"
 			},
-			"predictiveBackGestureEnabled": false
+			"predictiveBackGestureEnabled": false,
+			"package": "com.fairshare.receipts"
 		},
 		"web": {
 			"output": "server",
@@ -38,6 +39,13 @@
 		"experiments": {
 			"typedRoutes": true,
 			"reactCompiler": true
+		},
+		"extra": {
+			"router": {
+				"asyncRoutes": {
+					"web": true
+				}
+			}
 		}
 	}
 }

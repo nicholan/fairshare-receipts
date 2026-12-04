@@ -12,12 +12,17 @@ root with `bun install`):
 
 ```bash
 bun run start    # Expo dev server
-bun run android  # Expo dev server targeting Android
-bun run ios      # Expo dev server targeting iOS
+bun run android  # local Android development build (expo run:android)
+bun run ios      # local iOS development build (expo run:ios)
 bun run web      # Expo dev server targeting web
 bun run typecheck
 bun run test     # bun:test for pure auth helpers and the API wrapper
 ```
+
+Local `run:android`/`run:ios` builds require the platform toolchain. For Android
+that is a JDK 17 and an Android SDK; the development client is installed, and
+the generated native directories are gitignored. The first local build can take
+several minutes. Use `bunx expo start --dev-client` after the app is installed.
 
 `expo start` generates `expo-env.d.ts` (gitignored) on first run; `bun run
 typecheck` needs it for the CSS module declarations.
