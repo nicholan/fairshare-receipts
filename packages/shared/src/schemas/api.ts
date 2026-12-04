@@ -8,6 +8,7 @@ export const apiErrorCodeSchema = v.picklist([
 	"bad_request",
 	"unauthorized",
 	"forbidden",
+	"origin_not_allowed",
 	"not_found",
 	"conflict",
 	"payload_too_large",

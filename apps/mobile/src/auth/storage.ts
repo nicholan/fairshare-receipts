@@ -1,7 +1,7 @@
 import type { SupportedStorage } from "@supabase/supabase-js";
 import * as SecureStore from "expo-secure-store";
 
-import { utf8CodePointLength } from "./utf8";
+import { splitUtf8 } from "./utf8";
 
 /**
  * SecureStore has no documented hard value limit, but the underlying
@@ -144,36 +144,6 @@ async function deleteQuietly(key: string): Promise<void> {
 	} catch {
 		// Deleting an absent or already-invalidated key is not an auth failure.
 	}
-}
-
-/**
- * Chunks on code-point boundaries so a UTF-8 character is never split across
- * SecureStore entries. The output joined in order is byte-identical to input.
- */
-export function splitUtf8(value: string, maxBytes: number): readonly string[] {
-	if (maxBytes < 4) {
-		throw new Error("maxBytes must leave room for one UTF-8 code point");
-	}
-
-	const chunks: string[] = [];
-	let current = "";
-	let currentBytes = 0;
-
-	for (const character of value) {
-		const characterBytes = utf8CodePointLength(character.codePointAt(0) ?? 0);
-		if (currentBytes + characterBytes > maxBytes && current !== "") {
-			chunks.push(current);
-			current = "";
-			currentBytes = 0;
-		}
-		current += character;
-		currentBytes += characterBytes;
-	}
-
-	if (current !== "" || chunks.length === 0) {
-		chunks.push(current);
-	}
-	return chunks;
 }
 
 /**

@@ -25,6 +25,7 @@ import {
 	getLocalSession,
 	logoutLocalSession,
 } from "./api";
+import { type AuthCallbackParams, planAuthCallback } from "./callback-params";
 import { getAuthConfig } from "./config";
 import {
 	AuthFlowError,
@@ -36,6 +37,7 @@ import {
 	readLocalSessionToken,
 	writeLocalSessionToken,
 } from "./local-session";
+import { AUTH_CALLBACK_PATH, buildAuthRedirectUrl } from "./redirect";
 import { getSupabaseClient } from "./supabase";
 import { authTransport, isWeb } from "./transport";
 
@@ -55,13 +57,7 @@ export type OAuthResult = "signed_in" | "cancelled" | "redirecting";
 
 export type MagicLinkResult = "email_sent" | "signed_in";
 
-export interface AuthCallbackParams {
-	readonly code?: string;
-	readonly tokenHash?: string;
-	readonly type?: string;
-	readonly error?: string;
-	readonly errorCode?: string;
-}
+export type { AuthCallbackParams };
 
 export interface AuthState {
 	readonly status: AuthStatus;
@@ -91,6 +87,12 @@ export interface AuthContextValue extends AuthState {
 	readonly signOut: () => Promise<void>;
 	readonly retry: () => void;
 	/**
+	 * Restores a still-valid local session after a callback failed (for example
+	 * a reload after the single-use code was already consumed). Returns true
+	 * when a session was restored.
+	 */
+	readonly restoreLocalSession: () => Promise<boolean>;
+	/**
 	 * Requests a domain endpoint with the local session only. Never pass a
 	 * Supabase token (or any Authorization header); it is discarded.
 	 */
@@ -109,17 +111,7 @@ const INITIAL_STATE: AuthState = {
 	error: null,
 };
 
-const CALLBACK_PATH = "auth/callback";
 const MAX_CAPTCHA_TOKEN_LENGTH = 4096;
-const EMAIL_OTP_TYPES = [
-	"signup",
-	"invite",
-	"magiclink",
-	"recovery",
-	"email_change",
-	"email",
-] as const;
-type SupportedEmailOtpType = (typeof EMAIL_OTP_TYPES)[number];
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -130,24 +122,50 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 	const refreshInFlightRef = useRef<Promise<string | null> | null>(null);
 	const callbackInFlightRef = useRef(new Map<string, Promise<void>>());
 	const handledCallbackKeysRef = useRef(new Set<string>());
+	/**
+	 * Monotonic generation for auth flows that can change the local session.
+	 * A bootstrap, refresh, callback, or sign-in captures the generation it
+	 * started under; a stale response must not overwrite newer state or a new
+	 * token written by a newer flow. This does not serialize server-side
+	 * rotation, but it prevents client-state/token clobbering.
+	 */
+	const authEpochRef = useRef(0);
+
+	const beginAuthEpoch = useCallback((): number => {
+		authEpochRef.current += 1;
+		return authEpochRef.current;
+	}, []);
 
 	const applySession = useCallback(
-		(input: {
-			readonly principal: AuthPrincipal;
-			readonly session: AuthSession;
-			readonly merge?: AuthMergeResult | null;
-			readonly email?: string | null;
-		}) => {
-			if (!mountedRef.current) {
+		(
+			input: {
+				readonly principal: AuthPrincipal;
+				readonly session: AuthSession;
+				readonly merge?: AuthMergeResult | null;
+				readonly email?: string | null;
+			},
+			epoch?: number,
+		) => {
+			if (
+				!mountedRef.current ||
+				(epoch !== undefined && epoch !== authEpochRef.current)
+			) {
 				return;
 			}
-			setState({
-				status: input.principal.kind === "account" ? "account" : "guest",
-				principal: input.principal,
-				session: input.session,
-				merge: input.merge ?? null,
-				email: input.email ?? null,
-				error: null,
+			setState((previous) => {
+				const samePrincipal =
+					previous.principal?.id === input.principal.id &&
+					previous.principal.kind === input.principal.kind;
+				return {
+					status: input.principal.kind === "account" ? "account" : "guest",
+					principal: input.principal,
+					session: input.session,
+					// A later exchange has no merge result; preserve the original
+					// conflict notice for the same principal instead of dropping it.
+					merge: input.merge ?? (samePrincipal ? previous.merge : null),
+					email: input.email ?? (samePrincipal ? previous.email : null),
+					error: null,
+				};
 			});
 		},
 		[],
@@ -187,13 +205,20 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 	 * on web the API has already set the HttpOnly cookie.
 	 */
 	const exchangeSession = useCallback(
-		async (session: Session): Promise<string | null> => {
+		async (session: Session, epoch: number): Promise<string | null> => {
+			if (epoch !== authEpochRef.current) {
+				return null;
+			}
 			const localToken = await readLocalSessionToken();
 			const response = await exchangeSupabaseToken({
 				accessToken: session.access_token,
 				transport: authTransport,
 				localToken,
 			});
+
+			if (epoch !== authEpochRef.current) {
+				return null;
+			}
 
 			if (authTransport === "bearer") {
 				if (response.token === undefined) {
@@ -206,24 +231,47 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 				} catch (error) {
 					// The server has already issued a session; best effort revoke it
 					// rather than leaving an unusable credential alive.
-					await logoutLocalSession(response.token).catch(() => undefined);
+					await logoutLocalSession(response.token, authTransport).catch(
+						() => undefined,
+					);
 					throw error;
 				}
-				applySession({
-					principal: response.principal,
-					session: response.session,
-					merge: response.merge,
-					email: session.user.email ?? null,
-				});
+				applySession(
+					{
+						principal: response.principal,
+						session: response.session,
+						merge: response.merge,
+						email: session.user.email ?? null,
+					},
+					epoch,
+				);
 				return response.token;
 			}
 
-			applySession({
-				principal: response.principal,
-				session: response.session,
-				merge: response.merge,
-				email: session.user.email ?? null,
-			});
+			// Cookie transport can succeed at the API while the browser drops the
+			// Secure/__Host- cookie (for example a LAN-IP HTTP origin or blocked
+			// third-party cookies). Confirm the cookie before showing a signed-in
+			// UI, otherwise every domain request would 401 and re-exchange.
+			const confirmed = await getLocalSession(null, authTransport);
+			if (
+				confirmed === null ||
+				confirmed.principal.id !== response.principal.id ||
+				confirmed.principal.kind !== response.principal.kind
+			) {
+				throw new AuthFlowError(
+					"Your browser did not store the session cookie. Use HTTPS (or localhost) and allow cookies for this site, then try again.",
+				);
+			}
+
+			applySession(
+				{
+					principal: confirmed.principal,
+					session: confirmed.session,
+					merge: response.merge,
+					email: session.user.email ?? null,
+				},
+				epoch,
+			);
 			return null;
 		},
 		[applySession],
@@ -240,6 +288,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 		}
 
 		const run = (async () => {
+			const epoch = beginAuthEpoch();
 			const supabase = getSupabaseClient();
 			let session = await readSupabaseSession(supabase);
 			if (session === null) {
@@ -250,7 +299,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			}
 
 			try {
-				return await exchangeSession(session);
+				return await exchangeSession(session, epoch);
 			} catch (error) {
 				if (!isUnauthorizedApiError(error)) {
 					throw error;
@@ -262,7 +311,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 						{ cause: error },
 					);
 				}
-				return await exchangeSession(refreshed);
+				return await exchangeSession(refreshed, epoch);
 			}
 		})();
 
@@ -278,7 +327,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 		} finally {
 			refreshInFlightRef.current = null;
 		}
-	}, [exchangeSession, setSignedOut]);
+	}, [beginAuthEpoch, exchangeSession, setSignedOut]);
 
 	const bootstrap = useCallback(async () => {
 		if (callbackInFlightRef.current.size > 0) {
@@ -286,6 +335,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			// replace it with a signed-out or loading result.
 			return;
 		}
+		const epoch = beginAuthEpoch();
 		if (mountedRef.current) {
 			setState({ ...INITIAL_STATE, status: "loading" });
 		}
@@ -295,13 +345,22 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			getAuthConfig();
 
 			let localToken = await readLocalSessionToken();
+			if (epoch !== authEpochRef.current) {
+				return;
+			}
 			if (authTransport === "cookie" || localToken !== null) {
-				const local = await getLocalSession(localToken);
+				const local = await getLocalSession(localToken, authTransport);
+				if (epoch !== authEpochRef.current) {
+					return;
+				}
 				if (local !== null) {
-					applySession({
-						principal: local.principal,
-						session: local.session,
-					});
+					applySession(
+						{
+							principal: local.principal,
+							session: local.session,
+						},
+						epoch,
+					);
 					return;
 				}
 				if (localToken !== null) {
@@ -312,6 +371,9 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 
 			const supabase = getSupabaseClient();
 			const session = await readSupabaseSession(supabase);
+			if (epoch !== authEpochRef.current) {
+				return;
+			}
 			if (session === null) {
 				// A callback route may be completing an exchange concurrently; it
 				// owns the resulting state.
@@ -320,13 +382,22 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 				}
 				return;
 			}
-			await exchangeSession(session);
+			await exchangeSession(session, epoch);
 		} catch (error) {
-			if (callbackInFlightRef.current.size === 0) {
+			if (
+				epoch === authEpochRef.current &&
+				callbackInFlightRef.current.size === 0
+			) {
 				setErrorState(error);
 			}
 		}
-	}, [applySession, exchangeSession, setErrorState, setSignedOut]);
+	}, [
+		applySession,
+		beginAuthEpoch,
+		exchangeSession,
+		setErrorState,
+		setSignedOut,
+	]);
 
 	const retry = useCallback(() => {
 		void bootstrap();
@@ -334,22 +405,13 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 
 	const completeAuthCallback = useCallback(
 		async (params: AuthCallbackParams): Promise<void> => {
-			const errorCode = params.errorCode ?? params.error;
-			if (errorCode !== undefined) {
-				throw new AuthFlowError(describeCallbackError(errorCode));
+			const plan = planAuthCallback(params);
+			if (plan.kind === "error") {
+				throw new AuthFlowError(plan.message);
 			}
 
-			const code = normalizeParam(params.code);
-			const tokenHash = normalizeParam(params.tokenHash);
-			const otpType = parseEmailOtpType(params.type);
-
-			if (code === undefined && (tokenHash === undefined || otpType === null)) {
-				throw new AuthFlowError(
-					"This sign-in link is missing its verification code. Start again.",
-				);
-			}
-
-			const callbackKey = code ?? tokenHash ?? "";
+			const code = plan.code;
+			const callbackKey = code;
 			const inFlight = callbackInFlightRef.current.get(callbackKey);
 			if (inFlight !== undefined) {
 				return inFlight;
@@ -363,36 +425,19 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 					return;
 				}
 				rememberCallbackKey(handledCallbackKeysRef.current, callbackKey);
+				const epoch = beginAuthEpoch();
 
 				try {
 					const supabase = getSupabaseClient();
-					let session: Session | null = null;
-
-					if (code !== undefined) {
-						const { data, error } =
-							await supabase.auth.exchangeCodeForSession(code);
-						if (error !== null) {
-							throw new AuthFlowError(
-								"This sign-in link is invalid or has expired. Start again.",
-								{ cause: error },
-							);
-						}
-						session = data.session;
-					} else if (tokenHash !== undefined && otpType !== null) {
-						const { data, error } = await supabase.auth.verifyOtp({
-							token_hash: tokenHash,
-							type: otpType,
-						});
-						if (error !== null) {
-							throw new AuthFlowError(
-								"This sign-in link is invalid or has expired. Start again.",
-								{ cause: error },
-							);
-						}
-						session = data.session;
+					const { data, error } =
+						await supabase.auth.exchangeCodeForSession(code);
+					if (error !== null) {
+						throw new AuthFlowError(
+							"This sign-in link is invalid or has expired. Start again.",
+							{ cause: error },
+						);
 					}
-
-					if (session === null) {
+					if (data.session === null) {
 						throw new AuthFlowError(
 							"The sign-in did not return a session. Start again.",
 						);
@@ -402,7 +447,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 					// current access token still says `is_anonymous: true`. A refresh
 					// ensures /auth/exchange sees the updated claim.
 					const refreshed = await refreshSupabaseSession(supabase);
-					await exchangeSession(refreshed ?? session);
+					await exchangeSession(refreshed ?? data.session, epoch);
 				} catch (error) {
 					// Allow a retry after a network/transient failure.
 					handledCallbackKeysRef.current.delete(callbackKey);
@@ -417,12 +462,12 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 				callbackInFlightRef.current.delete(callbackKey);
 			}
 		},
-		[exchangeSession],
+		[beginAuthEpoch, exchangeSession],
 	);
 
 	const completeBrowserCallback = useCallback(
 		async (url: string): Promise<void> => {
-			const expected = buildAuthRedirectUrl();
+			const expected = buildAuthRedirectUrl(AUTH_CALLBACK_PATH);
 			if (!url.startsWith(expected)) {
 				throw new AuthFlowError("The sign-in redirect was not recognized.");
 			}
@@ -431,7 +476,6 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			await completeAuthCallback({
 				code: normalizeParam(params.code),
 				tokenHash: normalizeParam(params.token_hash),
-				type: normalizeParam(params.type),
 				error: normalizeParam(params.error),
 				errorCode: normalizeParam(params.error_code),
 			});
@@ -449,11 +493,12 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 				);
 			}
 
+			const epoch = authEpochRef.current;
 			const supabase = getSupabaseClient();
 			const existing = await readSupabaseSession(supabase);
 			if (existing !== null) {
 				// Reuse the Supabase user instead of creating a second guest.
-				await exchangeSession(existing);
+				await exchangeSession(existing, epoch);
 				return;
 			}
 
@@ -468,7 +513,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 					"Anonymous sign-in did not complete. Please try again.",
 				);
 			}
-			await exchangeSession(data.session);
+			await exchangeSession(data.session, epoch);
 		},
 		[exchangeSession],
 	);
@@ -493,7 +538,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 				}
 				const { error } = await supabase.auth.updateUser(
 					{ email: parsed.output },
-					{ emailRedirectTo: buildAuthRedirectUrl() },
+					{ emailRedirectTo: buildAuthRedirectUrl(AUTH_CALLBACK_PATH) },
 				);
 				if (error !== null) {
 					throw upgradeError(error);
@@ -512,7 +557,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			const { data, error } = await supabase.auth.signInWithOtp({
 				email: parsed.output,
 				options: {
-					emailRedirectTo: buildAuthRedirectUrl(),
+					emailRedirectTo: buildAuthRedirectUrl(AUTH_CALLBACK_PATH),
 					...(token === null ? {} : { captchaToken: token }),
 				},
 			});
@@ -520,7 +565,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 				throw new AuthFlowError(describeAuthError(error), { cause: error });
 			}
 			if (data.session !== null) {
-				await exchangeSession(data.session);
+				await exchangeSession(data.session, authEpochRef.current);
 				return "signed_in";
 			}
 			return "email_sent";
@@ -534,7 +579,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			input: { readonly intent: AuthIntent },
 		): Promise<OAuthResult> => {
 			const supabase = getSupabaseClient();
-			const redirectTo = buildAuthRedirectUrl();
+			const redirectTo = buildAuthRedirectUrl(AUTH_CALLBACK_PATH);
 			const isUpgrade = input.intent === "upgrade";
 			if (isUpgrade && state.principal?.kind !== "guest") {
 				throw new AuthFlowError(
@@ -599,11 +644,37 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 		[completeBrowserCallback, state.principal?.kind],
 	);
 
+	const restoreLocalSession = useCallback(async (): Promise<boolean> => {
+		try {
+			const localToken = await readLocalSessionToken();
+			if (authTransport !== "cookie" && localToken === null) {
+				return false;
+			}
+			const local = await getLocalSession(localToken, authTransport);
+			if (local === null) {
+				return false;
+			}
+			const epoch = beginAuthEpoch();
+			applySession(
+				{
+					principal: local.principal,
+					session: local.session,
+				},
+				epoch,
+			);
+			return true;
+		} catch {
+			return false;
+		}
+	}, [applySession, beginAuthEpoch]);
+
 	const signOut = useCallback(async (): Promise<void> => {
+		// Invalidate any in-flight exchange or bootstrap before revoking.
+		beginAuthEpoch();
 		const localToken = await readLocalSessionToken();
 		// Revoke server-side first. If this fails, keep the user signed in so
 		// they can retry instead of believing a live session was ended.
-		await logoutLocalSession(localToken);
+		await logoutLocalSession(localToken, authTransport);
 		await clearLocalSessionToken();
 
 		try {
@@ -616,7 +687,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			// signed in because Supabase cleanup failed.
 		}
 		setSignedOut();
-	}, [setSignedOut]);
+	}, [beginAuthEpoch, setSignedOut]);
 
 	const authorizedFetch = useCallback(
 		async (path: string, init?: RequestInit): Promise<Response> => {
@@ -646,23 +717,11 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 		void bootstrap();
 	}, [bootstrap]);
 
-	useEffect(() => {
-		let unsubscribe: (() => void) | null = null;
-		try {
-			const supabase = getSupabaseClient();
-			const { data } = supabase.auth.onAuthStateChange((event) => {
-				if (event === "SIGNED_OUT") {
-					void clearLocalSessionToken().finally(() => setSignedOut());
-				}
-			});
-			unsubscribe = () => data.subscription.unsubscribe();
-		} catch {
-			// `bootstrap` surfaces the configuration error.
-		}
-		return () => {
-			unsubscribe?.();
-		};
-	}, [setSignedOut]);
+	// Deliberately no Supabase SIGNED_OUT -> local-session listener. The D1
+	// session is authoritative and outlives Supabase token refreshes; only the
+	// explicit signOut() flow revokes it. Supabase session loss is recovered on
+	// the next 401 by re-exchanging a fresh Supabase session, or ends naturally
+	// when the local session expires.
 
 	const captchaSiteKey = useMemo(() => {
 		try {
@@ -682,6 +741,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			completeAuthCallback,
 			signOut,
 			retry,
+			restoreLocalSession,
 			authorizedFetch,
 		}),
 		[
@@ -689,6 +749,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			captchaSiteKey,
 			completeAuthCallback,
 			continueAsGuest,
+			restoreLocalSession,
 			retry,
 			sendMagicLink,
 			signInWithOAuth,
@@ -706,10 +767,6 @@ export function useAuth(): AuthContextValue {
 		throw new Error("useAuth must be used inside AuthProvider");
 	}
 	return value;
-}
-
-function buildAuthRedirectUrl(): string {
-	return Linking.createURL(CALLBACK_PATH);
 }
 
 async function readSupabaseSession(
@@ -772,21 +829,6 @@ function normalizeCaptchaToken(value: string | undefined): string | null {
 	return trimmed;
 }
 
-function parseEmailOtpType(
-	value: string | undefined,
-): SupportedEmailOtpType | null {
-	const normalized = normalizeParam(value);
-	if (normalized === undefined) {
-		return null;
-	}
-	for (const type of EMAIL_OTP_TYPES) {
-		if (type === normalized) {
-			return type;
-		}
-	}
-	return null;
-}
-
 function rememberCallbackKey(handled: Set<string>, key: string): void {
 	handled.add(key);
 	if (handled.size > 20) {
@@ -816,20 +858,4 @@ function upgradeError(error: AuthError): AuthFlowError {
 		);
 	}
 	return new AuthFlowError(describeAuthError(error), { cause: error });
-}
-
-function describeCallbackError(code: string): string {
-	switch (code) {
-		case "access_denied":
-			return "Sign-in was cancelled.";
-		case "identity_already_exists":
-		case "email_exists":
-		case "user_already_exists":
-			return "That sign-in method already belongs to an account. Sign in to that account instead.";
-		case "otp_expired":
-		case "flow_state_expired":
-			return "This sign-in link has expired. Start again.";
-		default:
-			return "Sign-in was not completed. Start again.";
-	}
 }

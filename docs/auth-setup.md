@@ -36,26 +36,29 @@ Project Settings → Authentication → URL Configuration:
   - `http://localhost:8081/auth/callback`
   - `https://app.example.com/auth/callback` (production web)
   - `mobile://auth/callback` (development build and standalone app)
-  - `mobile://auth/captcha` (native CAPTCHA return)
-  - `exp://**` (Expo Go development only; the deep link is not stable for
-    published updates, so use a development build for real testing)
-  - `http://localhost:8081/auth/captcha` (only needed if the native CAPTCHA
-    page is served locally)
+  - `exp://**` and `exps://**` (Expo Go development only; the deep link is not
+    stable for published updates, so use a development build for real testing)
 
-The app uses PKCE. Magic-link templates should keep
-`{{ .ConfirmationURL }}` (or use `{{ .RedirectTo }}` in a custom template);
-the client exchanges the returned code at `/auth/callback`. A template that
-only sends `{{ .TokenHash }}` is also accepted through `verifyOtp`.
+The app uses PKCE. Magic-link templates must keep `{{ .ConfirmationURL }}` (or
+use `{{ .RedirectTo }}` in a custom template) so the callback receives a `code`.
+The client exchanges that code at `/auth/callback`. Do **not** configure a
+template that sends only `{{ .TokenHash }}`: `token_hash` is not PKCE-bound, so
+an attacker who owns an account could send a victim a token-hash link and make
+their client sign in as the attacker (and transfer the victim's guest
+memberships). The client now rejects token-hash callbacks rather than
+auto-verifying them. A cross-browser magic-link design that asks the user to
+confirm the target account is future work.
 
 ## Providers
 
 1. **Anonymous sign-ins:** enable them. The client calls
    `signInAnonymously()` lazily from “Continue as guest”.
-2. **Manual linking:** enable it. A guest upgrading with an email uses
-   `updateUser({ email })`, and a guest linking Google/GitHub uses
-   `linkIdentity()`. If manual linking is disabled, the client reports the
-   configuration error and the user can use the existing-account sign-in mode
-   instead (memberships are then merged by the API).
+2. **Manual linking:** enable it for the guest OAuth link path. A guest
+   upgrading with an email uses `updateUser({ email })` and does not require
+   manual linking; a guest linking Google/GitHub uses `linkIdentity()`. If
+   manual linking is disabled, the client reports the configuration error and
+   the user can use the existing-account sign-in mode instead (memberships are
+   then merged by the API).
 3. **Email:** enable email sign-in and magic links. The default
    `{{ .ConfirmationURL }}` works with the client callback. Custom SMTP and the
    Send Email Hook remain Phase 5 work; Supabase's default mailer is enough for
@@ -87,8 +90,11 @@ mobile environment or the repository.
    bundler (it is inlined).
 4. Web renders the widget inline. Native opens
    `EXPO_PUBLIC_AUTH_WEB_URL/auth/captcha` in the system browser; that page
-   renders the same widget and redirects to `mobile://auth/captcha` with a
-   one-time token. The native device must be able to reach the web URL.
+   renders the same widget and redirects to the app's exact CAPTCHA route
+   (`mobile://auth/captcha`, or the Expo Go `exp(s)://.../--/auth/captcha`
+   form) with a one-time token and a per-attempt nonce. The native device must
+   be able to reach the web URL. The CAPTCHA page is not a Supabase redirect
+   target and needs no Supabase allowlist entry.
 5. Set `EXPO_PUBLIC_AUTH_WEB_URL` for native builds. Leave the site key empty
    only while CAPTCHA is disabled; otherwise Supabase rejects anonymous and
    magic-link requests with `captcha_failed`.
@@ -116,7 +122,13 @@ stored. The site key is public; the secret exists only in Supabase.
   cookie and is not readable by page JavaScript.
 - **URL setup:** `https://<project-ref>.supabase.co/auth/v1` is the issuer and
   `/auth/v1/.well-known/jwks.json` the JWKS source already used by the API.
-- **Live flow checks still need** the developable publishable key: anonymous
+- **Cookie confirmation:** on web, `/auth/exchange` is followed by
+  `GET /auth/session`; a missing `__Host-fairshare_session` cookie (for example
+  an HTTP LAN origin or blocked secure cookies) now fails with a readable
+  message instead of showing a signed-in UI that cannot call the API.
+- **Local session authority:** a Supabase session loss or `SIGNED_OUT` event no
+  longer clears the local D1 session; only explicit sign-out revokes it.
+- **Live flow checks still need** the development project publishable key: anonymous
   sign-in → `/auth/exchange`, magic-link callback, Google/GitHub OAuth,
   native browser return, and CAPTCHA on a device.
 - **Dashboard actions still pending:** re-enable CAPTCHA, enable Google, and

@@ -87,6 +87,7 @@ export async function exchangeSupabaseToken(input: {
 /** Resolves the current local session, or null when the credential is invalid. */
 export async function getLocalSession(
 	localToken: string | null,
+	transport: AuthTransport,
 ): Promise<AuthSessionResponse | null> {
 	const response = await send(
 		"/auth/session",
@@ -94,7 +95,7 @@ export async function getLocalSession(
 			method: "GET",
 			headers: withLocalAuthorization(localToken),
 		},
-		localToken === null,
+		transport === "cookie",
 	);
 	if (response.status === 401) {
 		return null;
@@ -117,11 +118,12 @@ export async function getLocalSession(
  */
 export async function logoutLocalSession(
 	localToken: string | null,
+	transport: AuthTransport,
 ): Promise<void> {
 	const response = await send(
 		"/auth/logout",
 		{ method: "POST", headers: withLocalAuthorization(localToken) },
-		localToken === null,
+		transport === "cookie",
 	);
 	if (response.status === 401 || response.ok) {
 		return;

@@ -118,7 +118,11 @@ describe("apiErrorSchema", () => {
 				},
 			}).success,
 		).toBe(true);
-		for (const code of ["payload_too_large", "unsupported_media_type"]) {
+		for (const code of [
+			"payload_too_large",
+			"unsupported_media_type",
+			"origin_not_allowed",
+		]) {
 			expect(
 				v.safeParse(apiErrorSchema, {
 					error: { code, message: "Request rejected" },

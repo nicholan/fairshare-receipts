@@ -10,26 +10,25 @@ import { ThemedView } from "@/components/themed-view";
 import { MaxContentWidth, Spacing } from "@/constants/theme";
 
 /**
- * Landing route for magic links and OAuth redirects. The Supabase code is
- * single-use, so the auth provider deduplicates concurrent calls from this
- * route and the native browser result.
+ * Landing route for magic links and OAuth redirects. Only the PKCE authorization
+ * code is accepted; the provider rejects Supabase `token_hash` links because
+ * they are not bound to this client. The code is single-use, so the provider
+ * deduplicates concurrent calls from this route and the native browser result.
  */
 export default function AuthCallbackScreen() {
 	const params = useLocalSearchParams<{
 		code?: string;
 		token_hash?: string;
-		type?: string;
 		error?: string;
 		error_code?: string;
 	}>();
-	const { completeAuthCallback } = useAuth();
+	const { completeAuthCallback, restoreLocalSession } = useAuth();
 	const router = useRouter();
 	const [message, setMessage] = useState("Completing sign-in…");
 	const [failed, setFailed] = useState(false);
 
 	const code = normalizeParam(params.code);
 	const tokenHash = normalizeParam(params.token_hash);
-	const type = normalizeParam(params.type);
 	const error = normalizeParam(params.error);
 	const errorCode = normalizeParam(params.error_code);
 
@@ -40,7 +39,6 @@ export default function AuthCallbackScreen() {
 				await completeAuthCallback({
 					code,
 					tokenHash,
-					type,
 					error,
 					errorCode,
 				});
@@ -48,6 +46,18 @@ export default function AuthCallbackScreen() {
 					router.replace("/");
 				}
 			} catch (callbackError) {
+				if (cancelled) {
+					return;
+				}
+				// A reload or a re-opened single-use link can fail after a valid
+				// local session already exists. Prefer that session to a dead-end
+				// error screen.
+				if (await restoreLocalSession()) {
+					if (!cancelled) {
+						router.replace("/");
+					}
+					return;
+				}
 				if (!cancelled) {
 					setFailed(true);
 					setMessage(describeAuthError(callbackError));
@@ -57,7 +67,15 @@ export default function AuthCallbackScreen() {
 		return () => {
 			cancelled = true;
 		};
-	}, [code, completeAuthCallback, error, errorCode, router, tokenHash, type]);
+	}, [
+		code,
+		completeAuthCallback,
+		error,
+		errorCode,
+		restoreLocalSession,
+		router,
+		tokenHash,
+	]);
 
 	return (
 		<ThemedView style={styles.screen}>

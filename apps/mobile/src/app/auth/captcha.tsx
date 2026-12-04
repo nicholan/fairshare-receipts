@@ -1,20 +1,18 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { Platform, ScrollView, StyleSheet, View } from "react-native";
-
+import { isAllowedCaptchaRedirect } from "@/auth/captcha-redirect";
 import { getAuthConfig } from "@/auth/config";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { TurnstileWidget } from "@/components/turnstile-widget";
 import { MaxContentWidth, Spacing } from "@/constants/theme";
 
-const ALLOWED_REDIRECT_PROTOCOLS = new Set(["mobile:", "exp:"]);
-
 /**
  * Web-only CAPTCHA handoff for the native app. Native opens this page in the
  * system browser; after Turnstile verifies the user, the page redirects to the
- * app scheme with the one-time token. The token is not an auth credential, and
- * the redirect is restricted to app schemes to avoid an open redirect.
+ * app's exact CAPTCHA route with the one-time token. The native opener also
+ * checks a per-attempt nonce before accepting the token.
  */
 export default function CaptchaScreen() {
 	const params = useLocalSearchParams<{ redirect?: string }>();
@@ -30,7 +28,9 @@ export default function CaptchaScreen() {
 	}, []);
 
 	const target =
-		redirect !== undefined && isAllowedRedirect(redirect) ? redirect : null;
+		redirect !== undefined && isAllowedCaptchaRedirect(redirect)
+			? redirect
+			: null;
 
 	const onToken = useCallback(
 		(token: string | null) => {
@@ -113,15 +113,6 @@ export default function CaptchaScreen() {
 			</ScrollView>
 		</ThemedView>
 	);
-}
-
-function isAllowedRedirect(value: string): boolean {
-	try {
-		const url = new URL(value);
-		return ALLOWED_REDIRECT_PROTOCOLS.has(url.protocol);
-	} catch {
-		return false;
-	}
 }
 
 function normalizeParam(

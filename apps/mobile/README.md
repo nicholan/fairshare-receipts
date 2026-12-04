@@ -16,6 +16,7 @@ bun run android  # Expo dev server targeting Android
 bun run ios      # Expo dev server targeting iOS
 bun run web      # Expo dev server targeting web
 bun run typecheck
+bun run test     # bun:test for pure auth helpers and the API wrapper
 ```
 
 `expo start` generates `expo-env.d.ts` (gitignored) on first run; `bun run
@@ -53,9 +54,18 @@ Google, and the Phase 0 record live in
 - `src/auth/api.ts` — exchange/session/logout and the authorized fetch wrapper.
   Only `exchangeSupabaseToken` accepts a Supabase token; domain requests carry
   the local session only.
-- `src/auth/auth-context.tsx` — bootstrap, 401 refresh, guest/sign-in/upgrade
-  flows, OAuth and callback handling, sign-out.
+- `src/auth/redirect.ts` / `redirect-core.ts` — deterministic callback and
+  CAPTCHA redirects (web/Expo Go absolute URLs, hostless app-scheme URLs for
+  development and standalone builds).
+- `src/auth/callback-params.ts` — PKCE-only callback planning; `token_hash`
+  links are rejected because they are not bound to this client.
+- `src/auth/auth-context.tsx` — bootstrap, epoch-guarded refresh,
+  guest/sign-in/upgrade flows, OAuth and callback handling, sign-out.
 - `src/app/auth/` — sign-in, callback, and native CAPTCHA handoff routes.
+
+The local D1 session is authoritative: a Supabase `SIGNED_OUT` does not clear
+it, and the web client confirms the set cookie with `GET /auth/session` after an
+exchange. CAPTCHA returns to the native app carry a per-attempt nonce.
 
 Guest upgrades use `updateUser({ email })` or `linkIdentity()` so Supabase can
 keep the same subject; signing in to an existing account uses the normal flow

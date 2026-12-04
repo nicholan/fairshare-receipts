@@ -40,6 +40,10 @@ export function assertAllowedOrigin(
 ): void {
 	const origin = c.req.header("Origin");
 	if (origin === undefined || !allowedOrigins.includes(origin)) {
-		throw new ApiError(403, "forbidden", "Request origin is not allowed");
+		throw new ApiError(
+			403,
+			"origin_not_allowed",
+			"Request origin is not allowed",
+		);
 	}
 }

@@ -1,8 +1,10 @@
+import * as Crypto from "expo-crypto";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { getAuthConfig } from "@/auth/config";
+import { AUTH_CAPTCHA_PATH, buildAuthRedirectUrl } from "@/auth/redirect";
 import { AuthButton } from "@/components/auth-button";
 import { ThemedText } from "@/components/themed-text";
 import { Spacing } from "@/constants/theme";
@@ -57,8 +59,12 @@ export function CaptchaControl({
 				return;
 			}
 
-			const redirectUrl = Linking.createURL("auth/captcha");
-			const captchaUrl = `${config.authWebUrl}/auth/captcha?redirect=${encodeURIComponent(redirectUrl)}`;
+			// Bind the browser return to this attempt. The web page appends the
+			// one-time Turnstile token to this URL; the callback must carry the
+			// same nonce before this control accepts it.
+			const nonce = Crypto.randomUUID();
+			const redirectUrl = buildAuthRedirectUrl(AUTH_CAPTCHA_PATH, nonce);
+			const captchaUrl = `${config.authWebUrl}/${AUTH_CAPTCHA_PATH}?redirect=${encodeURIComponent(redirectUrl)}`;
 			const result = await WebBrowser.openAuthSessionAsync(
 				captchaUrl,
 				redirectUrl,
@@ -75,9 +81,10 @@ export function CaptchaControl({
 
 			const parsed = Linking.parse(result.url);
 			const token = firstParam(parsed.queryParams?.token);
-			if (token === null || token.length > 4096) {
+			const returnedNonce = firstParam(parsed.queryParams?.nonce);
+			if (token === null || returnedNonce !== nonce || token.length > 4096) {
 				setStatus("error");
-				setMessage("Verification did not return a token. Try again.");
+				setMessage("Verification did not return to this attempt. Try again.");
 				return;
 			}
 			setStatus("verified");

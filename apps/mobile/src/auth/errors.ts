@@ -96,6 +96,8 @@ export function describeAuthError(error: unknown): string {
 				return "Your session has expired. Please sign in again.";
 			case "forbidden":
 				return "This account is no longer available.";
+			case "origin_not_allowed":
+				return "This request was blocked because the app origin is not allowed. Check the API's WEB_ORIGIN configuration.";
 			case "payload_too_large":
 			case "unsupported_media_type":
 				return "The authentication request was rejected. Update the app and try again.";

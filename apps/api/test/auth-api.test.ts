@@ -588,7 +588,9 @@ describe("POST /auth/exchange", () => {
 		);
 		expect(wrongOrigin.status).toBe(403);
 		expect(wrongOrigin.headers.get("Set-Cookie")).toBeNull();
-		expect((await readError(wrongOrigin)).error.code).toBe("forbidden");
+		expect((await readError(wrongOrigin)).error.code).toBe(
+			"origin_not_allowed",
+		);
 
 		const noOrigin = await app.request(
 			"/auth/exchange",
@@ -1088,7 +1090,7 @@ describe("cookie mutation origin guard", () => {
 			env,
 		);
 		expect(blocked.status).toBe(403);
-		expect((await readError(blocked)).error.code).toBe("forbidden");
+		expect((await readError(blocked)).error.code).toBe("origin_not_allowed");
 
 		const allowed = await app.request(
 			"/test/mutate",
@@ -1128,7 +1130,7 @@ describe("cookie mutation origin guard", () => {
 			env,
 		);
 		expect(blocked.status).toBe(403);
-		expect((await readError(blocked)).error.code).toBe("forbidden");
+		expect((await readError(blocked)).error.code).toBe("origin_not_allowed");
 
 		const allowed = await app.request(
 			"/auth/exchange",
@@ -1194,7 +1196,7 @@ describe("cookie mutation origin guard", () => {
 		);
 
 		expect(attack.status).toBe(403);
-		expect((await readError(attack)).error.code).toBe("forbidden");
+		expect((await readError(attack)).error.code).toBe("origin_not_allowed");
 		expect(
 			(
 				await app.request(

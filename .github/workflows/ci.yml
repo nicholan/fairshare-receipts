@@ -39,6 +39,12 @@ jobs:
       - name: Test
         run: bun run test
 
+      # Typecheck does not exercise Metro's platform resolution. Bundle the web
+      # client so the shared package, Supabase, and web-only modules stay wired.
+      - name: Bundle web client
+        working-directory: apps/mobile
+        run: bunx expo export --platform web --output-dir /tmp/fairshare-web-export
+
       - name: Check Drizzle migrations
         working-directory: packages/db
         run: bunx drizzle-kit check
