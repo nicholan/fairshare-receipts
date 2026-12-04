@@ -4,6 +4,8 @@
 
 FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 (database, API, identity) is in progress. This session completed a **security and correctness hardening pass** over the Phase 2 auth layer and the shared domain helpers in response to a code review. Client auth, the trip/receipt query layer, tRPC, and mobile wiring remain.
 
+**Hardening pass status:** committed as `ea50edc`, `ace3328`, and `d6f0fbd`; pushed to `origin/main`; the first GitHub Actions CI run passed on 2026-12-04. A docs-only handoff update is local until pushed.
+
 **Next session starts with client auth (ADR-0008 Phase 3), then the principal-keyed balance/query layer and the first trip endpoints.**
 
 ## Status
@@ -79,10 +81,10 @@ FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `8a74660` (`chore(agent): record API auth session handoff`).
-- This session’s changes are **uncommitted** in the working tree (47 changed/untracked paths: 43 modified tracked files, including `bun.lock`, plus four new files). No commit, push, deploy, or remote migration was performed.
-- `.dsh/` is now ignored; the new files are part of this change set and are untracked until staged.
-- Do not discard or overwrite the uncommitted changes without reviewing them.
+- Branch `main`; `origin/main` is at `d6f0fbd` (`chore: add CI and record session verification`). The hardening commits `ea50edc` and `ace3328` are its parents.
+- The working tree is clean. The only local-ahead commit is a docs-only handoff update; push it when convenient or at the end of the next session.
+- GitHub Actions CI passed on 2026-12-04, including lint, generated Expo types, typecheck, tests, and the Drizzle check.
+- No deployment, remote D1/R2 resource, or remote migration has been performed. `.dsh/` remains ignored.
 
 ## Verification
 
@@ -92,7 +94,8 @@ FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 
 - `cd packages/db && bunx drizzle-kit check` — passed (`Everything's fine`).
 - `cd apps/api && bunx wrangler deploy --dry-run --outdir .wrangler/dry-run` — bundled successfully (356.80 KiB, gzip 76.82 KiB), confirming the scheduled handler and imports bundle for Workers. Wrangler needed `XDG_CONFIG_HOME`/`XDG_CACHE_HOME`/`WRANGLER_LOG_PATH` overrides in this sandbox.
 - `bun audit` — 4 advisories remain (1 high, 3 moderate), all dev/build tooling blocked by dependent ranges: `esbuild` via `@esbuild-kit/core-utils`/drizzle-kit, `minimatch` via `@expo/fingerprint`, and `ws` via miniflare/Expo tooling. `cross-spawn` and `node-forge` were upgraded and their advisories cleared.
-- Not verified: real Supabase access token through `/auth/exchange` against the dev project, remote D1/R2, Wrangler authentication, Expo/mobile flows, native secure storage, CAPTCHA/Google, join-code endpoints, guest/account lifecycle cleanup, or the new GitHub Actions workflow on GitHub.
+- GitHub Actions CI — **passed on 2026-12-04** (user-confirmed; includes the generated Expo env types, typecheck, tests, and Drizzle check).
+- Not verified: real Supabase access token through `/auth/exchange` against the dev project, remote D1/R2, Wrangler authentication, Expo/mobile flows, native secure storage, CAPTCHA/Google, join-code endpoints, or guest/account lifecycle cleanup.
 - Temporary review probes were removed; no probe files remain.
 
 ## Open Issues / Assumptions
@@ -106,7 +109,7 @@ FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 
 - **`trip_members.principal_id` / `merged_into_member_id` FK actions are `NO ACTION` in the applied SQLite migration** even though the schema declares `restrict` / `set null`; a future table rebuild can align them.
 - **Rate-limit pepper must be configured in production.** Without `RATE_LIMIT_PEPPER`, stored identifiers remain plain SHA-256 IPv4 digests. Existing rows are not rehashed and expire via cleanup.
 - **Remaining dependency advisories are dev/build-only** and upstream-range-blocked. Do not add broad overrides without testing Expo/Wrangler/Vitest.
-- **CI is unverified on GitHub.** The workflow generates the one-line gitignored `apps/mobile/expo-env.d.ts` before typecheck; confirm on the first run.
+- **CI first run is green (2026-12-04).** Keep future changes green; the workflow generates the one-line gitignored `apps/mobile/expo-env.d.ts` before typecheck.
 - **Local `__Host-` cookies** are accepted by common browsers on `http://localhost`, but verify the supported web clients against local Wrangler.
 - **Remote deployment is not set up.** `database_id` is still `00000000-0000-0000-0000-000000000000`; Wrangler is not authenticated; no remote D1/R2 or migrations.
 - **Unused local admin key.** `apps/api/.dev.vars` contains a Supabase service/admin key reserved for future cleanup, but the auth layer does not use it. Remove it locally if not needed.
@@ -128,4 +131,4 @@ FairShare Receipts — Phase 1 domain logic and contracts are complete. Phase 2 
 
 ## New Session Startup Prompt
 
-Read `AGENTS.md` (and `apps/mobile/AGENTS.md` only if the task touches the app), then this handoff. Inspect `git status`, `git log --oneline -8`, and verify the described state against the repository. Load only the `docs/architecture.md` sections and ADRs relevant to the task; do not preload the whole `docs/` tree. Preserve all existing changes and resume from **Next Steps**. Use Bun 1.4.5 or newer and Node >= 22.13 (nvm default 26.14.0); a fresh checkout needs `bun install` and one `expo start` to generate the gitignored `apps/mobile/expo-env.d.ts`. Currency is EUR-only and explicit (ADR-0006). Identity is ADR-0007/0008: Supabase verifies credentials, but local D1 hashed sessions and membership checks are authoritative; only `/auth/exchange` may accept a Supabase JWT. The security hardening pass is complete: any cookie-bearing mutation requires Origin, `/auth/exchange` is JSON-only and capped at 16 KiB, revoked/expired sessions are replaced on re-exchange, JWT role is required, rate-limit identifiers can be HMAC-peppered, and hourly cleanup is scheduled. Identity/rate-limit migrations `0001`–`0003` are applied to local D1. Next is client auth; Phase 0 still needs Expo SDK 58/native storage checks, CAPTCHA re-enable, and Google. Do not push, deploy, or run remote migrations without authorization.
+Read `AGENTS.md` (and `apps/mobile/AGENTS.md` only if the task touches the app), then this handoff. Inspect `git status`, `git log --oneline -8`, and verify the described state against the repository. Load only the `docs/architecture.md` sections and ADRs relevant to the task; do not preload the whole `docs/` tree. Preserve all existing changes and resume from **Next Steps**. Use Bun 1.4.5 or newer and Node >= 22.13 (nvm default 26.14.0); a fresh checkout needs `bun install` and one `expo start` to generate the gitignored `apps/mobile/expo-env.d.ts`. Currency is EUR-only and explicit (ADR-0006). Identity is ADR-0007/0008: Supabase verifies credentials, but local D1 hashed sessions and membership checks are authoritative; only `/auth/exchange` may accept a Supabase JWT. The security hardening pass is complete: any cookie-bearing mutation requires Origin, `/auth/exchange` is JSON-only and capped at 16 KiB, revoked/expired sessions are replaced on re-exchange, JWT role is required, rate-limit identifiers can be HMAC-peppered, and hourly cleanup is scheduled. Identity/rate-limit migrations `0001`–`0003` are applied to local D1. Next is client auth; Phase 0 still needs Expo SDK 58/native storage checks, CAPTCHA re-enable, and Google. The hardening pass is pushed and CI is green; a docs-only handoff update may be one commit ahead. Do not deploy or run remote migrations without authorization.
