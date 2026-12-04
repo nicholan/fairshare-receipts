@@ -18,6 +18,22 @@ export interface ParticipantBalance extends ContributionInput {
 	readonly netCents: number;
 }
 
+/**
+ * Resolves a per-trip `trip_members.id` to the stable principal that owns that
+ * membership. A person can have a different member id in every trip.
+ */
+export interface MemberPrincipalLink {
+	readonly memberId: string;
+	readonly principalId: string;
+}
+
+/** `paid`/`owed` amounts recorded against one per-trip membership id. */
+export interface MemberContributionInput {
+	readonly memberId: string;
+	readonly paidCents: Cents;
+	readonly owedCents: Cents;
+}
+
 export interface Transfer {
 	readonly fromParticipantId: string;
 	readonly toParticipantId: string;
@@ -180,4 +196,56 @@ export function simplifyAcrossTrips(
 	}
 
 	return simplifyDebts(buildBalances(contributions));
+}
+
+/**
+ * Rewrites member-keyed contributions as principal-keyed contributions.
+ *
+ * A person has a different `trip_members.id` in every trip, so balances must be
+ * keyed by the stable principal before aggregation (ADR-0004). Multiple
+ * membership rows for the same principal (including across trips) are summed;
+ * duplicate contributions for the same member are also summed. Unknown members
+ * and duplicate member links are rejected instead of being silently dropped,
+ * because either would corrupt a balance.
+ *
+ * Only EUR contributions may reach this function: ADR-0006 constrains persisted
+ * trips to EUR, and no currency conversion policy exists.
+ *
+ * @throws RangeError for unknown members, duplicate member links, or
+ * non-integer/non-safe amounts.
+ */
+export function toPrincipalContributions(
+	members: readonly MemberPrincipalLink[],
+	contributions: readonly MemberContributionInput[],
+): ContributionInput[] {
+	const principalByMember = new Map<string, string>();
+	for (const member of members) {
+		if (principalByMember.has(member.memberId)) {
+			throw new RangeError(`Duplicate member link: ${member.memberId}`);
+		}
+		principalByMember.set(member.memberId, member.principalId);
+	}
+
+	const totals = new Map<string, { paid: number; owed: number }>();
+	for (const contribution of contributions) {
+		const principalId = principalByMember.get(contribution.memberId);
+		if (principalId === undefined) {
+			throw new RangeError(
+				`Contribution references unknown member: ${contribution.memberId}`,
+			);
+		}
+
+		const current = totals.get(principalId) ?? { paid: 0, owed: 0 };
+		current.paid += toCents(contribution.paidCents);
+		current.owed += toCents(contribution.owedCents);
+		totals.set(principalId, current);
+	}
+
+	return [...totals.entries()]
+		.sort(([left], [right]) => compareParticipantIds(left, right))
+		.map(([principalId, total]) => ({
+			participantId: principalId,
+			paidCents: toCents(total.paid),
+			owedCents: toCents(total.owed),
+		}));
 }

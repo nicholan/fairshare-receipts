@@ -5,6 +5,7 @@ import {
 	type ContributionInput,
 	simplifyAcrossTrips,
 	simplifyDebts,
+	toPrincipalContributions,
 } from "./debts";
 import { toCents } from "./money";
 import { plain } from "./test-helpers";
@@ -149,5 +150,104 @@ describe("simplifyAcrossTrips", () => {
 			{ fromParticipantId: "bo", toParticipantId: "ana", amountCents: 300 },
 		]);
 		expect(summary.unallocatedCents).toBe(0);
+	});
+});
+
+describe("toPrincipalContributions", () => {
+	test("aggregates one principal's different member ids across trips", () => {
+		const contributions = toPrincipalContributions(
+			[
+				{ memberId: "member_ana_trip_a", principalId: "prn_ana" },
+				{ memberId: "member_bo_trip_a", principalId: "prn_bo" },
+				{ memberId: "member_ana_trip_b", principalId: "prn_ana" },
+				{ memberId: "member_bo_trip_b", principalId: "prn_bo" },
+			],
+			[
+				{
+					memberId: "member_ana_trip_a",
+					paidCents: toCents(2000),
+					owedCents: toCents(1000),
+				},
+				{
+					memberId: "member_bo_trip_a",
+					paidCents: toCents(0),
+					owedCents: toCents(1000),
+				},
+				{
+					memberId: "member_ana_trip_b",
+					paidCents: toCents(0),
+					owedCents: toCents(700),
+				},
+				{
+					memberId: "member_bo_trip_b",
+					paidCents: toCents(700),
+					owedCents: toCents(0),
+				},
+			],
+		);
+
+		expect(plain(contributions)).toEqual([
+			{ participantId: "prn_ana", paidCents: 2000, owedCents: 1700 },
+			{ participantId: "prn_bo", paidCents: 700, owedCents: 1000 },
+		]);
+
+		const summary = simplifyDebts(buildBalances(contributions));
+		expect(plain(summary.transfers)).toEqual([
+			{
+				fromParticipantId: "prn_bo",
+				toParticipantId: "prn_ana",
+				amountCents: 300,
+			},
+		]);
+		expect(summary.unallocatedCents).toBe(0);
+	});
+
+	test("sums duplicate contributions for the same member", () => {
+		const contributions = toPrincipalContributions(
+			[{ memberId: "member_ana", principalId: "prn_ana" }],
+			[
+				{
+					memberId: "member_ana",
+					paidCents: toCents(300),
+					owedCents: toCents(100),
+				},
+				{
+					memberId: "member_ana",
+					paidCents: toCents(200),
+					owedCents: toCents(400),
+				},
+			],
+		);
+
+		expect(plain(contributions)).toEqual([
+			{ participantId: "prn_ana", paidCents: 500, owedCents: 500 },
+		]);
+	});
+
+	test("rejects a contribution for an unknown member", () => {
+		expect(() =>
+			toPrincipalContributions(
+				[{ memberId: "member_ana", principalId: "prn_ana" }],
+				[
+					{
+						memberId: "member_unknown",
+						paidCents: toCents(100),
+						owedCents: toCents(0),
+					},
+				],
+			),
+		).toThrow(RangeError);
+	});
+
+	test("rejects duplicate member links", () => {
+		expect(() =>
+			toPrincipalContributions(
+				[
+					{ memberId: "member_ana", principalId: "prn_ana" },
+					{ memberId: "member_ana", principalId: "prn_ana" },
+				],
+				[],
+			),
+		).toThrow(RangeError);
 	});
 });
