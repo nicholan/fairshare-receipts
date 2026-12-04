@@ -29,6 +29,19 @@ export const authSessionSchema = v.object({
 
 export const authTransportSchema = v.picklist(["cookie", "bearer"]);
 
+/**
+ * Email input for the client magic-link flow. Supabase sends and verifies the
+ * link; this schema only normalizes what the user typed so the client can give
+ * immediate feedback. Server-side delivery still validates the address.
+ */
+export const magicLinkEmailSchema = v.pipe(
+	v.string("Enter your email address"),
+	v.trim(),
+	v.toLowerCase(),
+	v.maxLength(320, "Email is too long"),
+	v.email("Enter a valid email address"),
+);
+
 export const authExchangeInputSchema = v.object({
 	accessToken: v.pipe(
 		v.string(),
@@ -65,6 +78,8 @@ export type AuthPrincipal = v.InferOutput<typeof authPrincipalSchema>;
 export type AuthSession = v.InferOutput<typeof authSessionSchema>;
 
 export type AuthTransport = v.InferOutput<typeof authTransportSchema>;
+
+export type MagicLinkEmail = v.InferOutput<typeof magicLinkEmailSchema>;
 
 export type AuthExchangeInput = v.InferOutput<typeof authExchangeInputSchema>;
 

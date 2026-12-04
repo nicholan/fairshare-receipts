@@ -6,7 +6,27 @@ import {
 	authExchangeInputSchema,
 	authExchangeResponseSchema,
 	authSessionResponseSchema,
+	magicLinkEmailSchema,
 } from "./index";
+
+describe("magicLinkEmailSchema", () => {
+	test("trims and lowercases a valid address", () => {
+		const parsed = v.safeParse(magicLinkEmailSchema, "  Person@Example.COM ");
+		expect(parsed.success).toBe(true);
+		expect(parsed.success ? parsed.output : null).toBe("person@example.com");
+	});
+
+	test("rejects an empty, malformed, or oversized address", () => {
+		for (const input of [
+			"",
+			"not-an-email",
+			"@example.com",
+			`${"a".repeat(320)}@example.com`,
+		]) {
+			expect(v.safeParse(magicLinkEmailSchema, input).success).toBe(false);
+		}
+	});
+});
 
 describe("authExchangeInputSchema", () => {
 	test("accepts a token with an explicit transport", () => {

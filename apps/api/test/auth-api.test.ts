@@ -19,6 +19,7 @@ import { drizzle } from "drizzle-orm/d1";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 
+import { requireAuthContext } from "../src/auth/middleware";
 import { hashSessionToken } from "../src/auth/tokens";
 import {
 	createTestApp,
@@ -671,6 +672,49 @@ describe("POST /auth/exchange", () => {
 				now: new Date(),
 			}),
 		).toBe(10);
+	});
+});
+
+describe("Supabase tokens are exchange-only", () => {
+	it("does not authenticate a domain route with a Supabase access token", async () => {
+		const app = createTestApp();
+		app.get("/test/domain", (c) =>
+			c.json({ principalId: requireAuthContext(c).principal.id }),
+		);
+
+		const supabaseToken = await signSupabaseToken();
+
+		const supabaseAsBearer = await app.request(
+			"/test/domain",
+			{ headers: { Authorization: `Bearer ${supabaseToken}` } },
+			env,
+		);
+		expect(supabaseAsBearer.status).toBe(401);
+		expect((await readError(supabaseAsBearer)).error.code).toBe("unauthorized");
+
+		const authSessionAsBearer = await app.request(
+			"/auth/session",
+			{ headers: { Authorization: `Bearer ${supabaseToken}` } },
+			env,
+		);
+		expect(authSessionAsBearer.status).toBe(401);
+
+		// The same Supabase token works only at the exchange endpoint; the
+		// returned local token is what domain routes accept.
+		const exchange = await app.request(
+			"/auth/exchange",
+			exchangeRequest(supabaseToken).init,
+			env,
+		);
+		expect(exchange.status).toBe(200);
+		const localToken = requireToken(await readExchange(exchange));
+
+		const localAsBearer = await app.request(
+			"/test/domain",
+			{ headers: { Authorization: `Bearer ${localToken}` } },
+			env,
+		);
+		expect(localAsBearer.status).toBe(200);
 	});
 });
 
