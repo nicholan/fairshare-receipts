@@ -18,14 +18,15 @@ Hono API on Cloudflare Workers for FairShare Receipts. The current Worker expose
 Run from `apps/api` with Bun:
 
 ```bash
-bun run dev         # local Worker on Wrangler
+bun run dev         # local Worker on Wrangler (localhost)
+bun run start:lan   # local Worker on 0.0.0.0:8787 for a phone on the LAN
 bun run deploy      # deploy with --minify (requires Wrangler authentication)
 bun run cf-typegen  # regenerate worker-configuration.d.ts
 bun run test        # Vitest in the Workers runtime; local D1 with migrations
 bun run typecheck   # tsc --noEmit
 ```
 
-The Vitest suite (7 files, 67 cases) uses `@cloudflare/vitest-plugin` and applies `packages/db/drizzle` migrations to an isolated local D1 database. It covers identity queries, JWT verification (including required role claims), exchange/session/logout, guest upgrade and merge, rate limits and identifier hashing, cleanup, CORS/origin checks, and membership authorization. There is no API test runner for mobile or the db package separately.
+The Vitest suite (7 files, 68 cases) uses `@cloudflare/vitest-plugin` and applies `packages/db/drizzle` migrations to an isolated local D1 database. It covers identity queries, JWT verification (including required role claims), exchange/session/logout, guest upgrade and merge, rate limits and identifier hashing, cleanup, CORS/origin checks, and membership authorization. There is no API test runner for mobile or the db package separately.
 
 ## Configuration
 

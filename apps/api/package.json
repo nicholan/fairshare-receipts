@@ -6,7 +6,8 @@
 		"deploy": "wrangler deploy --minify",
 		"cf-typegen": "wrangler types --env-interface CloudflareBindings",
 		"test": "vitest run",
-		"typecheck": "tsc --noEmit"
+		"typecheck": "tsc --noEmit",
+		"start:lan": "wrangler dev --ip 0.0.0.0 --port 8787"
 	},
 	"dependencies": {
 		"@fairshare/db": "workspace:*",

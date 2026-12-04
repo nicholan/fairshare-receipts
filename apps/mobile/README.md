@@ -11,18 +11,29 @@ Run from `apps/mobile` with Bun (install dependencies once from the repository
 root with `bun install`):
 
 ```bash
-bun run start    # Expo dev server
-bun run android  # local Android development build (expo run:android)
-bun run ios      # local iOS development build (expo run:ios)
-bun run web      # Expo dev server targeting web
+bun run start          # Expo dev server
+bun run android        # local Android development build (expo run:android)
+bun run ios            # local iOS development build (expo run:ios)
+bun run web            # Expo dev server targeting web
+bun run build:android  # prebuild + Gradle debug APK
+bun run install:android # adb install the debug APK over USB
+bun run start:web      # Expo web bound to the LAN
+bun run start:mobile   # Expo dev-client server bound to the LAN
 bun run typecheck
-bun run test     # bun:test for pure auth helpers and the API wrapper
+bun run test           # bun:test for pure auth helpers and the API wrapper
 ```
+
+`build:android` writes
+`android/app/build/outputs/apk/debug/app-debug.apk`; `install:android` runs
+`adb install -r` on that path, so the Android SDK/platform-tools must be on
+`PATH` and USB debugging enabled. `start:web`/`start:mobile` bind to the LAN;
+the API must be started separately with `bun run start:lan` in `apps/api`.
 
 Local `run:android`/`run:ios` builds require the platform toolchain. For Android
 that is a JDK 17 and an Android SDK; the development client is installed, and
 the generated native directories are gitignored. The first local build can take
-several minutes. Use `bunx expo start --dev-client` after the app is installed.
+several minutes. In `apps/mobile/.env`, use the Mac's current LAN IP for
+`EXPO_PUBLIC_API_URL` (and `EXPO_PUBLIC_AUTH_WEB_URL` if native CAPTCHA is on).
 
 `expo start` generates `expo-env.d.ts` (gitignored) on first run; `bun run
 typecheck` needs it for the CSS module declarations.

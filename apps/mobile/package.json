@@ -46,7 +46,11 @@
 		"web": "expo start --web",
 		"lint": "expo lint",
 		"typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
-		"test": "bun test src"
+		"test": "bun test src",
+		"build:android": "expo prebuild --platform android && cd android && ./gradlew assembleDebug",
+		"install:android": "adb install -r android/app/build/outputs/apk/debug/app-debug.apk",
+		"start:web": "expo start --web --host lan",
+		"start:mobile": "expo start --dev-client --host lan"
 	},
 	"private": true
 }

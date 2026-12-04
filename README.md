@@ -109,9 +109,18 @@ bun run lint       # Biome
 bun run typecheck  # tsc --noEmit in all four workspaces
 bun run test       # 90 shared bun:test + 68 API Vitest + 22 mobile bun:test cases
 
-cd apps/api && bun run dev        # local Worker on Wrangler
-cd apps/mobile && bun run start   # Expo dev server
+bun run start:api       # local Worker on 0.0.0.0:8787 (LAN-reachable)
+bun run start:web       # Expo web on the LAN
+bun run start:mobile    # Expo dev-client server on the LAN
+
+bun run build:android   # prebuild + Gradle debug APK
+bun run install:android # install that APK over USB with adb
 ```
+
+`start:web` and `start:mobile` read `apps/mobile/.env`; set
+`EXPO_PUBLIC_API_URL=http://<Mac-LAN-IP>:8787` for a physical device. If you
+open the web app from another device, also add that web origin to the API's
+`WEB_ORIGIN`.
 
 Start the mobile app once before typechecking a fresh checkout: Expo generates the gitignored `apps/mobile/expo-env.d.ts`, which the mobile TypeScript project needs.
 

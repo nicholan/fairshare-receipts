@@ -10,7 +10,12 @@
 		"lint:fix": "biome check --write .",
 		"format": "biome format --write .",
 		"test": "bun test packages/shared && bun --filter api test && bun --filter mobile test",
-		"typecheck": "bun --filter '*' typecheck"
+		"typecheck": "bun --filter '*' typecheck",
+		"build:android": "bun --filter mobile build:android",
+		"install:android": "bun --filter mobile install:android",
+		"start:api": "bun --filter api start:lan",
+		"start:web": "bun --filter mobile start:web",
+		"start:mobile": "bun --filter mobile start:mobile"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.8",
