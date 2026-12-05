@@ -69,7 +69,7 @@ confirm the target account is future work.
    local testing.
 4. **GitHub:** already enabled in the development project. Its Supabase
    callback URL is `https://<project-ref>.supabase.co/auth/v1/callback`.
-5. **Google (pending):**
+5. **Google (web sign-in verified 2026-12-05):**
    - Create a Google Cloud OAuth **Web application** client. Add
      `https://<project-ref>.supabase.co/auth/v1/callback` as an authorized
      redirect URI and the web app origin as an authorized JavaScript origin.
@@ -80,6 +80,9 @@ confirm the target account is future work.
      and paste the client ID(s) and secret.
    - The client already calls `signInWithOAuth({ provider: "google" })` and
      `linkIdentity` for the upgrade path.
+   - The development project's Google provider is enabled; web sign-in and
+     guest→account merge were manually verified on 2026-12-05. Native Google
+     client IDs and redirect URLs are still pending.
 
 A Google client secret belongs only in the Supabase dashboard, never in the
 mobile environment or the repository.
@@ -132,12 +135,14 @@ stored. The site key is public; the secret exists only in Supabase.
   message instead of showing a signed-in UI that cannot call the API.
 - **Local session authority:** a Supabase session loss or `SIGNED_OUT` event no
   longer clears the local D1 session; only explicit sign-out revokes it.
-- **Live flow checks still need** the development project publishable key: anonymous
-  sign-in → `/auth/exchange`, magic-link callback, Google/GitHub OAuth,
-  native browser return, and CAPTCHA on a device.
-- **Dashboard actions still pending:** re-enable CAPTCHA, enable Google, and
-  add the native redirect URLs. These require Supabase/Google/Cloudflare
-  credentials and cannot be performed from the repository.
+- **Verified on web 2026-12-05:** anonymous sign-in → `/auth/exchange`, Google
+  OAuth, guest→account merge, sign-out/re-login, trip creation, host invite, and
+  cross-browser join.
+- **Live flow checks still need a device:** magic-link retry, native browser
+  return, and CAPTCHA.
+- **Dashboard actions still pending:** re-enable CAPTCHA and add the native
+  redirect URLs. These require Supabase/Cloudflare credentials and cannot be
+  performed from the repository.
 
 ## Expected client flow
 

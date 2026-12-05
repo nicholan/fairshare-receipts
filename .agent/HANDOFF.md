@@ -44,6 +44,10 @@ before that decision.
   - **Tests and docs.** Added 3 shared schema tests, 5 tRPC contract tests, 7
     API tests, and 3 mobile tests. Updated architecture, README, subproject
     READMEs, ADR index, ADR-0011, AGENTS context loading, and this handoff.
+  - **Manual web smoke test (2026-12-05).** Verified anonymous trip creation,
+    trip listing, guest→Google account merge, sign-out cache clearing,
+    re-login, host member/invite/expiry/share/new-code UI, and a second browser
+    joining by code with the host shown correctly.
 - In progress:
   - None in code. The docs/handoff commit is being finalized.
 - Prior work still in place:
@@ -128,11 +132,12 @@ before that decision.
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `cb0995f`; local `main` is two commits ahead.
+- Branch `main`; `origin/main` is at `cb0995f`.
 - Existing commits: `178e55d` (trip tRPC slice), `cb0995f` (trip docs).
 - This session's feature commit: `b2f4e87` — `feat: add join-code redemption and host invite flow`.
 - The final docs/handoff commit contains ADR-0011, architecture, AGENTS, READMEs,
-  and this handoff. The working tree is clean after that commit.
+  this manual-smoke update, and this handoff. The working tree is clean after
+  that commit; local `main` is three commits ahead of `origin/main`.
 - No remote push, production migration, or deployment was performed.
 - `.dsh/` remains ignored. `.expo/` is generated and ignored.
 
@@ -148,9 +153,15 @@ before that decision.
 - `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed; the export includes `/trip/join`, `/trip/new`, and `/trip/[tripId]`.
 - `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
 - `git diff --check` — passed before the commit.
-- Not run: manual web/device smoke test, Android build, live Supabase flows,
-  remote migrations, or deployment. API tests use local D1 through
-  `@cloudflare/vitest-plugin`; no remote database was touched.
+- Manual web smoke test (2026-12-05) — passed:
+  - anonymous trip creation and Trips listing;
+  - guest→Google account merge, sign-out clearing the query list, re-login
+    restoring the trips;
+  - host trip detail with member list, invite code, expiry, Share, and New code;
+  - a second guest browser joining by code, with the host displayed correctly.
+- Not run: Android build, native-device flows (SecureStore/bearer/native browser
+  return), magic-link retry, CAPTCHA, remote migrations, or deployment. API tests
+  use local D1 through `@cloudflare/vitest-plugin`; no remote database was touched.
 
 ## Open Issues / Assumptions
 
@@ -170,9 +181,11 @@ before that decision.
 - **No payer/receipt/claim/balance path.** Receipt entry/review, item claims,
   settlement writes, and balances are not built. The integrity checks are
   read-only.
-- **No manual client smoke test.** Web export and typecheck passed, but no
-  browser/device join/invite smoke test was performed. The local `Secure` cookie
-  caveat on `http://localhost` still applies.
+- **Native/device and remaining auth flows are unverified.** The web smoke test
+  covered guest, Google OAuth/merge, cookie sessions, sign-out/re-login, host
+  invite, and cross-browser join. Native SecureStore/bearer, native browser
+  return, magic-link retry, CAPTCHA, and other hosting topologies remain to be
+  tested on a device.
 - **No trip-creation rate limit.** Creation is bounded by the `/trpc` body cap
   and the authenticated session.
 - **No packages/db runner.** Query behavior is covered through API Vitest.
@@ -221,5 +234,7 @@ rewritten. There is no payer attribution, receipt flow, claim/settlement write,
 balance endpoint, or conflict-resolution UI yet. The merge-aware query layer is
 implemented: use `listTripMemberPrincipals` + `toPrincipalContributions` for
 balances, and call `checkItemClaimIntegrity` / `checkSettlementIntegrity`
-before any claim or settlement write. Do not deploy or run remote migrations
-without authorization.
+before any claim or settlement write. The manual web smoke test has verified
+guest creation, Google merge, sign-out/re-login, host invite, and cross-browser
+join; native/device, magic-link retry, CAPTCHA, and deployment remain
+unverified. Do not deploy or run remote migrations without authorization.
