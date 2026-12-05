@@ -137,7 +137,7 @@ before that decision.
 - This session's feature commit: `b2f4e87` — `feat: add join-code redemption and host invite flow`.
 - The final docs/handoff commit contains ADR-0011, architecture, AGENTS, READMEs,
   this manual-smoke update, and this handoff. The working tree is clean after
-  that commit; local `main` is three commits ahead of `origin/main`.
+  that commit; local `main` is four commits ahead of `origin/main`.
 - No remote push, production migration, or deployment was performed.
 - `.dsh/` remains ignored. `.expo/` is generated and ignored.
 
@@ -186,6 +186,12 @@ before that decision.
   invite, and cross-browser join. Native SecureStore/bearer, native browser
   return, magic-link retry, CAPTCHA, and other hosting topologies remain to be
   tested on a device.
+- **Future feature, not the next step: email invitations with account-aware
+  notifications.** Recorded in `docs/architecture.md` §10. It needs a targeted
+  invitation table with hashed tokens, a verified-email lookup policy, an email
+  provider, push device tokens/credentials, universal links, and scanner-safe
+  acceptance. Email is a delivery channel, not an authorization key; prefer
+  email-only invitations before push/deep links.
 - **No trip-creation rate limit.** Creation is bounded by the `/trpc` body cap
   and the authenticated session.
 - **No packages/db runner.** Query behavior is covered through API Vitest.

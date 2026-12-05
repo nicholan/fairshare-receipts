@@ -304,4 +304,16 @@ These remain unresolved. Items already recorded in an ADR are noted, but may sti
 - **Resolved 2026-12-02:** test runner for `apps/api` — `@cloudflare/vitest-plugin` with local D1 migrations; the root `test` script runs shared, tRPC contract, API, and mobile suites. The mobile workspace has a `bun:test` runner; `packages/db` still has no dedicated runner, so its query behavior is covered by the API Vitest suite.
 - Local development, preview, and production deployment workflows, including replacing the placeholder D1 `database_id`.
 
+### Future features
+
+- **Email invitations with account-aware notifications (not designed or implemented).** A host would invite a trip by email; the email would carry a single-use HTTPS invitation link, and a verified account with that email could also receive a best-effort in-app push notification. The link would open a web landing page, preserve the invitation through sign-in, or allow a guest session, with acceptance via POST. The email address is a delivery/contact channel, not an identity or authorization key; the invitation token is the capability. Prerequisites and open decisions:
+  - a `trip_invitations`-style table with hashed tokens, normalized email, expiry, revocation, and acceptance state;
+  - a verified-email lookup policy (`accounts.email` is currently contact-only, not unique or verified);
+  - an email provider with SPF/DKIM/DMARC, bounce/complaint handling, and an outbox/retry path;
+  - `expo-notifications` plus server-side device-token storage, push credentials, permission handling, and a sender;
+  - HTTPS universal/app links with a web fallback, and scanner-safe landing pages (GET must not consume the token);
+  - host-only invite management, per-host/per-trip/email rate limits, resend/revoke, and PII retention;
+  - explicit decisions on forwarded invitations, guest acceptance when an account email matches, and duplicate guest/account memberships.
+    Suggested sequence: email-only targeted invitations and web acceptance, then account-aware push/deep links, then invite management and abuse polish. Keep this out of the current payer/receipt/claim increment.
+
 When one of these becomes established, update this document and add an ADR if it represents a lasting architectural or domain decision.
