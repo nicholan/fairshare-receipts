@@ -2,218 +2,218 @@
 
 ## Goal
 
-FairShare Receipts — Phase 1 domain logic and Phase 2 API/identity are
-complete. This session hardened the **principal-keyed trip/receipt query layer**
-after review: merge-aware principal attribution, D1 bound-parameter chunking,
-receipt-confirmation gating on claims, and tighter contribution contracts. The
-changes are query-layer only; no HTTP/tRPC endpoint, write mutation, schema
-migration, or mobile screen was added.
+FairShare Receipts — Phase 1 domain logic and Phase 2 API/identity remain in
+place. This session added the first domain vertical slice: a pure tRPC contract
+package, authorized trip create/list/get procedures, and mobile trip
+list/create/detail screens using TanStack Query.
 
-**The next development step is authorized trip/member/receipt endpoints and the
-claim/settlement write path that calls the new integrity checks.**
+The next development step is the join-by-code flow and its policy, followed by
+receipt payer attribution and the receipt/claim/balance path. Do not expose the
+stored join code or add balance endpoints before those decisions are recorded.
 
 ## Status
 
 - Completed this session:
-  - **Merge-aware principal resolution.** `listTripMemberPrincipals` now
-    follows `principal_merges` for guest→account redirects and resolves an
-    unresolved conflict row through `merged_into_member_id`. It fails closed on
-    a null principal, an unknown conflict target, inconsistent targets, or a
-    guest with multiple merge targets. Removed memberships are still included.
-  - **Merged guest trip history.** `listTripsForPrincipal` follows the same
-    merge audit and returns one membership per trip. The account's own
-    membership wins over a merged guest row; removed guest history remains
-    visible without rewriting financial rows. Tests use `mergeGuestIntoAccount`
-    with active, removed, and conflicting memberships.
-  - **D1 bound-parameter chunking.** Added `chunkValues`/`90`-id chunks in
-    `packages/db/src/queries/batching.ts` and used it for trip, principal, and
-    member `IN` lists. A principal with more than 100 trips and a claim set over
-    100 members are now covered by tests.
-  - **Receipt-confirmation gate.** `checkItemClaimIntegrity` returns
-    `receipt_not_confirmed` for an unconfirmed receipt before validating
-    members. This enforces the ADR-0005 rule that only confirmed receipts feed
-    allocation. The check still does not reject removed/merged members; that
-    membership policy remains endpoint work.
-  - **Mapping contract.** `toPrincipalContributions` now returns every linked
-    principal, including zero-contribution members, and rejects negative
-    amounts in addition to duplicate links, unknown members, and non-integers.
-    `loadMembersById` selects only `id`/`tripId`.
-  - **Tests.** Added 3 shared cases (zero contributions, negative amounts,
-    non-integer) and 5 API cases (merged active/removed/conflicting rows,
-    ambiguous merge, >100 trip ids, >100 claimed members, unconfirmed receipt).
-  - **Docs.** Updated `docs/architecture.md`, ADR-0004, `README.md`, and this
-    handoff. No new ADR was needed: the merge redirect and confirmation rule
-    implement existing ADR-0004/0005/0007 decisions.
+  - **Pure tRPC contract package.** Added `packages/trpc`
+    (`@fairshare/trpc`) with a transport-neutral context (`caller` +
+    `services`), `protectedProcedure`, trip procedures, and a shared-vocabulary
+    error formatter. The package root is type-only; the runtime router is the
+    `./router` subpath for `apps/api`. A purity test rejects imports of
+    `@fairshare/db`, Drizzle, Hono, Cloudflare, React, or Expo (ADR-0009).
+  - **Shared trip contracts.** Added `tripSummary`, `tripDetail`,
+    `tripMemberSummary`, `tripListResponse`, and `tripGetInput`; added
+    `apiErrorInfoSchema`; moved `isoTimestampSchema` to `common.ts`. The create
+    input is strict and no longer accepts `participantNames` (ADR-0010).
+  - **Atomic trip creation.** Added `createTripWithHost` using a D1 batch and a
+    shared unique-constraint helper. The API service generates ids and a join
+    code, retries code collisions, and never inserts a null-principal
+    membership. No migration was needed.
+  - **API mount and services.** Added `apps/api/src/trpc/services.ts` (trip
+    DTO mapping and authorization) and `mount.ts` (fetch handler). `/trpc` is
+    mounted after the global db/auth/origin middleware, with a 64 KiB body cap,
+    `Cache-Control: no-store`, and sanitized internal-error logging. `/auth`
+    remains REST.
+  - **Mobile transport and cache boundary.** Added the tRPC `httpLink` client,
+    an absolute-URL→same-origin-path adapter that delegates to the existing
+    `authorizedFetch`, tRPC error normalization, a retry policy, and a per-tree
+    TanStack Query client. `AuthProvider` clears the query cache synchronously
+    before a principal change, including guest→account upgrades and merges.
+  - **Mobile trip screens.** Added a Trips tab and list/create/detail screens.
+    The detail shows active, non-conflict members and `viewerMemberId`; no
+    receipt, claim, balance, settlement, or join UI was added.
+  - **Tests and docs.** Added 3 shared tests, 10 tRPC contract tests, 9 API
+    integration tests, and 17 mobile tests. Updated architecture, AGENTS,
+    README, subproject READMEs, the ADR index, and ADR-0009/0010.
 - In progress:
-  - None in code.
+  - None in code. The docs/handoff commit contains the architecture, ADR, and
+    status updates for this session.
 - Prior work still in place:
-  - API auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS
-    verification, local hashed sessions, guest upgrade/merge, CORS, D1 rate
-    limits, hourly cleanup. Do not regress the ADR-0008 invariants.
+  - Auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS verification,
+    local hashed sessions, guest upgrade/merge, CORS, D1 rate limits, hourly
+    cleanup. Do not regress ADR-0008.
   - Twelve Drizzle tables; migrations `0000`–`0003` applied to local D1 only.
-  - Currency EUR-only (ADR-0006); Phase 1 domain logic and contracts complete.
-  - Mobile client auth (ADR-0008 Phase 3) implemented and smoke-tested on web
-    and a physical Pixel 10a local Android development build.
+  - Query layer: merge-aware principal attribution, chunked D1 reads, and
+    claim/settlement integrity checks.
+  - Currency EUR-only (ADR-0006); extraction contract only; no OCR/LLM.
 
 ## Decisions and Constraints
 
-- **The effective principal is the balance key.** `trip_members.id` is per trip;
-  the same person has a different member id in every trip. Never pass member ids
-  to `buildBalances` / `simplifyAcrossTrips`. Use
-  `listTripMemberPrincipals` + `toPrincipalContributions`.
-- **Merges are resolved at read time, not by rewriting rows.**
-  `mergeGuestIntoAccount` intentionally leaves removed and conflicting guest
-  rows untouched. `listTripMemberPrincipals` follows `principal_merges` and
-  `merged_into_member_id` instead. Do not "fix" this by updating historical
-  `principal_id` values; the `(trip_id, principal_id)` unique index can conflict
-  and financial history must stay attributable.
-- **One principal per row, fail closed.** A null `principal_id`, an unknown
-  conflict target, a target/merge disagreement, or multiple merge targets for
-  one guest is data corruption and throws. Ambiguous merges are also covered by
-  an API test that inserts conflicting audit rows.
-- **Trip history includes merged guests.** `listTripsForPrincipal` returns one
-  membership per trip: the account's own row wins, otherwise a merged guest row
-  (including a removed one) is used. The returned `member.principalId` can
-  therefore still be a guest id; use `listTripMemberPrincipals` for balances.
-  `findTripAccess` remains the active-membership authorization query.
-- **Conflict duplicate claims remain open.** Attribution now maps both conflict
-  rows to the account, but if the guest and account rows both claim the same
-  item, the person can still be allocated twice until conflict resolution
-  transfers/removes claims. Record this in the conflict-resolution work; do not
-  treat the balance mapping as a complete conflict fix.
-- **D1 bound parameters are capped at 100.** `batching.ts` uses 90 ids per query
-  for headroom. Any new query taking an unbounded id list must chunk rather than
-  bind the whole array.
-- **Claims require a confirmed receipt.** `checkItemClaimIntegrity` rejects
-  `confirmedAt === null` before member validation. Removed/merged-member policy
-  is still explicit endpoint work (ADR-0003); the check only enforces
-  confirmation plus cross-trip integrity.
-- **Integrity checks are read-only and advisory.** They do not authorize the
-  caller. The future mutation must authorize the principal for the specific
-  trip, call the matching check, apply the remaining membership policy, and
-  write. D1 has no interactive transaction: a `db.batch` makes the writes atomic
-  but does not include the checks, so keep the checked relationships stable (no
-  current mutation changes a receipt/member trip).
-- **No payer attribution exists yet.** `receipts` has no payer column, so
-  `paidCents` cannot be derived from persisted data. The mapping accepts
-  caller-supplied paid/owed amounts and must not infer a payer from the uploader
-  or client. Designing payer attribution is an open decision.
-- **Money.** Keep all amounts integer cents and EUR-only (ADR-0006). The mapping
-  does not divide, convert, or re-round. Negative contribution amounts are now
-  rejected; each total still passes through `toCents`.
-- **No new dependencies.** The mapping reuses `packages/shared`; the DB helpers
-  reuse Drizzle and the existing `Database` type. Do not add a `packages/db` →
-  `packages/shared` dependency just to share types.
-- **No EAS.** Local Android builds use `expo-dev-client` and the local
-  toolchain. Do not commit EAS configuration or a project id.
-- **No remote migration/deployment.** `database_id` is still a placeholder and
-  no remote D1/R2 resource exists.
+- **tRPC lives in a pure package.** `packages/trpc` owns procedures, context
+  ports, and the error formatter. It must not import `packages/db`, Drizzle,
+  Hono, Cloudflare globals, React, React Native, Expo, or application code.
+  `apps/api` owns runtime services, D1, Hono, and Cloudflare wiring (ADR-0009).
+- **Mobile imports the router type only.** Use
+  `import type { AppRouter } from "@fairshare/trpc"`. Never import the runtime
+  `@fairshare/trpc/router` into mobile. The package root intentionally has no
+  runtime exports.
+- **`httpLink`, not `httpBatchLink`.** A mixed tRPC batch is not an HTTP 401, so
+  the existing single 401 refresh/retry would be skipped; replaying a batch
+  could re-execute mutations. Add batching only with a tRPC-aware auth link and
+  tests.
+- **The shared error vocabularies meet in `data.apiError`.** REST keeps
+  `{ error: { code, message, retryAfterSeconds? } }`. tRPC keeps its native
+  outer envelope and puts the same object in `error.data.apiError`. Internal and
+  input-validation messages are generic; stacks are stripped. Client
+  normalization lives in `apps/mobile/src/trpc/errors.ts`.
+- **Trip creation derives the host from the session.** `hostName` is display
+  only. The create input is strict; `participantNames` is rejected rather than
+  ignored. Invite placeholders need a separate claim/join design (ADR-0010).
+- **Join code is stored but never returned.** It is generated with
+  `createJoinCode`; collision retries are bounded at 5. Do not expose it until
+  the join endpoint's TTL, lockout, rotation, and visibility policy exists.
+- **Trip member responses exclude sensitive fields.** No `principalId`,
+  `joinCode`, `imageKey`, raw Drizzle rows, balances, or payer data. `trip.get`
+  returns active, non-conflict members and `viewerMemberId`; removed and
+  conflict/history members are deferred.
+- **`trip.list` is session-scoped.** It uses `listTripsForPrincipal`, never a
+  caller-supplied principal id, and filters removed memberships. `trip.get`
+  uses `findTripAccess`; non-members, removed members, and missing trips all
+  return `not_found`.
+- **Join codes and trip creation are not rate-limited yet.** The `/trpc` body
+  cap is 64 KiB. Add explicit abuse controls with the join/creation follow-up.
+- **Query cache is principal-scoped.** `AuthProvider` calls
+  `onSessionBoundary` before changing principal state; the root clears and
+  cancels queries. Do not persist receipt data. A same-principal token refresh
+  must not clear the cache.
+- **Do not enable tRPC method override.** The global cookie-origin guard covers
+  cookie-bearing tRPC mutations; a GET mutation must not bypass it.
+- **No payer attribution.** `receipts` still has no payer column; do not infer
+  `paidCents` from the uploader, client, or total. Record an ADR before adding a
+  payer or balance endpoint.
+- **No new migration in this session.** The schema already supported the trip
+  slice. Remote migration/deployment remains unauthorized.
+- **No new UI beyond trips.** Receipts, claims, balances, settlements, and join
+  screens are next.
 
 ## Files
 
-- `packages/db/src/queries/batching.ts` — `chunkValues`, 90-id D1 chunk size.
-- `packages/db/src/queries/trips.ts` — merge-aware
-  `listTripMemberPrincipals`, one-row-per-trip `listTripsForPrincipal`, existing
-  reads and `findTripAccess`.
-- `packages/db/src/queries/integrity.ts` — receipt-confirmation claim gate,
-  chunked member lookup, narrowed member select.
-- `apps/api/test/trip-queries.test.ts` — 15 cases total, including the 5 new
-  merge, ambiguity, chunking, and confirmation cases.
-- `packages/shared/src/debts.ts` — zero-contribution output and negative-amount
-  rejection in `toPrincipalContributions`.
-- `packages/shared/src/debts.test.ts` — 7 mapping cases total.
-- `docs/architecture.md` — snapshot counts, claims/balances, §7, and open issues.
-- `docs/decisions/0004-debt-simplification.md` — merge-aware mapping and
-  contract consequences.
-- `README.md` — test counts and query-layer status.
+- `packages/trpc/` — pure tRPC package: context ports, router, procedures,
+  error formatter, package-purity test, and fake-service contract tests.
+- `packages/shared/src/schemas/trip.ts` — strict create input and trip DTOs.
+- `packages/shared/src/schemas/api.ts` — shared error info and REST envelope.
+- `packages/shared/src/schemas/common.ts` — exported ISO timestamp schema.
+- `packages/db/src/queries/trips.ts` — `createTripWithHost` D1 batch.
+- `packages/db/src/queries/errors.ts` — unique-constraint helper.
+- `apps/api/src/trpc/services.ts` — trip services, DTO mapping, authorization.
+- `apps/api/src/trpc/mount.ts` — `/trpc` fetch handler and no-store wrapper.
+- `apps/api/src/app.ts` — mount, body limit, middleware order.
+- `apps/api/test/trips-trpc.test.ts` — trip tRPC integration tests.
+- `apps/mobile/src/trpc/` — client, URL adapter, errors, retry policy, query
+  client, provider, focus manager, and tests.
+- `apps/mobile/src/app/_layout.tsx` — Query/Auth/tRPC provider tree.
+- `apps/mobile/src/auth/auth-context.tsx` — session-boundary cache clearing.
+- `apps/mobile/src/app/(tabs)/trips.tsx` — trips list.
+- `apps/mobile/src/app/trip/new.tsx` — trip create form.
+- `apps/mobile/src/app/trip/[tripId].tsx` — trip detail.
+- `docs/decisions/0009-trpc-contract-package.md` — transport/boundary decision.
+- `docs/decisions/0010-trip-creation-host-and-placeholders.md` — trip creation.
+- `docs/architecture.md`, `AGENTS.md`, `README.md`, subproject READMEs — updated
+  boundaries, status, test counts, and open issues.
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `7aa5270`. HEAD before this session was
-  `0a8cd0a`, so local `main` is seven commits ahead of `origin/main`.
-- This session committed the query-layer hardening:
-  - `3f2a709` — `fix(shared): tighten principal contribution mapping`
-  - `f0e83a0` — `fix(db): resolve merged principals and bound D1 reads`
-  - a final `docs:` commit containing this handoff, the architecture notes,
-    ADR-0004, and README counts.
-- No remote push, migration, or deployment was performed.
-- No EAS configuration is committed and no EAS build was used.
-- `.dsh/` remains ignored.
+- Branch `main`; `origin/main` is at `4a95c77`.
+- Commits this session:
+  - `178e55d` — `feat: add tRPC trip slice across API and mobile`
+  - the final `docs:` commit — ADR-0009/0010, architecture, AGENTS, READMEs,
+    and this handoff
+- Working tree is clean.
+- No remote push, production migration, or deployment was performed.
+- `.dsh/` remains ignored. `.expo/` is generated and ignored; the local typed
+  routes needed one `expo start` to regenerate after adding trip routes.
 
 ## Verification
 
-- `bun run lint` — passed, 144 files checked (Biome).
-- `bun run typecheck` — passed 4/4 workspaces (shared, db, api, mobile).
-- `bun run test` — passed: 97 `bun:test` cases in `packages/shared` (6 files),
-  83 Vitest cases in `apps/api` (8 files, including 15 in `trip-queries`), and
-  22 `bun:test` cases in `apps/mobile` (5 files); 202 total.
-- `git diff --check` — passed after the code and docs edits.
-- The API tests ran against local D1 through `@cloudflare/vitest-plugin`;
-  migrations `0000`–`0003` are applied by the test setup. No remote database was
-  touched.
-- Not run: mobile/device smoke tests (no mobile code changed), `bun audit`,
-  `expo export`, remote migrations, or deployment.
+- `bun run lint` — passed, 174 files checked (Biome).
+- `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
+- `bun run test` — passed 241 tests:
+  - 100 `bun:test` cases in `packages/shared` (6 files)
+  - 10 `bun:test` cases in `packages/trpc` (2 files)
+  - 92 Vitest cases in `apps/api` (9 files, including 9 trip tRPC cases)
+  - 39 `bun:test` cases in `apps/mobile` (9 files, including 17 tRPC/query
+    cases)
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed; the bundle includes the trip routes.
+- `cd packages/db && bunx drizzle-kit check` — passed.
+- `git diff --check` — passed before the feature and docs commits.
+- Not run: manual web/native smoke test, Android build, live Supabase flows,
+  remote migrations, or deployment. The Vitest API suite used local D1 through
+  `@cloudflare/vitest-plugin`; no remote database was touched.
 
 ## Open Issues / Assumptions
 
-- **Conflict duplicate claims.** If an unresolved conflict leaves a guest and
-  account row both claiming the same item, attribution to one principal can
-  double-count that item. The conflict-resolution UX must transfer or remove
-  claims.
-- **No claim/settlement writes or endpoints.** The integrity checks are
-  implemented but no mutation calls them yet. The write path must authorize the
-  principal for the specific trip, call the matching check, reject unconfirmed
-  receipts (claims), apply the removed/merged-member policy, and persist
-  atomically. Failing checks must write nothing.
-- **Removed/merged-member claims are not rejected by the checks.** ADR-0003
-  still requires the API to sanitize stale claims before `splitReceipt`; the
-  active-membership claim policy is future endpoint work.
-- **Integrity failures are data-only.** They return reasons plus opaque ids; the
-  future API must map them to public errors without leaking trip existence or
-  internal ids.
-- **No payer attribution.** The balance layer can map keys but cannot yet
-  compute `paidCents` from persisted receipts. Decide the data model and record
-  an ADR before adding a `payer` column or inferring a payer.
-- **`listTripsForPrincipal` prefers the account row.** A merged guest trip is
-  included even when the account row is removed; do not use this read for
-  authorization. `findTripAccess` remains authoritative.
-- **`packages/db` still has no dedicated test runner.** New query tests live in
-  the API Vitest suite; keep that pattern until a db runner exists.
-- **A null `principal_id` throws in `listTripMemberPrincipals`.** This is a
-  fail-closed invariant; migration `0001` backfilled existing rows, and new
-  membership code must always set it.
-- **Remaining auth checks.** Native magic-link retry after the Supabase email
-  rate limit, GitHub, CAPTCHA, and a manual cold-restart check are optional
-  follow-ups. Google, web auth, and the local Android build are verified.
-- **Remote deployment is not set up.** `database_id` is a placeholder; Wrangler
-  is not authenticated; no remote D1/R2 or migrations.
+- **Join policy.** The join code is stored but not exposed. TTL, failed-attempt
+  lockout, rotation, per-code/per-IP limits, and soft-removed-member
+  reactivation are still undecided and unimplemented.
+- **No receipt/claim/balance path.** Receipt entry/review, item claims,
+  settlement writes, and balances are not built. The integrity checks are
+  read-only and must be called by the future writes inside a stable
+  authorization/write sequence.
+- **No payer attribution.** `paidCents` cannot be derived from persisted
+  receipts. Record the payer model before balance endpoints.
+- **Conflict/history members.** `trip.get` hides removed and merged-conflict
+  members. Same-item duplicate claims across an unresolved merge conflict and a
+  history/conflict UI remain open.
+- **Trip creation abuse controls.** The `/trpc` body cap is the only bound;
+  there is no per-principal creation rate limit yet.
+- **`trip.list` edge.** It lists active preferred memberships but authorization
+  uses `findTripAccess`; a data-inconsistent merged/conflict row could appear
+  in the list and return 404 on open. The merge/conflict work should verify
+  list/detail consistency.
+- **No batching.** Revisit only with a tRPC-aware auth link and a mixed/401 test.
+- **Client error mapping is a helper, not a link.** `toApiClientError` and
+  `describeDomainError` normalize tRPC failures; there is no custom tRPC link.
+  Non-tRPC pre-handler failures (origin guard, body limit) can surface as a
+  generic invalid-response error.
+- **Manual UI verification.** Web export and typecheck passed, but no browser
+  or device smoke test was performed this session. The pre-existing local
+  `Secure` cookie caveat on `http://localhost` still applies.
+- **No package/db test runner.** `packages/db` query behavior is covered through
+  the API Vitest suite.
+- **Remote deployment.** `database_id` is still a placeholder; Wrangler is not
+  authenticated; no remote D1/R2 migration or deployment.
 - **Pre-existing tooling notes.** `expo lint` is unusable under TypeScript 7;
   use root Biome. Expo SDK patch drift and Bun duplicate-package warnings are
   pre-existing.
 
 ## Next Steps
 
-1. Add authorized trip/member/receipt read endpoints (HTTP or the agreed tRPC
-   layer) using `findTripAccess` / `requireTripMember`; keep non-member
-   responses indistinguishable from not-found. Use the merge-aware balance
-   helpers for any balance response.
-2. Add claim-set and settlement write paths that call
-   `checkItemClaimIntegrity` / `checkSettlementIntegrity` before writing, in an
-   atomic D1 batch or transaction, with tests proving a failed check writes
-   nothing. Claims must reject unconfirmed receipts; decide and implement the
-   removed/merged-member policy.
-3. Design receipt payer attribution (member/principal payer, who may set it,
-   how it interacts with split/settlement recalculation) and record it in an ADR
-   before a balance endpoint depends on it.
-4. Add join-code, soft-removed member reactivation, and the mobile trip/join
-   flow.
-5. Finish guest/account lifecycle cleanup, account deletion, and merge conflict
-   resolution UX, including same-item duplicate claims.
-6. Continue the receipt extraction pipeline and evaluation harness.
-7. After explicit authorization: configure remote D1/R2, replace the placeholder
-   `database_id`, apply migrations remotely, and set `RATE_LIMIT_PEPPER` as a
-   Worker secret.
+1. Implement join-by-code with a written TTL/lockout/visibility policy,
+   per-code/per-IP limits, and soft-removed-member reactivation. Add the mobile
+   join screen and expose the host's code only after that policy is recorded.
+2. Record the receipt payer-attribution ADR, then add receipt entry/review and
+   item claims. Claims must require a confirmed receipt and reject removed or
+   merged members according to the recorded policy.
+3. Add settlement writes and balance endpoints using
+   `checkItemClaimIntegrity` / `checkSettlementIntegrity`, with tests proving a
+   failed check writes nothing.
+4. Implement OCR → parser → quality gate → vision-LLM escalation and the
+   evaluation harness against a labeled receipt corpus.
+5. Resolve guest-merge conflict claims, add member history/conflict UI, and
+   finish account deletion/lifecycle cleanup.
+6. After explicit authorization: configure remote D1/R2, replace the
+   `database_id` placeholder, apply migrations, set `RATE_LIMIT_PEPPER`, and
+   deploy.
 
 ## New Session Startup Prompt
 
@@ -223,23 +223,20 @@ state against the repository. Load only the relevant `docs/architecture.md`
 sections and ADRs; do not preload the whole `docs/` tree. Preserve all existing
 changes. Use Bun 1.4.5 or newer and Node >= 22.13 (nvm default 26.14.0); a fresh
 checkout needs `bun install` and one `expo start` to generate the gitignored
-`apps/mobile/expo-env.d.ts`. Currency is EUR-only and explicit (ADR-0006).
-Identity is ADR-0007/0008: Supabase verifies credentials, local D1 hashed
-sessions are authoritative, only `/auth/exchange` accepts a Supabase JWT, only
-PKCE `/auth/callback` codes are accepted, and domain requests must use the local
-session only. The merge-aware query layer is implemented: use
-`listTripMemberPrincipals` + `toPrincipalContributions` for balances (it follows
-`principal_merges` and `merged_into_member_id`), and call
-`checkItemClaimIntegrity` / `checkSettlementIntegrity` before any claim or
-settlement write. Claims now require a confirmed receipt. D1 has no interactive
-transaction, so run the checks before the write and keep trip associations
-stable. Same-item duplicate claims across an unresolved merge conflict remain
-open. There is no receipt payer attribution yet, so do not infer `paidCents`.
-Do not add trip, balance, or join endpoints without first wiring
-resource-specific authorization and the integrity checks. Google login, the core
-web flows, and the local Android development build are verified; native
-magic-link retry, GitHub, and CAPTCHA remain optional. Do not re-add `token_hash`
-auto-verification. The local Android build uses `expo-dev-client` and
-`expo run:android`; EAS configuration is not used. `expo lint` is broken under
-TypeScript 7; use root Biome. Do not deploy or run remote migrations without
-authorization.
+`apps/mobile/expo-env.d.ts` and typed routes. Currency is EUR-only and explicit
+(ADR-0006). Identity is ADR-0007/0008: Supabase verifies credentials, local D1
+hashed sessions are authoritative, only `/auth/exchange` accepts a Supabase JWT,
+and domain requests use the local session only. tRPC procedures live in the pure
+`packages/trpc` package; `apps/api` owns runtime services and mounts `/trpc`
+after the auth/origin middleware. Mobile imports only the `AppRouter` type and
+uses `httpLink` + TanStack Query; `/auth` stays REST. Do not use
+`httpBatchLink` without a tRPC-aware auth link. Trip creation derives the host
+from the session, rejects `participantNames`, and does not expose the join code.
+`trip.get` returns active, non-conflict members and `viewerMemberId`; non-members
+and missing trips are both `not_found`. The query cache is cleared on principal
+changes. There is no payer attribution, receipt flow, claim/settlement write,
+balance endpoint, or conflict-resolution UI yet. The merge-aware query layer is
+implemented: use `listTripMemberPrincipals` + `toPrincipalContributions` for
+balances, and call `checkItemClaimIntegrity` / `checkSettlementIntegrity`
+before any claim or settlement write. Do not deploy or run remote migrations
+without authorization.

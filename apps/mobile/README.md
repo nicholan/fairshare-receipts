@@ -1,9 +1,11 @@
 # Mobile app
 
-Expo / React Native client for FairShare Receipts. The app now implements
-ADR-0008 Phase 3 client authentication: Supabase anonymous sign-in, email magic
-links, Google/GitHub OAuth, guest-to-account upgrade, local-session bootstrap
-and refresh, and sign-out. Trip and receipt screens are not built yet.
+Expo / React Native client for FairShare Receipts. The app implements ADR-0008
+client authentication (Supabase anonymous sign-in, email magic links,
+Google/GitHub OAuth, guest-to-account upgrade, local-session bootstrap and
+refresh, and sign-out) plus the first trip screens: list, create, and detail
+using tRPC and TanStack Query. Receipt, claim, and balance screens are not
+built yet.
 
 ## Commands
 
@@ -20,7 +22,7 @@ bun run install:android # adb install the debug APK over USB
 bun run start:web      # Expo web bound to the LAN
 bun run start:mobile   # Expo dev-client server bound to the LAN
 bun run typecheck
-bun run test           # bun:test for pure auth helpers and the API wrapper
+bun run test           # bun:test for auth helpers, tRPC fetch/error mapping, retry policy, and cache defaults
 ```
 
 `build:android` writes

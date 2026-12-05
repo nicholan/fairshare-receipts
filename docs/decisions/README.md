@@ -4,16 +4,18 @@ An Architecture Decision Record (ADR) captures a decision that should remain und
 
 ## Index
 
-| ADR                                              | Decision                                                                              | Status                                    |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------- | ----------------------------------------- |
-| [ADR-0001](0001-integer-cents.md)                | Money is represented as branded integer cents                                         | Accepted                                  |
-| [ADR-0002](0002-largest-remainder-allocation.md) | Indivisible amounts use largest-remainder allocation with deterministic tie-breaking  | Accepted                                  |
-| [ADR-0003](0003-receipt-split-semantics.md)      | Even item claims, proportional extras, explicit unclaimed bucket                      | Accepted                                  |
-| [ADR-0004](0004-debt-simplification.md)          | Greedy max-creditor/max-debtor debt simplification, not minimal-transfer optimisation | Accepted                                  |
-| [ADR-0005](0005-receipt-extraction-contract.md)  | One provider-neutral extraction contract with an arithmetic review gate               | Accepted (contract); pipeline open        |
-| [ADR-0006](0006-eur-only-currency.md)            | EUR-only currency policy with required, explicit currency                             | Accepted                                  |
-| [ADR-0007](0007-anonymous-first-identity.md)     | Anonymous-first principals with optional passwordless accounts                        | Accepted (model); implementation ADR-0008 |
-| [ADR-0008](0008-supabase-auth-local-sessions.md) | Supabase Auth verifies credentials; local D1 sessions stay authoritative              | Accepted                                  |
+| ADR                                                     | Decision                                                                              | Status                                    |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------- |
+| [ADR-0001](0001-integer-cents.md)                       | Money is represented as branded integer cents                                         | Accepted                                  |
+| [ADR-0002](0002-largest-remainder-allocation.md)        | Indivisible amounts use largest-remainder allocation with deterministic tie-breaking  | Accepted                                  |
+| [ADR-0003](0003-receipt-split-semantics.md)             | Even item claims, proportional extras, explicit unclaimed bucket                      | Accepted                                  |
+| [ADR-0004](0004-debt-simplification.md)                 | Greedy max-creditor/max-debtor debt simplification, not minimal-transfer optimisation | Accepted                                  |
+| [ADR-0005](0005-receipt-extraction-contract.md)         | One provider-neutral extraction contract with an arithmetic review gate               | Accepted (contract); pipeline open        |
+| [ADR-0006](0006-eur-only-currency.md)                   | EUR-only currency policy with required, explicit currency                             | Accepted                                  |
+| [ADR-0007](0007-anonymous-first-identity.md)            | Anonymous-first principals with optional passwordless accounts                        | Accepted (model); implementation ADR-0008 |
+| [ADR-0008](0008-supabase-auth-local-sessions.md)        | Supabase Auth verifies credentials; local D1 sessions stay authoritative              | Accepted                                  |
+| [ADR-0009](0009-trpc-contract-package.md)               | tRPC domain transport through a pure contract package with a type-only client surface | Accepted                                  |
+| [ADR-0010](0010-trip-creation-host-and-placeholders.md) | Trip creation derives the host from the session; invite placeholders are deferred     | Accepted                                  |
 
 ## Conventions
 

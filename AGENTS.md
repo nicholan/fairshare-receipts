@@ -10,10 +10,11 @@ FairShare Receipts is a Bun monorepo for collaborative receipt splitting: scan a
 
 ## Repository Layout
 
-- `apps/mobile` — Expo / React Native client and navigation.
-- `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; auth routes exist, while tRPC and domain endpoints are not wired yet.
-- `packages/shared` — Pure TypeScript types, Valibot schemas, and domain/math helpers (money, split, debts).
-- `packages/db` — Drizzle schema, queries, and migrations (twelve tables; identity, session, rate-limit, trip/member/receipt read, and cross-trip integrity query helpers implemented).
+- `apps/mobile` — Expo / React Native client and navigation; auth and trip screens.
+- `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; auth REST routes and the tRPC fetch mount exist, with trip procedures wired to D1.
+- `packages/trpc` — Pure tRPC v11 router, context ports, and error formatter; type-only root export, runtime router subpath (`@fairshare/trpc`).
+- `packages/shared` — Pure TypeScript types, Valibot schemas, and domain/math helpers (money, split, debts, trip DTOs).
+- `packages/db` — Drizzle schema, queries, and migrations (twelve tables; identity, session, rate-limit, trip creation/read, and cross-trip integrity query helpers implemented).
 - `docs/` — Architecture baseline and ADRs.
 - `.agent/` — Session handoff state (`HANDOFF.md`, committed at the end of each session) and its template.
 
@@ -22,7 +23,7 @@ FairShare Receipts is a Bun monorepo for collaborative receipt splitting: scan a
 Run commands from the repository root using Bun 1.4.5 or newer. Older Bun versions write only the binary `bun.lockb` and cannot update the committed text `bun.lock`.
 
 - `bun run lint` / `bun run lint:fix` / `bun run format` — Biome check, auto-fix, and format.
-- `bun run test` — `bun:test` in `packages/shared`, Vitest in `apps/api`, and `bun:test` in `apps/mobile`; no `packages/db` runner yet.
+- `bun run test` — `bun:test` in `packages/shared` and `packages/trpc`, Vitest in `apps/api`, and `bun:test` in `apps/mobile`; no `packages/db` runner yet.
 - `bun run typecheck` — `tsc --noEmit` in every workspace.
 
 Inspect the relevant `package.json` script when a command's effects are unclear. `lint:fix` and `format` modify files, so review their diff. Do not invent test, build, migration, or deployment commands; run the checks the repository defines and report any that could not run.
@@ -30,7 +31,7 @@ Inspect the relevant `package.json` script when a command's effects are unclear.
 ## Context Loading
 
 - Read this file in full before changing code; it is the only instruction file that applies to every task, and `apps/mobile/AGENTS.md` applies when touching the mobile app. Do not preload the rest of `docs/`.
-- Read the code, schemas, migrations, and tests you are about to change. Load reference material only for the area involved: `docs/architecture.md` sections and the matching ADRs (money and splitting → ADR-0001/0002/0003/0006, debts → ADR-0004, extraction → ADR-0005, persistence → architecture §7). Read more broadly for cross-cutting changes to money representation, the extraction contract, the persistence schema, or auth.
+- Read the code, schemas, migrations, and tests you are about to change. Load reference material only for the area involved: `docs/architecture.md` sections and the matching ADRs (money and splitting → ADR-0001/0002/0003/0006, debts → ADR-0004, extraction → ADR-0005, transport/package boundaries → ADR-0009, trip creation/placeholders → ADR-0010, persistence → architecture §7). Read more broadly for cross-cutting changes to money representation, the extraction contract, the persistence schema, or auth.
 - Load `.agent/HANDOFF.md` when starting or resuming a session, not before every edit; it is session state, not a rulebook.
 
 ## Engineering Invariants
@@ -62,9 +63,9 @@ Inspect the relevant `package.json` script when a command's effects are unclear.
 
 - Keep `packages/shared` pure and platform-agnostic. It must not depend on React Native, Expo, Cloudflare Workers globals, database drivers, or application-specific runtime APIs.
 - Keep database schema, database queries, and migrations in `packages/db`.
-- Keep HTTP / tRPC orchestration and Cloudflare-specific integration in `apps/api`.
-- Keep presentation, navigation, and device-specific behavior in `apps/mobile`.
-- Avoid circular dependencies and cross-imports between applications; put shared contracts and pure domain logic in the appropriate package, follow the real workspace graph, and do not add abstractions without a concrete need.
+- Keep HTTP mounting, tRPC service implementations, request orchestration, and Cloudflare-specific integration in `apps/api`. Keep the pure tRPC procedure/router contract and context ports in `packages/trpc`; that package must not depend on `packages/db`, Hono, Cloudflare globals, React, or application code.
+- Keep presentation, navigation, and device-specific behavior in `apps/mobile`. Mobile may import `@fairshare/trpc` only as a type; it must never import the runtime router or server code.
+- Avoid circular dependencies and cross-imports between applications; put shared contracts and pure domain logic in the appropriate package, follow the real workspace graph, and do not add abstractions without a concrete need. The type-only `@fairshare/trpc` client contract is the documented exception; runtime cross-app imports remain prohibited.
 
 ### TypeScript and tooling
 
