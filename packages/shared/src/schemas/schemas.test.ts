@@ -4,16 +4,26 @@ import * as v from "valibot";
 import { toCents } from "../money";
 import { plain } from "../test-helpers";
 import {
-	claimSetInputSchema,
+	claimModerationModeSchema,
 	createJoinCode,
 	currencyCodeSchema,
 	displayNameSchema,
+	itemClaimModerateInputSchema,
+	itemClaimModerateResponseSchema,
+	itemClaimSetInputSchema,
+	itemClaimSetResponseSchema,
 	JOIN_CODE_ALPHABET,
 	JOIN_CODE_LENGTH,
 	joinCodeSchema,
+	paymentShareSchema,
+	paymentSharesSumToTotal,
 	receiptExtractionSchema,
 	receiptItemsUpdateSchema,
+	receiptPaymentSharesResponseSchema,
+	receiptPaymentSharesSetInputSchema,
 	reconcileExtraction,
+	tripClaimModerationResponseSchema,
+	tripClaimModerationUpdateInputSchema,
 	tripCreateInputSchema,
 	tripDetailSchema,
 	tripGetInputSchema,
@@ -107,9 +117,12 @@ describe("receiptExtractionSchema", () => {
 			}).success,
 		).toBe(false);
 		expect(
-			v.safeParse(claimSetInputSchema, {
-				itemId: "item_1",
-				memberIds: Array.from({ length: 101 }, (_, index) => `member_${index}`),
+			v.safeParse(receiptPaymentSharesSetInputSchema, {
+				receiptId: "receipt_1",
+				shares: Array.from({ length: 101 }, (_, index) => ({
+					memberId: `member_${index}`,
+					amountCents: 1,
+				})),
 			}).success,
 		).toBe(false);
 	});
@@ -171,6 +184,142 @@ describe("reconcileExtraction", () => {
 
 		expect(reconciliation.reconciles).toBe(false);
 		expect(plain(reconciliation.discrepancyCents)).toBe(500);
+	});
+});
+
+describe("payment share contracts", () => {
+	test("accepts positive integer shares and enforces the exact sum", () => {
+		const parsed = v.parse(receiptPaymentSharesSetInputSchema, {
+			receiptId: "receipt_1",
+			shares: [
+				{ memberId: "member_1", amountCents: 1200 },
+				{ memberId: "member_2", amountCents: 800 },
+			],
+		});
+
+		expect(parsed.shares.map((share) => plain(share.amountCents))).toEqual([
+			1200, 800,
+		]);
+		expect(paymentSharesSumToTotal(parsed.shares, toCents(2000))).toBe(true);
+		expect(paymentSharesSumToTotal(parsed.shares, toCents(2001))).toBe(false);
+	});
+
+	test("rejects zero, negative, fractional, duplicate, and empty shares", () => {
+		for (const amountCents of [0, -1, 1.5]) {
+			expect(
+				v.safeParse(paymentShareSchema, {
+					memberId: "member_1",
+					amountCents,
+				}).success,
+			).toBe(false);
+		}
+
+		expect(
+			v.safeParse(receiptPaymentSharesSetInputSchema, {
+				receiptId: "receipt_1",
+				shares: [],
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptPaymentSharesSetInputSchema, {
+				receiptId: "receipt_1",
+				shares: [
+					{ memberId: "member_1", amountCents: 1 },
+					{ memberId: "member_1", amountCents: 2 },
+				],
+			}).success,
+		).toBe(false);
+	});
+
+	test("parses a response total independently of the input contract", () => {
+		const parsed = v.parse(receiptPaymentSharesResponseSchema, {
+			receiptId: "receipt_1",
+			totalCents: 2000,
+			shares: [{ memberId: "member_1", amountCents: 2000 }],
+		});
+
+		expect(plain(parsed.totalCents)).toBe(2000);
+		expect(
+			v.safeParse(receiptPaymentSharesResponseSchema, {
+				receiptId: "receipt_1",
+				totalCents: 2000,
+				shares: [],
+			}).success,
+		).toBe(false);
+	});
+});
+
+describe("claim and moderation contracts", () => {
+	test("accepts a self-service toggle without a member id", () => {
+		expect(
+			v.parse(itemClaimSetInputSchema, { itemId: "item_1", claimed: true }),
+		).toEqual({ itemId: "item_1", claimed: true });
+		expect(
+			v.safeParse(itemClaimSetInputSchema, {
+				itemId: "item_1",
+				claimed: true,
+				memberId: "member_2",
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(itemClaimSetInputSchema, {
+				itemId: "item_1",
+				claimed: "yes",
+			}).success,
+		).toBe(false);
+	});
+
+	test("parses moderation inputs and their idempotent response shape", () => {
+		expect(
+			v.parse(itemClaimModerateInputSchema, {
+				itemId: "item_1",
+				memberId: "member_2",
+			}),
+		).toEqual({ itemId: "item_1", memberId: "member_2" });
+		expect(
+			v.parse(itemClaimSetResponseSchema, {
+				itemId: "item_1",
+				memberId: "member_1",
+				claimed: false,
+			}),
+		).toEqual({
+			itemId: "item_1",
+			memberId: "member_1",
+			claimed: false,
+		});
+		expect(
+			v.parse(itemClaimModerateResponseSchema, {
+				itemId: "item_1",
+				memberId: "member_2",
+				removed: true,
+			}),
+		).toEqual({ itemId: "item_1", memberId: "member_2", removed: true });
+	});
+
+	test("accepts only the two claim moderation modes", () => {
+		expect(v.safeParse(claimModerationModeSchema, "host_only").success).toBe(
+			true,
+		);
+		expect(
+			v.safeParse(claimModerationModeSchema, "host_and_receipt_creator")
+				.success,
+		).toBe(true);
+		expect(v.safeParse(claimModerationModeSchema, "creator_only").success).toBe(
+			false,
+		);
+
+		expect(
+			v.parse(tripClaimModerationUpdateInputSchema, {
+				tripId: "trip_1",
+				mode: "host_and_receipt_creator",
+			}),
+		).toEqual({ tripId: "trip_1", mode: "host_and_receipt_creator" });
+		expect(
+			v.parse(tripClaimModerationResponseSchema, {
+				tripId: "trip_1",
+				mode: "host_only",
+			}),
+		).toEqual({ tripId: "trip_1", mode: "host_only" });
 	});
 });
 
@@ -341,11 +490,13 @@ describe("trip read contracts", () => {
 			v.parse(tripDetailSchema, {
 				...trip,
 				viewerMemberId: member.memberId,
+				claimModerationMode: "host_only",
 				members: [member],
 			}),
 		).toEqual({
 			...trip,
 			viewerMemberId: "member_1",
+			claimModerationMode: "host_only",
 			members: [member],
 		});
 		expect(
@@ -360,6 +511,7 @@ describe("trip read contracts", () => {
 			v.safeParse(tripDetailSchema, {
 				...trip,
 				viewerMemberId: "member_1",
+				claimModerationMode: "host_only",
 				members: [member],
 				joinCode: "ABC234",
 			}).success,
@@ -368,6 +520,7 @@ describe("trip read contracts", () => {
 			v.safeParse(tripDetailSchema, {
 				...trip,
 				viewerMemberId: "member_1",
+				claimModerationMode: "host_only",
 				members: [],
 			}).success,
 		).toBe(false);
@@ -376,6 +529,15 @@ describe("trip read contracts", () => {
 				...trip,
 				createdAt: "not-a-date",
 				viewerMemberId: "member_1",
+				claimModerationMode: "host_only",
+				members: [member],
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(tripDetailSchema, {
+				...trip,
+				viewerMemberId: "member_1",
+				claimModerationMode: "creator_only",
 				members: [member],
 			}).success,
 		).toBe(false);

@@ -55,6 +55,12 @@ export const tripSummarySchema = v.strictObject({
 	membership: tripMemberSummarySchema,
 });
 
+/** Host-only claim moderation policy (ADR-0012). */
+export const claimModerationModeSchema = v.picklist([
+	"host_only",
+	"host_and_receipt_creator",
+]);
+
 /** A trip the caller may open; `viewerMemberId` identifies the caller's row. */
 export const tripDetailSchema = v.strictObject({
 	id: idSchema,
@@ -62,6 +68,7 @@ export const tripDetailSchema = v.strictObject({
 	currency: currencyCodeSchema,
 	createdAt: isoTimestampSchema,
 	viewerMemberId: idSchema,
+	claimModerationMode: claimModerationModeSchema,
 	members: v.pipe(
 		v.array(tripMemberSummarySchema),
 		v.minLength(1, "A trip needs at least the host membership"),
@@ -90,13 +97,43 @@ export const tripJoinCodeResponseSchema = v.strictObject({
 	expiresAt: v.nullable(isoTimestampSchema),
 });
 
-/** Replaces the full claim set of one item; an empty array unclaims it. */
-export const claimSetInputSchema = v.object({
+/** Host-only claim moderation update (ADR-0012). */
+export const tripClaimModerationUpdateInputSchema = v.strictObject({
+	tripId: idSchema,
+	mode: claimModerationModeSchema,
+});
+
+export const tripClaimModerationResponseSchema = v.strictObject({
+	tripId: idSchema,
+	mode: claimModerationModeSchema,
+});
+
+/**
+ * Self-service claim toggle. The server derives the member id from the caller's
+ * active membership; a client-supplied member id is deliberately absent and is
+ * rejected by the strict object (ADR-0012).
+ */
+export const itemClaimSetInputSchema = v.strictObject({
 	itemId: idSchema,
-	memberIds: v.pipe(
-		v.array(idSchema),
-		v.maxLength(100, "Too many claimants for one item"),
-	),
+	claimed: v.boolean(),
+});
+
+export const itemClaimSetResponseSchema = v.strictObject({
+	itemId: idSchema,
+	memberId: idSchema,
+	claimed: v.boolean(),
+});
+
+/** Host/creator moderation removes one specific member's claim. */
+export const itemClaimModerateInputSchema = v.strictObject({
+	itemId: idSchema,
+	memberId: idSchema,
+});
+
+export const itemClaimModerateResponseSchema = v.strictObject({
+	itemId: idSchema,
+	memberId: idSchema,
+	removed: v.boolean(),
 });
 
 /** User corrections to extracted items, validated with the same item schema. */
@@ -149,7 +186,31 @@ export type TripJoinCodeResponse = v.InferOutput<
 	typeof tripJoinCodeResponseSchema
 >;
 
-export type ClaimSetInput = v.InferOutput<typeof claimSetInputSchema>;
+export type ClaimModerationMode = v.InferOutput<
+	typeof claimModerationModeSchema
+>;
+
+export type TripClaimModerationUpdateInput = v.InferOutput<
+	typeof tripClaimModerationUpdateInputSchema
+>;
+
+export type TripClaimModerationResponse = v.InferOutput<
+	typeof tripClaimModerationResponseSchema
+>;
+
+export type ItemClaimSetInput = v.InferOutput<typeof itemClaimSetInputSchema>;
+
+export type ItemClaimSetResponse = v.InferOutput<
+	typeof itemClaimSetResponseSchema
+>;
+
+export type ItemClaimModerateInput = v.InferOutput<
+	typeof itemClaimModerateInputSchema
+>;
+
+export type ItemClaimModerateResponse = v.InferOutput<
+	typeof itemClaimModerateResponseSchema
+>;
 
 export type ReceiptItemsUpdateInput = v.InferOutput<
 	typeof receiptItemsUpdateSchema

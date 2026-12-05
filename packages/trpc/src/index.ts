@@ -8,7 +8,9 @@
 export type {
 	AppServices,
 	Caller,
+	ClaimService,
 	Context,
+	ReceiptService,
 	TripService,
 } from "./context";
 export type { AppRouter } from "./router";

@@ -1,12 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import type {
+	ItemClaimModerateResponse,
+	ItemClaimSetResponse,
+	ReceiptPaymentSharesResponse,
 	TripCreateInput,
 	TripDetail,
 	TripSummary,
 } from "@fairshare/shared";
+import { toCents } from "@fairshare/shared";
 import { TRPCError } from "@trpc/server";
 
-import type { AppServices, TripService } from "./context";
+import type {
+	AppServices,
+	ClaimService,
+	ReceiptService,
+	TripService,
+} from "./context";
 import {
 	getRetryAfterSeconds,
 	toApiErrorCode,
@@ -32,6 +41,7 @@ const detail: TripDetail = {
 	currency: "EUR",
 	createdAt: "2026-12-05T10:00:00.000Z",
 	viewerMemberId: "member_1",
+	claimModerationMode: "host_only",
 	members: [
 		{
 			memberId: "member_1",
@@ -43,7 +53,34 @@ const detail: TripDetail = {
 
 const caller = { id: "principal_1", kind: "guest" } as const;
 
-function makeServices(overrides: Partial<TripService> = {}): AppServices {
+const paymentShares: ReceiptPaymentSharesResponse = {
+	receiptId: "receipt_1",
+	totalCents: toCents(2000),
+	shares: [
+		{ memberId: "member_1", amountCents: toCents(1200) },
+		{ memberId: "member_2", amountCents: toCents(800) },
+	],
+};
+
+const ownClaim: ItemClaimSetResponse = {
+	itemId: "item_1",
+	memberId: "member_1",
+	claimed: true,
+};
+
+const moderation: ItemClaimModerateResponse = {
+	itemId: "item_1",
+	memberId: "member_2",
+	removed: true,
+};
+
+function makeServices(
+	overrides: Partial<TripService> = {},
+	extra: {
+		readonly receipts?: Partial<ReceiptService>;
+		readonly claims?: Partial<ClaimService>;
+	} = {},
+): AppServices {
 	const trips: TripService = {
 		create: async () => detail,
 		list: async () => ({ trips: [summary] }),
@@ -57,9 +94,22 @@ function makeServices(overrides: Partial<TripService> = {}): AppServices {
 			ok: true,
 			joinCode: { code: "WXYZ45", expiresAt: "2027-01-04T10:00:00.000Z" },
 		}),
+		updateClaimModeration: async ({ tripId, mode }) => ({
+			ok: true,
+			setting: { tripId, mode },
+		}),
 		...overrides,
 	};
-	return { trips };
+	const receipts: ReceiptService = {
+		setPaymentShares: async () => ({ ok: true, paymentShares }),
+		...extra.receipts,
+	};
+	const claims: ClaimService = {
+		setOwn: async () => ({ ok: true, claim: ownClaim }),
+		moderate: async () => ({ ok: true, moderation }),
+		...extra.claims,
+	};
+	return { trips, receipts, claims };
 }
 
 function makeCaller(
@@ -202,6 +252,229 @@ describe("trip procedures", () => {
 			makeCaller(caller, services).trip.get({ tripId: "trip_1" }),
 		).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
 	});
+});
+
+describe("trip claim moderation setting", () => {
+	test("updates the setting for a host", async () => {
+		const received: unknown[] = [];
+		const services = makeServices({
+			updateClaimModeration: async (input) => {
+				received.push(input);
+				return {
+					ok: true,
+					setting: { tripId: input.tripId, mode: input.mode },
+				};
+			},
+		});
+
+		await expect(
+			makeCaller(caller, services).trip.updateClaimModeration({
+				tripId: "trip_1",
+				mode: "host_and_receipt_creator",
+			}),
+		).resolves.toEqual({
+			tripId: "trip_1",
+			mode: "host_and_receipt_creator",
+		});
+		expect(received).toEqual([
+			{ tripId: "trip_1", mode: "host_and_receipt_creator" },
+		]);
+	});
+
+	test("maps forbidden and missing-trip results", async () => {
+		const forbidden = makeServices({
+			updateClaimModeration: async () => ({
+				ok: false,
+				reason: "forbidden",
+			}),
+		});
+		const missing = makeServices({
+			updateClaimModeration: async () => ({
+				ok: false,
+				reason: "not_found",
+			}),
+		});
+
+		await expect(
+			makeCaller(caller, forbidden).trip.updateClaimModeration({
+				tripId: "trip_1",
+				mode: "host_only",
+			}),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		await expect(
+			makeCaller(caller, missing).trip.updateClaimModeration({
+				tripId: "trip_1",
+				mode: "host_only",
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+});
+
+describe("receipt payment-share procedure", () => {
+	test("passes the validated set to the service", async () => {
+		const received: unknown[] = [];
+		const services = makeServices(
+			{},
+			{
+				receipts: {
+					setPaymentShares: async (input) => {
+						received.push(input);
+						return { ok: true, paymentShares };
+					},
+				},
+			},
+		);
+
+		await expect(
+			makeCaller(caller, services).receipt.setPaymentShares({
+				receiptId: "receipt_1",
+				shares: [
+					{ memberId: "member_1", amountCents: 1200 },
+					{ memberId: "member_2", amountCents: 800 },
+				],
+			}),
+		).resolves.toEqual(paymentShares);
+		expect(received).toEqual([
+			{
+				receiptId: "receipt_1",
+				shares: [
+					{ memberId: "member_1", amountCents: 1200 },
+					{ memberId: "member_2", amountCents: 800 },
+				],
+			},
+		]);
+	});
+
+	const failures = [
+		["not_found", "NOT_FOUND"],
+		["forbidden", "FORBIDDEN"],
+		["receipt_confirmed", "CONFLICT"],
+		["settlements_exist", "CONFLICT"],
+		["invalid_member", "BAD_REQUEST"],
+		["amount_mismatch", "CONFLICT"],
+	] as const;
+
+	for (const [reason, code] of failures) {
+		test(`maps ${reason} to ${code}`, async () => {
+			const services = makeServices(
+				{},
+				{
+					receipts: {
+						setPaymentShares: async () => ({ ok: false, reason }),
+					},
+				},
+			);
+
+			await expect(
+				makeCaller(caller, services).receipt.setPaymentShares({
+					receiptId: "receipt_1",
+					shares: [{ memberId: "member_1", amountCents: 2000 }],
+				}),
+			).rejects.toMatchObject({ code });
+		});
+	}
+});
+
+describe("claim procedures", () => {
+	test("sets the caller's own claim", async () => {
+		const received: unknown[] = [];
+		const services = makeServices(
+			{},
+			{
+				claims: {
+					setOwn: async (input) => {
+						received.push(input);
+						return { ok: true, claim: ownClaim };
+					},
+				},
+			},
+		);
+
+		await expect(
+			makeCaller(caller, services).claim.setOwn({
+				itemId: "item_1",
+				claimed: true,
+			}),
+		).resolves.toEqual(ownClaim);
+		expect(received).toEqual([{ itemId: "item_1", claimed: true }]);
+	});
+
+	test("moderates another member's claim", async () => {
+		const received: unknown[] = [];
+		const services = makeServices(
+			{},
+			{
+				claims: {
+					moderate: async (input) => {
+						received.push(input);
+						return { ok: true, moderation };
+					},
+				},
+			},
+		);
+
+		await expect(
+			makeCaller(caller, services).claim.moderate({
+				itemId: "item_1",
+				memberId: "member_2",
+			}),
+		).resolves.toEqual(moderation);
+		expect(received).toEqual([{ itemId: "item_1", memberId: "member_2" }]);
+	});
+
+	const setFailures = [
+		["not_found", "NOT_FOUND"],
+		["receipt_not_confirmed", "CONFLICT"],
+		["settlements_exist", "CONFLICT"],
+	] as const;
+
+	for (const [reason, code] of setFailures) {
+		test(`maps self-claim ${reason} to ${code}`, async () => {
+			const services = makeServices(
+				{},
+				{
+					claims: {
+						setOwn: async () => ({ ok: false, reason }),
+					},
+				},
+			);
+
+			await expect(
+				makeCaller(caller, services).claim.setOwn({
+					itemId: "item_1",
+					claimed: true,
+				}),
+			).rejects.toMatchObject({ code });
+		});
+	}
+
+	const moderateFailures = [
+		["not_found", "NOT_FOUND"],
+		["forbidden", "FORBIDDEN"],
+		["invalid_member", "BAD_REQUEST"],
+		["receipt_not_confirmed", "CONFLICT"],
+		["settlements_exist", "CONFLICT"],
+	] as const;
+
+	for (const [reason, code] of moderateFailures) {
+		test(`maps moderation ${reason} to ${code}`, async () => {
+			const services = makeServices(
+				{},
+				{
+					claims: {
+						moderate: async () => ({ ok: false, reason }),
+					},
+				},
+			);
+
+			await expect(
+				makeCaller(caller, services).claim.moderate({
+					itemId: "item_1",
+					memberId: "member_2",
+				}),
+			).rejects.toMatchObject({ code });
+		});
+	}
 });
 
 describe("tRPC error vocabulary", () => {

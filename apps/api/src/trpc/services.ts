@@ -1,21 +1,40 @@
 import {
+	addItemClaim,
 	addTripMember,
+	checkItemClaimIntegrity,
 	createTripWithHost,
 	type Database,
 	findTripAccess,
 	findTripByJoinCode,
 	findTripMemberByPrincipal,
+	getItemClaim,
+	getReceipt,
+	getReceiptItem,
+	hasTripSettlements,
 	isUniqueConstraintError,
+	listActiveTripMemberIds,
+	listReceiptPaymentShares,
+	listTripMemberPrincipals,
 	listTripMembers,
 	listTripsForPrincipal,
+	type Receipt,
 	reactivateTripMember,
+	removeItemClaim,
+	replaceReceiptPaymentShares,
 	type Trip,
 	type TripMember,
+	updateTripClaimModerationMode,
 	updateTripJoinCode,
 } from "@fairshare/db";
 import {
 	type AuthPrincipal,
 	createJoinCode,
+	type ItemClaimModerateInput,
+	type ItemClaimSetInput,
+	paymentSharesSumToTotal,
+	type ReceiptPaymentSharesResponse,
+	type ReceiptPaymentSharesSetInput,
+	type TripClaimModerationUpdateInput,
 	type TripCreateInput,
 	type TripDetail,
 	type TripGetInput,
@@ -23,8 +42,14 @@ import {
 	type TripJoinInput,
 	type TripListResponse,
 	type TripMemberSummary,
+	toCents,
 } from "@fairshare/shared";
-import type { AppServices, TripService } from "@fairshare/trpc";
+import type {
+	AppServices,
+	ClaimService,
+	ReceiptService,
+	TripService,
+} from "@fairshare/trpc";
 
 import {
 	checkRateLimit,
@@ -89,6 +114,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			currency: trip.currency,
 			createdAt: trip.createdAt.toISOString(),
 			viewerMemberId,
+			claimModerationMode: trip.claimModerationMode,
 			members: members.map(toMemberSummary),
 		};
 	}
@@ -124,6 +150,68 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		}
 
 		return toTripDetail(access.trip, access.member.id, visible);
+	}
+
+	function toPaymentSharesResponse(
+		receipt: Receipt,
+		rows: Awaited<ReturnType<typeof listReceiptPaymentShares>>,
+	): ReceiptPaymentSharesResponse {
+		return {
+			receiptId: receipt.id,
+			totalCents: toCents(receipt.totalCents),
+			shares: rows.map((row) => ({
+				memberId: row.memberId,
+				amountCents: toCents(row.amountCents),
+			})),
+		};
+	}
+
+	/**
+	 * Resolves whether the caller's active membership is the receipt creator's
+	 * effective membership. The creator's principal is followed through
+	 * `principal_merges` / `merged_into_member_id`, so a guest→account merge can
+	 * retain creator authority. Corrupt or ambiguous merge data fails closed:
+	 * hosts keep their unconditional authority, but creator-only authority is
+	 * denied (ADR-0012).
+	 */
+	async function isReceiptCreator(
+		receipt: Receipt,
+		callerMemberId: string,
+		tripId: string,
+	): Promise<boolean> {
+		if (receipt.createdByMemberId === null) {
+			return false;
+		}
+
+		try {
+			const principals = await listTripMemberPrincipals(db, [tripId]);
+			const creator = principals.find(
+				(entry) => entry.memberId === receipt.createdByMemberId,
+			);
+			const caller = principals.find(
+				(entry) => entry.memberId === callerMemberId,
+			);
+			return (
+				creator !== undefined &&
+				caller !== undefined &&
+				creator.principalId === caller.principalId
+			);
+		} catch {
+			return false;
+		}
+	}
+
+	async function canModerateClaims(
+		access: { readonly trip: Trip; readonly member: TripMember },
+		receipt: Receipt,
+	): Promise<boolean> {
+		if (access.member.isHost) {
+			return true;
+		}
+		if (access.trip.claimModerationMode !== "host_and_receipt_creator") {
+			return false;
+		}
+		return isReceiptCreator(receipt, access.member.id, access.trip.id);
 	}
 
 	const trips: TripService = {
@@ -168,6 +256,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 							joinCodeExpiresAt,
 							joinCodeFailedAttempts: 0,
 							joinCodeLockedUntil: null,
+							claimModerationMode: "host_only",
 							createdAt,
 						},
 						hostMemberId,
@@ -370,7 +459,253 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 
 			throw new Error("Unable to allocate a unique join code");
 		},
+
+		async updateClaimModeration(
+			input: TripClaimModerationUpdateInput,
+			caller: AuthPrincipal,
+		) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (!access.member.isHost) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			const trip = await updateTripClaimModerationMode(db, {
+				tripId: input.tripId,
+				mode: input.mode,
+			});
+			if (trip === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			return {
+				ok: true as const,
+				setting: { tripId: trip.id, mode: trip.claimModerationMode },
+			};
+		},
 	};
 
-	return { trips };
+	const receipts: ReceiptService = {
+		async setPaymentShares(
+			input: ReceiptPaymentSharesSetInput,
+			caller: AuthPrincipal,
+		) {
+			const receipt = await getReceipt(db, input.receiptId);
+			if (receipt === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const access = await findTripAccess(db, {
+				tripId: receipt.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const mayEdit =
+				access.member.isHost ||
+				(await isReceiptCreator(receipt, access.member.id, receipt.tripId));
+			if (!mayEdit) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			if (receipt.confirmedAt !== null) {
+				return { ok: false as const, reason: "receipt_confirmed" as const };
+			}
+			if (await hasTripSettlements(db, receipt.tripId)) {
+				return { ok: false as const, reason: "settlements_exist" as const };
+			}
+
+			const activeMembers = new Set(
+				await listActiveTripMemberIds(db, receipt.tripId),
+			);
+			if (input.shares.some((share) => !activeMembers.has(share.memberId))) {
+				return { ok: false as const, reason: "invalid_member" as const };
+			}
+
+			if (!paymentSharesSumToTotal(input.shares, toCents(receipt.totalCents))) {
+				return { ok: false as const, reason: "amount_mismatch" as const };
+			}
+
+			await replaceReceiptPaymentShares(db, {
+				receiptId: receipt.id,
+				shares: input.shares,
+			});
+			const rows = await listReceiptPaymentShares(db, receipt.id);
+			return {
+				ok: true as const,
+				paymentShares: toPaymentSharesResponse(receipt, rows),
+			};
+		},
+	};
+
+	const claims: ClaimService = {
+		async setOwn(input: ItemClaimSetInput, caller: AuthPrincipal) {
+			const itemWithReceipt = await getReceiptItem(db, input.itemId);
+			if (itemWithReceipt === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			const { receipt } = itemWithReceipt;
+
+			const access = await findTripAccess(db, {
+				tripId: receipt.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			if (await hasTripSettlements(db, receipt.tripId)) {
+				return { ok: false as const, reason: "settlements_exist" as const };
+			}
+
+			const integrity = await checkItemClaimIntegrity(db, {
+				itemId: input.itemId,
+				memberIds: [access.member.id],
+			});
+			if (!integrity.ok) {
+				if (integrity.reason === "receipt_not_confirmed") {
+					return {
+						ok: false as const,
+						reason: "receipt_not_confirmed" as const,
+					};
+				}
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const existing = await getItemClaim(db, {
+				itemId: input.itemId,
+				memberId: access.member.id,
+			});
+			const currentlyClaimed = existing !== null;
+			if (input.claimed === currentlyClaimed) {
+				return {
+					ok: true as const,
+					claim: {
+						itemId: input.itemId,
+						memberId: access.member.id,
+						claimed: currentlyClaimed,
+					},
+				};
+			}
+
+			const transitionNow = now();
+			if (input.claimed) {
+				try {
+					await addItemClaim(db, {
+						eventId: createId(),
+						itemId: input.itemId,
+						memberId: access.member.id,
+						actorMemberId: access.member.id,
+						now: transitionNow,
+					});
+				} catch (error) {
+					if (!isUniqueConstraintError(error)) {
+						throw error;
+					}
+					// A concurrent request already created the active claim and
+					// its audit event; this request is idempotent.
+				}
+			} else {
+				await removeItemClaim(db, {
+					eventId: createId(),
+					itemId: input.itemId,
+					memberId: access.member.id,
+					actorMemberId: access.member.id,
+					now: transitionNow,
+					action: "unclaimed",
+				});
+			}
+
+			return {
+				ok: true as const,
+				claim: {
+					itemId: input.itemId,
+					memberId: access.member.id,
+					claimed: input.claimed,
+				},
+			};
+		},
+
+		async moderate(input: ItemClaimModerateInput, caller: AuthPrincipal) {
+			const itemWithReceipt = await getReceiptItem(db, input.itemId);
+			if (itemWithReceipt === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			const { receipt } = itemWithReceipt;
+
+			const access = await findTripAccess(db, {
+				tripId: receipt.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			if (!(await canModerateClaims(access, receipt))) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+			if (await hasTripSettlements(db, receipt.tripId)) {
+				return { ok: false as const, reason: "settlements_exist" as const };
+			}
+
+			const integrity = await checkItemClaimIntegrity(db, {
+				itemId: input.itemId,
+				memberIds: [input.memberId],
+			});
+			if (!integrity.ok) {
+				switch (integrity.reason) {
+					case "receipt_not_confirmed":
+						return {
+							ok: false as const,
+							reason: "receipt_not_confirmed" as const,
+						};
+					case "item_not_found":
+						return { ok: false as const, reason: "not_found" as const };
+					case "member_not_found":
+					case "member_not_in_trip":
+						return { ok: false as const, reason: "invalid_member" as const };
+				}
+			}
+
+			const existing = await getItemClaim(db, {
+				itemId: input.itemId,
+				memberId: input.memberId,
+			});
+			if (existing === null) {
+				return {
+					ok: true as const,
+					moderation: {
+						itemId: input.itemId,
+						memberId: input.memberId,
+						removed: false,
+					},
+				};
+			}
+
+			await removeItemClaim(db, {
+				eventId: createId(),
+				itemId: input.itemId,
+				memberId: input.memberId,
+				actorMemberId: access.member.id,
+				now: now(),
+				action: "moderated_removed",
+			});
+			return {
+				ok: true as const,
+				moderation: {
+					itemId: input.itemId,
+					memberId: input.memberId,
+					removed: true,
+				},
+			};
+		},
+	};
+
+	return { trips, receipts, claims };
 }

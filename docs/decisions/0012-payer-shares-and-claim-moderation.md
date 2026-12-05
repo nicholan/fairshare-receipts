@@ -1,7 +1,7 @@
-# ADR-0012 — Receipt payment shares, self-service item claims, and moderation
+# ADR-0012 — Receipt payment shares, self-service item claims, and claim moderation
 
 - **Date:** 2026-12-05
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -15,7 +15,7 @@ ADR-0003 splits evenly. The existing `claimSetInputSchema` replaces the whole
 claim set for an item. That is a coordinator-style API and is unsuitable for
 concurrent self-service editing: two members could overwrite each other.
 
-The product direction from the design discussion is:
+The product direction is:
 
 - every active member can claim and unclaim their own items;
 - the host can always moderate claims;
@@ -24,8 +24,10 @@ The product direction from the design discussion is:
 - a receipt has one or more payment shares; a single payer is the common case,
   but split payments should not require a different receipt model.
 
-This ADR records the proposed plan and the questions that must be settled before
-implementation. It is not accepted yet.
+The open questions in the proposal are resolved below. This ADR is accepted as
+the policy for the server-first payment-share and claim slice; balance
+endpoints, receipt entry/review, OCR, and settlement writes remain out of
+scope.
 
 ## Decision
 
@@ -33,27 +35,43 @@ implementation. It is not accepted yet.
 
 - Model payment as one or more **payment shares**, not as a single payer column
   and not as a receipt mode flag.
-- Proposed table: `receipt_payers` (name TBD) with
-  `(receiptId, memberId, amountCents)`; unique `(receiptId, memberId)`.
-- One payer is one row. Multiple payers are several rows. There is no
-  `isMultiPayer` field and no separate receipt type.
-- Each amount is a non-negative integer number of EUR cents. Only positive
+- Table `receipt_payment_shares` with `(receipt_id, member_id, amount_cents)`
+  and a composite primary key on `(receipt_id, member_id)`. One payer is one
+  row; multiple payers are several rows. There is no `isMultiPayer` field and
+  no separate receipt type.
+- Each amount is a strictly positive integer number of EUR cents. Only positive
   shares are stored.
-- The sum of payment shares must equal the receipt total exactly before the
-  receipt is financially usable. A mismatch is surfaced, not assigned silently.
+- The sum of payment shares must equal `receipts.total_cents` exactly. The
+  server rejects a replacement set whose sum differs; the database cannot
+  express this cross-row invariant, so the API service is the enforcement
+  point.
 - Payment shares are independent of item claims: a payer may claim no items,
   and a claimant may pay nothing.
-- The payer must be an active trip member when the share is added. Historical
-  payment rows remain attributed after removal or merge, and balances aggregate
-  by principal using the existing merge-aware mapping.
+- Every share's member must be an **active** member of the receipt's trip when
+  the set is written. Historical payment rows remain attributed after a member
+  is removed or merged, and future balances aggregate by principal using the
+  existing merge-aware mapping.
+- Only the **host and the receipt creator** may create or replace payment
+  shares. Other members are read-only. Payers do not edit their own share in
+  this slice; a per-payer confirmation flow would need its own decision.
+- Payment shares may be written only while the receipt is **unconfirmed**.
+  Confirmation requires the shares to sum exactly to the total. Once
+  confirmed, the receipt's financial fields (items, extras, total, and payment
+  shares) are locked in this slice; reopening is an explicit future flow, not a
+  silent edit.
+- Replacing shares is a full-set delete-and-insert in one D1 batch. Concurrent
+  editors are serialized by D1 and the last accepted set still satisfies the
+  exact-total rule.
+- `receipts.created_by_member_id` records the receipt creator, is set at
+  receipt creation, and is immutable. It is nullable for legacy rows; a null
+  creator grants no creator authority.
 
 ### Item claims: self-service
 
-- Add a self-service claim contract instead of reusing
-  `claimSetInputSchema`: an item-level toggle (`{ itemId, claimed }`) or
-  explicit add/remove operations.
-- The server derives the caller's member id from the active trip membership.
-  The client never supplies another member id for a self-claim.
+- Add a self-service contract (`{ itemId, claimed }`) instead of reusing
+  `claimSetInputSchema`; remove the coordinator-style full-set schema.
+- The server derives the caller's member id from the caller's own active trip
+  membership. The client never supplies another member id for a self-claim.
 - Claim and unclaim are idempotent and affect only the caller's
   `(itemId, memberId)` row.
 - The receipt must be confirmed, matching the existing
@@ -61,6 +79,8 @@ implementation. It is not accepted yet.
 - Multiple members may claim the same item; the existing even-split policy
   applies.
 - A removed member cannot add or remove claims through the self-service path.
+- Every accepted claim or unclaim transition appends an audit event; an
+  idempotent request that changes no state does not append one.
 
 ### Moderation
 
@@ -68,72 +88,94 @@ implementation. It is not accepted yet.
 - The host can always remove any claim on the trip. Moderation removes an
   invalid claim; it does not add a claim on another member's behalf.
 - A receipt creator can remove claims on receipts they created only when the
-  trip setting `claimModeration` is `host_and_receipt_creator`. The default is
-  `host_only`.
-- The setting is host-only to change, visible to members, and applies to future
-  moderation actions. It does not retroactively rewrite claims.
+  trip setting `claim_moderation_mode` is `host_and_receipt_creator`. The
+  default is `host_only`.
+- The setting is host-only to change, visible to members in the trip detail,
+  and applies to future moderation actions. It does not retroactively rewrite
+  claims.
 - A member can re-claim an item after a moderator removes it. Moderation is a
   correction tool, not a permanent lock.
+- Every active membership row with `is_host = true` has full host powers. The
+  schema intentionally does not enforce a single host; multiple hosts are
+  allowed and equivalent.
+- Creator authority resolves the creator's **effective principal** through
+  `principal_merges` and `merged_into_member_id`. If the creator's effective
+  principal has an active membership in the trip, that row is the creator. If
+  the creator membership is gone or the merge resolution is ambiguous, creator
+  moderation is unavailable and the host-only fallback applies.
+- The setting gates only claim removal. The receipt creator may always edit
+  their own receipt's content and payment shares, independent of the claim
+  moderation setting.
 
-### Trip setting and receipt creator
+### Claim audit
 
-- Add `receipts.createdByMemberId` at receipt creation; it is immutable and
-  used for display and creator moderation.
-- Add a trip-level moderation setting, proposed
-  `trips.claimModerationMode` with values `host_only` and
-  `host_and_receipt_creator`.
-- Authorization resolves the creator's effective membership through the
-  principal merge model; an unresolved merge conflict falls back to host-only.
-  The host remains the final authority.
-- The setting lives in a small host-only trip settings screen, not in the
-  receipt flow.
+- Add an append-only table `item_claim_events`:
+  `(id, item_id, member_id, action, actor_member_id, created_at)`.
+- `action` is one of `claimed`, `unclaimed`, or `moderated_removed`.
+  `actor_member_id` is the caller for self-service transitions and the
+  moderator for a moderation removal.
+- `item_claims` remains the authoritative **active-state** table. Removal is a
+  hard delete of the active row. The event table supplies the history that a
+  soft-delete column would otherwise carry, and records successful claims as
+  well as removals.
+- The state change and its event are written in one D1 batch. A repeated
+  idempotent request writes no second event.
+- Audit events are not authorization data. This slice does not expose a read
+  endpoint for them; receipt/review screens can read them later.
 
-## Open Questions
+### Trip setting
 
-These must be resolved before or during implementation:
+- Add `trips.claim_moderation_mode` as a non-null text column with values
+  `host_only` and `host_and_receipt_creator` and a default of `host_only`. The
+  shared schema and the host-only update service enforce the two values; the
+  migration deliberately uses `ALTER TABLE` rather than rebuilding the `trips`
+  parent table, which would risk cascading existing memberships and receipts.
+- The setting lives in trip settings, not in the receipt flow. It is host-only
+  to update and included in the trip detail DTO.
 
-- **Who may create or edit payment shares?** The host and receipt creator are
-  the natural candidates; whether a payer can edit or confirm their own share
-  is undecided.
-- **Receipt confirmation order.** Should payment shares be complete before the
-  receipt is confirmed? The current gate allows item claims only after
-  confirmation, so the proposed order is: review items/extras → payment shares →
-  confirm → item claims. Confirm whether confirmation is a data-quality gate or
-  a financial lock.
-- **Unclaimed items.** ADR-0003 keeps unclaimed items and their proportional
-  extras separate. Decide how a payer's out-of-pocket amount for unclaimed items
-  is surfaced without silently redistributing it.
-- **Moderation audit.** Should removal be a hard delete or a soft delete with
-  moderator/timestamp history? A soft-delete/audit record is safer for financial
-  disputes but changes claim queries.
-- **Receipt total changes.** If items/extras change after payment shares are
-  set, the shares must be revalidated; decide whether the receipt is locked or
-  the UI simply blocks confirmation.
-- **Creator authority.** Should the receipt creator always be able to edit
-  items, extras, and payment shares on their own receipt, independent of the
-  moderation setting? The tentative answer is yes, but it is not decided here.
-- **Multiple hosts.** The schema uses an `isHost` flag without a unique
-  constraint; decide how host moderation resolves if more than one member is
-  marked host.
-- **Removed/merged creator.** Decide the exact fallback when the creator's
-  membership was removed or is part of an unresolved merge conflict.
-- **Settlement interaction.** Removing or changing a claim after a settlement
-  has been recorded must not silently rewrite financial history; the settlement
-  lifecycle remains open.
+### Unclaimed items, totals, and settlements
+
+- Unclaimed items and their proportional extras remain an explicit
+  trip-level bucket under ADR-0003. They are never redistributed to claimants
+  or assigned to the receipt creator. The future balance view must surface the
+  unclaimed amount separately.
+- Receipt financial fields are locked after confirmation in this slice. Any
+  future edit flow must revalidate payment shares against the total before the
+  receipt becomes financially usable again.
+- Payment shares are validated against `receipts.total_cents`. The receipt
+  review/confirmation flow must separately decide how to enforce
+  `items + extras = total`, because `splitReceipt` allocates the computed
+  amount. This slice does not implement confirmation, so that reconciliation
+  gate remains part of the next slice.
+- Once any settlement exists for a trip, all claim mutations (self-service and
+  moderation) and payment-share replacements are rejected with a conflict.
+  Settlement void/reopen and post-settlement correction are a separate
+  lifecycle decision.
+- No balance endpoints, OCR, receipt creation, or settlement writes are added
+  by this ADR.
 
 ## Consequences
 
-- A new table and migration are required for payment shares, plus a receipt
-  creator column and a trip moderation setting.
-- The claim API must change from full-set replacement to per-caller operations;
-  this is a security improvement, not only a UX change.
-- The single-payer UI can remain simple: select one member, auto-fill the total,
-  and hide the amount field. “Split payment” exposes the multi-payer rows later.
-- Authorization tests must cover self-claim, cross-member denial, host
-  moderation, creator moderation on/off, and removed-member denial.
-- Financial tests must cover payment sum equality, multiple claimants, rounding
-  via ADR-0002/0003, and principal-keyed balance aggregation.
-- No code or migration is implemented by this proposal.
+- Migration `0004` adds two tables, `receipts.created_by_member_id`,
+  `trips.claim_moderation_mode`, and the claim-event table. The schema now has
+  fourteen tables.
+- The API adds trip moderation-setting, receipt payment-share, self-claim, and
+  moderation procedures. They are server-first; the mobile receipt/claim UI is
+  not part of this slice.
+- The claim contract becomes per-caller. That is a security improvement over
+  full-set replacement, not only a UX change.
+- The single-payer UI can remain simple: select one member, auto-fill the
+  total, and hide the amount field. “Split payment” exposes multiple shares
+  later.
+- Tests must cover self-claim, cross-member denial, host moderation, creator
+  moderation on and off, removed-member denial, merge-resolved creator
+  authority, the host-only fallback, the settlement guard, exact share sums,
+  and audit-event contents.
+- D1 has no interactive transactions. The service validates authorization and
+  domain state before writing, and uses `db.batch` for the state-plus-event and
+  share-replacement writes. The existing read-check-write caveat remains.
+- Financial tests must cover payment-sum equality, multiple claimants,
+  rounding via ADR-0002/0003, and future principal-keyed balance aggregation.
 
 ## Alternatives Considered
 
@@ -143,6 +185,10 @@ These must be resolved before or during implementation:
   list with one or more rows is simpler and avoids duplicate validation paths.
 - **Reuse `claimSetInputSchema` for self-service.** Rejected: it replaces the
   whole set and allows one member to overwrite another's claim.
+- **Soft-delete claims instead of an event table.** Rejected after review:
+  soft-delete keeps only the latest removal and cannot record successful claims
+  as history. An append-only event table records both transitions and leaves
+  `item_claims` as a simple active-state table.
 - **Host-only claims or host-set claims.** Rejected as the default: it creates a
   bottleneck and does not match the collaborative product direction.
 - **Any member may edit any claim.** Rejected: no accountability and easy silent
@@ -150,6 +196,8 @@ These must be resolved before or during implementation:
 - **A settings matrix for every action.** Rejected for the MVP; one moderation
   policy is easier to explain and test. Payment editing and confirmation remain
   separate decisions.
+- **Resolve host powers by the first/earliest host.** Rejected: any active host
+  having full powers is simpler and does not silently disable a second host.
 
 ## Related
 

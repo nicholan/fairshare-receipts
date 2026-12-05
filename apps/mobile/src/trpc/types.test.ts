@@ -12,6 +12,7 @@ const detail: Outputs["trip"]["get"] = {
 	currency: "EUR",
 	createdAt: "2026-12-05T10:00:00.000Z",
 	viewerMemberId: "member_1",
+	claimModerationMode: "host_only",
 	members: [{ memberId: "member_1", displayName: "Ana", isHost: true }],
 };
 

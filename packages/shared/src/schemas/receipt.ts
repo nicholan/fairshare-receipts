@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
 import { type Cents, sumCents, toCents, ZERO_CENTS } from "../money";
-import { centsSchema, currencyCodeSchema } from "./common";
+import { centsSchema, currencyCodeSchema, idSchema } from "./common";
 
 const ISO_DATE_OR_TIMESTAMP = /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/;
 
@@ -126,3 +126,64 @@ export function validateReceiptExtraction(
 		reconciliation: reconcileExtraction(result.output),
 	};
 }
+
+/** Bounds the number of payer rows an untrusted request can submit. */
+export const MAX_PAYMENT_SHARES = 100;
+
+/** A payment share is strictly positive; zero and negative shares are invalid. */
+export const positiveCentsSchema = v.pipe(
+	centsSchema,
+	v.check((value) => value > 0, "Payment share must be positive"),
+);
+
+/** One member's part of a receipt total, in EUR integer cents (ADR-0012). */
+export const paymentShareSchema = v.strictObject({
+	memberId: idSchema,
+	amountCents: positiveCentsSchema,
+});
+
+/**
+ * Replaces the full payment-share set for a receipt. The server verifies that
+ * the shares sum exactly to the receipt total; member ids must be unique.
+ */
+export const receiptPaymentSharesSetInputSchema = v.strictObject({
+	receiptId: idSchema,
+	shares: v.pipe(
+		v.array(paymentShareSchema),
+		v.minLength(1, "A receipt needs at least one payment share"),
+		v.maxLength(MAX_PAYMENT_SHARES, "Too many payment shares"),
+		v.check(
+			(shares) =>
+				new Set(shares.map((share) => share.memberId)).size === shares.length,
+			"Payment share members must be unique",
+		),
+	),
+});
+
+export const receiptPaymentSharesResponseSchema = v.strictObject({
+	receiptId: idSchema,
+	totalCents: centsSchema,
+	shares: v.pipe(
+		v.array(paymentShareSchema),
+		v.minLength(1, "A receipt needs at least one payment share"),
+		v.maxLength(MAX_PAYMENT_SHARES, "Too many payment shares"),
+	),
+});
+
+/** True when the shares sum exactly to the receipt total. */
+export function paymentSharesSumToTotal(
+	shares: readonly { readonly amountCents: Cents }[],
+	totalCents: Cents,
+): boolean {
+	return sumCents(shares.map((share) => share.amountCents)) === totalCents;
+}
+
+export type PaymentShare = v.InferOutput<typeof paymentShareSchema>;
+
+export type ReceiptPaymentSharesSetInput = v.InferOutput<
+	typeof receiptPaymentSharesSetInputSchema
+>;
+
+export type ReceiptPaymentSharesResponse = v.InferOutput<
+	typeof receiptPaymentSharesResponseSchema
+>;

@@ -5,8 +5,9 @@ client authentication (Supabase anonymous sign-in, email magic links,
 Google/GitHub OAuth, guest-to-account upgrade, local-session bootstrap and
 refresh, and sign-out) plus the trip screens: list, create, detail, and
 join-by-code using tRPC and TanStack Query. Hosts can display and rotate the
-join code from the trip detail. Receipt, claim, and balance screens are not
-built yet.
+join code from the trip detail. The API now supports payment shares,
+self-service claims, and claim moderation, but mobile receipt, claim, and
+balance screens are not built yet.
 
 ## Commands
 

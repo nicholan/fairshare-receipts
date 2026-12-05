@@ -176,6 +176,15 @@ export const trips = sqliteTable(
 		joinCodeLockedUntil: integer("join_code_locked_until", {
 			mode: "timestamp_ms",
 		}),
+		/**
+		 * Who may remove another member's claims (ADR-0012). Hosts can always
+		 * moderate; the receipt creator is included only in the second mode.
+		 */
+		claimModerationMode: text("claim_moderation_mode", {
+			enum: ["host_only", "host_and_receipt_creator"],
+		})
+			.notNull()
+			.default("host_only"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 	},
 	(table) => [
@@ -226,6 +235,14 @@ export const receipts = sqliteTable(
 		tripId: text("trip_id")
 			.notNull()
 			.references(() => trips.id, { onDelete: "cascade" }),
+		/**
+		 * The member who created the receipt (ADR-0012). Nullable only for
+		 * legacy rows; a null creator grants no creator authority.
+		 */
+		createdByMemberId: text("created_by_member_id").references(
+			() => tripMembers.id,
+			{ onDelete: "restrict" },
+		),
 		merchant: text("merchant"),
 		/** Date or timestamp as printed on the receipt, not a database time. */
 		purchasedAt: text("purchased_at"),
@@ -249,6 +266,35 @@ export const receipts = sqliteTable(
 		check(
 			"receipts_amounts_non_negative",
 			sql`${table.taxCents} >= 0 AND ${table.tipCents} >= 0 AND ${table.serviceChargeCents} >= 0 AND ${table.discountCents} >= 0 AND ${table.totalCents} >= 0`,
+		),
+	],
+);
+
+/**
+ * One or more payers for a receipt (ADR-0012). The composite primary key makes
+ * a member appear at most once, and every stored amount is positive. SQLite
+ * cannot constrain the sum across rows, so the API service must verify that the
+ * shares equal `receipts.total_cents` before the receipt is financially usable.
+ * Member references restrict instead of cascade because payment attribution is
+ * financial history.
+ */
+export const receiptPaymentShares = sqliteTable(
+	"receipt_payment_shares",
+	{
+		receiptId: text("receipt_id")
+			.notNull()
+			.references(() => receipts.id, { onDelete: "cascade" }),
+		memberId: text("member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "restrict" }),
+		amountCents: integer("amount_cents").notNull(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.receiptId, table.memberId] }),
+		index("receipt_payment_shares_member_id_idx").on(table.memberId),
+		check(
+			"receipt_payment_shares_amount_positive",
+			sql`${table.amountCents} > 0`,
 		),
 	],
 );
@@ -284,6 +330,10 @@ export const receiptItems = sqliteTable(
  * The API must verify that `item_id` and `member_id` resolve to the same trip.
  * SQLite cannot express that composite invariant without denormalizing trip_id
  * onto receipts/items, so this is a query-layer authorization rule.
+ *
+ * This table is the current active claim set. Self-service unclaims and
+ * moderation removals delete the row and append an `item_claim_events` record
+ * in the same D1 batch (ADR-0012).
  */
 export const itemClaims = sqliteTable(
 	"item_claims",
@@ -299,6 +349,41 @@ export const itemClaims = sqliteTable(
 	(table) => [
 		primaryKey({ columns: [table.itemId, table.memberId] }),
 		index("item_claims_member_id_idx").on(table.memberId),
+	],
+);
+
+/**
+ * Append-only claim history (ADR-0012). A `claimed` event records the claimant
+ * and actor; `unclaimed` and `moderated_removed` record who removed the claim.
+ * Events are written with the state change and are never updated or deleted by
+ * application code. Member references restrict because this is financial
+ * history.
+ */
+export const itemClaimEvents = sqliteTable(
+	"item_claim_events",
+	{
+		id: text("id").primaryKey(),
+		itemId: text("item_id")
+			.notNull()
+			.references(() => receiptItems.id, { onDelete: "cascade" }),
+		memberId: text("member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "restrict" }),
+		action: text("action", {
+			enum: ["claimed", "unclaimed", "moderated_removed"],
+		}).notNull(),
+		actorMemberId: text("actor_member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "restrict" }),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [
+		index("item_claim_events_item_id_idx").on(table.itemId),
+		index("item_claim_events_member_id_idx").on(table.memberId),
+		check(
+			"item_claim_events_action_valid",
+			sql`${table.action} IN ('claimed', 'unclaimed', 'moderated_removed')`,
+		),
 	],
 );
 
@@ -363,11 +448,17 @@ export type NewTripMember = typeof tripMembers.$inferInsert;
 export type Receipt = typeof receipts.$inferSelect;
 export type NewReceipt = typeof receipts.$inferInsert;
 
+export type ReceiptPaymentShare = typeof receiptPaymentShares.$inferSelect;
+export type NewReceiptPaymentShare = typeof receiptPaymentShares.$inferInsert;
+
 export type ReceiptItem = typeof receiptItems.$inferSelect;
 export type NewReceiptItem = typeof receiptItems.$inferInsert;
 
 export type ItemClaim = typeof itemClaims.$inferSelect;
 export type NewItemClaim = typeof itemClaims.$inferInsert;
+
+export type ItemClaimEvent = typeof itemClaimEvents.$inferSelect;
+export type NewItemClaimEvent = typeof itemClaimEvents.$inferInsert;
 
 export type Settlement = typeof settlements.$inferSelect;
 export type NewSettlement = typeof settlements.$inferInsert;

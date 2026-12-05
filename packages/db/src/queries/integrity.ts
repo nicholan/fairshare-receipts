@@ -1,6 +1,6 @@
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
-import { tripMembers } from "../schema";
+import { settlements, tripMembers } from "../schema";
 import { chunkValues } from "./batching";
 import type { Database } from "./identity";
 import { getReceiptItem } from "./receipts";
@@ -179,4 +179,21 @@ export async function checkSettlementIntegrity(
 	}
 
 	return { ok: true, tripId: input.tripId };
+}
+
+/**
+ * Reports whether a trip has any recorded settlement. ADR-0012 uses this as a
+ * freeze guard: once a settlement exists, claim and payment-share mutations are
+ * rejected until a separate settlement lifecycle can preserve that history.
+ */
+export async function hasTripSettlements(
+	db: Database,
+	tripId: string,
+): Promise<boolean> {
+	const [row] = await db
+		.select({ id: settlements.id })
+		.from(settlements)
+		.where(eq(settlements.tripId, tripId))
+		.limit(1);
+	return row !== undefined;
 }

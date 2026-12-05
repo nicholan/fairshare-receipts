@@ -1,4 +1,6 @@
 import {
+	tripClaimModerationResponseSchema,
+	tripClaimModerationUpdateInputSchema,
 	tripCreateInputSchema,
 	tripDetailSchema,
 	tripGetInputSchema,
@@ -88,6 +90,26 @@ export const tripRouter = router({
 				throw new TRPCError({
 					code: "FORBIDDEN",
 					message: "Only the trip host can rotate the join code",
+				});
+			}
+			throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
+		}),
+
+	updateClaimModeration: protectedProcedure
+		.input(tripClaimModerationUpdateInputSchema)
+		.output(tripClaimModerationResponseSchema)
+		.mutation(async ({ ctx, input }) => {
+			const result = await ctx.services.trips.updateClaimModeration(
+				input,
+				ctx.caller,
+			);
+			if (result.ok) {
+				return result.setting;
+			}
+			if (result.reason === "forbidden") {
+				throw new TRPCError({
+					code: "FORBIDDEN",
+					message: "Only the trip host can change claim moderation",
 				});
 			}
 			throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });

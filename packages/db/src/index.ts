@@ -1,3 +1,4 @@
+export * from "./queries/claims";
 export * from "./queries/errors";
 export * from "./queries/identity";
 export * from "./queries/integrity";

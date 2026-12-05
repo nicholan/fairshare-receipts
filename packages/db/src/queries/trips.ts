@@ -213,6 +213,22 @@ export async function updateTripJoinCode(
 	return rows.length > 0;
 }
 
+/** Host-only claim moderation policy update (ADR-0012). */
+export async function updateTripClaimModerationMode(
+	db: Database,
+	input: {
+		readonly tripId: string;
+		readonly mode: Trip["claimModerationMode"];
+	},
+): Promise<Trip | null> {
+	const [trip] = await db
+		.update(trips)
+		.set({ claimModerationMode: input.mode })
+		.where(eq(trips.id, input.tripId))
+		.returning();
+	return trip ?? null;
+}
+
 /**
  * Lists every membership row for a trip, including removed members. Financial
  * history and balance mapping must not silently drop a removed participant;
@@ -228,6 +244,21 @@ export async function listTripMembers(
 		.from(tripMembers)
 		.where(eq(tripMembers.tripId, tripId))
 		.orderBy(asc(tripMembers.joinedAt), asc(tripMembers.id));
+}
+
+/**
+ * Lists active member ids for authorization checks that must not include a
+ * removed member (for example adding a payment share or a moderator target).
+ */
+export async function listActiveTripMemberIds(
+	db: Database,
+	tripId: string,
+): Promise<string[]> {
+	const rows = await db
+		.select({ id: tripMembers.id })
+		.from(tripMembers)
+		.where(and(eq(tripMembers.tripId, tripId), isNull(tripMembers.removedAt)));
+	return rows.map((row) => row.id);
 }
 
 /**
