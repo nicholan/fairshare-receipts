@@ -17,6 +17,7 @@ An Architecture Decision Record (ADR) captures a decision that should remain und
 | [ADR-0009](0009-trpc-contract-package.md)               | tRPC domain transport through a pure contract package with a type-only client surface                | Accepted                                  |
 | [ADR-0010](0010-trip-creation-host-and-placeholders.md) | Trip creation derives the host from the session; invite placeholders are deferred                    | Accepted                                  |
 | [ADR-0011](0011-join-code-policy.md)                    | Join codes expire in 30 days, are host-only, rotatable, rate-limited, and reactivate removed members | Accepted                                  |
+| [ADR-0012](0012-payer-shares-and-claim-moderation.md)   | Payment shares (one or more payers), self-service item claims, host/creator moderation setting       | Proposed                                  |
 
 ## Conventions
 

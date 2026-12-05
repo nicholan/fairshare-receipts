@@ -31,7 +31,7 @@ Inspect the relevant `package.json` script when a command's effects are unclear.
 ## Context Loading
 
 - Read this file in full before changing code; it is the only instruction file that applies to every task, and `apps/mobile/AGENTS.md` applies when touching the mobile app. Do not preload the rest of `docs/`.
-- Read the code, schemas, migrations, and tests you are about to change. Load reference material only for the area involved: `docs/architecture.md` sections and the matching ADRs (money and splitting → ADR-0001/0002/0003/0006, debts → ADR-0004, extraction → ADR-0005, transport/package boundaries → ADR-0009, trip creation/placeholders → ADR-0010, join policy → ADR-0011, persistence → architecture §7). Read more broadly for cross-cutting changes to money representation, the extraction contract, the persistence schema, or auth.
+- Read the code, schemas, migrations, and tests you are about to change. Load reference material only for the area involved: `docs/architecture.md` sections and the matching ADRs (money and splitting → ADR-0001/0002/0003/0006, debts → ADR-0004, extraction → ADR-0005, transport/package boundaries → ADR-0009, trip creation/placeholders → ADR-0010, join policy → ADR-0011, payment shares/claims/moderation → ADR-0012, persistence → architecture §7). Read more broadly for cross-cutting changes to money representation, the extraction contract, the persistence schema, or auth.
 - Load `.agent/HANDOFF.md` when starting or resuming a session, not before every edit; it is session state, not a rulebook.
 
 ## Engineering Invariants

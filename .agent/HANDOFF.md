@@ -7,9 +7,10 @@ place, and the trip shell now includes join-by-code. This session implemented
 the join-code policy, host-only code display/rotation, redemption with
 reactivation, rate limiting, and the mobile join/invite flows.
 
-The next development step is the receipt payer-attribution decision and the
-receipt/claim/balance path. Do not add balance endpoints or infer `paidCents`
-before that decision.
+The next development step is receipt payment shares, self-service item claims,
+and moderation. ADR-0012 is **Proposed** and must be reviewed/accepted before
+any schema, API, or UI code. Do not add balance endpoints or infer `paidCents`
+before the policy is accepted.
 
 ## Status
 
@@ -48,8 +49,14 @@ before that decision.
     trip listing, guest→Google account merge, sign-out cache clearing,
     re-login, host member/invite/expiry/share/new-code UI, and a second browser
     joining by code with the host shown correctly.
+  - **Payer/claims plan (ADR-0012, Proposed).** Recorded the proposed payment
+    share model (1..N rows, no single/multi receipt type), self-service claim and
+    unclaim for one's own items, host moderation, and optional receipt-creator
+    moderation controlled by a host-only trip setting. No code or migration was
+    added; the open questions remain part of the ADR.
 - In progress:
-  - None in code. The docs/handoff commit is being finalized.
+  - ADR-0012 is proposed for review; no payer/claim/moderation code or migration
+    has been written.
 - Prior work still in place:
   - Auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS verification,
     local hashed sessions, guest upgrade/merge, CORS, D1 rate limits, hourly
@@ -104,6 +111,7 @@ before that decision.
 ## Files
 
 - `docs/decisions/0011-join-code-policy.md` — join policy and trade-offs.
+- `docs/decisions/0012-payer-shares-and-claim-moderation.md` — Proposed payment-share, self-service claim, and moderation policy.
 - `packages/shared/src/schemas/common.ts` — `JOIN_CODE_REGEX`, alphabet comment.
 - `packages/shared/src/schemas/trip.ts` — normalized join input and host code
   response schema.
@@ -135,15 +143,16 @@ before that decision.
 - Branch `main`; `origin/main` is at `cb0995f`.
 - Existing commits: `178e55d` (trip tRPC slice), `cb0995f` (trip docs).
 - This session's feature commit: `b2f4e87` — `feat: add join-code redemption and host invite flow`.
-- The final docs/handoff commit contains ADR-0011, architecture, AGENTS, READMEs,
-  this manual-smoke update, and this handoff. The working tree is clean after
-  that commit; local `main` is four commits ahead of `origin/main`.
+- The final docs/handoff commit contains ADR-0011/ADR-0012, architecture, AGENTS,
+  READMEs, the manual-smoke update, the email-invitation future feature, and
+  this handoff. The working tree is clean after that commit; local `main` is
+  five commits ahead of `origin/main`.
 - No remote push, production migration, or deployment was performed.
 - `.dsh/` remains ignored. `.expo/` is generated and ignored.
 
 ## Verification
 
-- `bun run lint` — passed, 178 files checked (Biome).
+- `bun run lint` — passed, 179 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
 - `bun run test` — passed 259 tests:
   - 103 `bun:test` cases in `packages/shared` (6 files)
@@ -153,6 +162,8 @@ before that decision.
 - `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed; the export includes `/trip/join`, `/trip/new`, and `/trip/[tripId]`.
 - `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
 - `git diff --check` — passed before the commit.
+- This ADR update is docs-only; `bun run lint` passed (178 files). No code changed,
+  so the latest full typecheck/test/export results above remain the reference.
 - Manual web smoke test (2026-12-05) — passed:
   - anonymous trip creation and Trips listing;
   - guest→Google account merge, sign-out clearing the query list, re-login
@@ -178,9 +189,15 @@ before that decision.
 - **Legacy null expiry.** Trips created before this session have
   `joinCodeExpiresAt = null` and cannot be joined. Their host sees the code with
   an "expired/rotate" message and can rotate it.
-- **No payer/receipt/claim/balance path.** Receipt entry/review, item claims,
-  settlement writes, and balances are not built. The integrity checks are
+- **No payer/receipt/claim/balance path.** Receipt entry/review, payment shares,
+  item claims, settlement writes, and balances are not built. ADR-0012 proposes
+  the payment/claim model but is not accepted; the integrity checks remain
   read-only.
+- **ADR-0012 open questions.** Who may edit payment shares; receipt confirmation
+  order; unclaimed-item handling; moderation audit/hard vs soft delete; receipt
+  total changes after payment shares; creator edit authority; multiple hosts;
+  removed/merged creator fallback; and settlement interaction. Resolve these
+  before implementation.
 - **Native/device and remaining auth flows are unverified.** The web smoke test
   covered guest, Google OAuth/merge, cookie sessions, sign-out/re-login, host
   invite, and cross-browser join. Native SecureStore/bearer, native browser
@@ -203,16 +220,21 @@ before that decision.
 
 ## Next Steps
 
-1. Record the receipt payer-attribution ADR, then add receipt entry/review and
-   item claims with server-side confirmation and member-policy checks.
-2. Add settlement writes and balance endpoints on top of the existing
-   `checkItemClaimIntegrity` / `checkSettlementIntegrity` checks and
-   principal-keyed mapping.
-3. Implement OCR → parser → quality gate → vision-LLM escalation and the
+1. Review and accept or revise ADR-0012; resolve the open questions (payment
+   editing, confirmation order, unclaimed items, audit, total changes, creator
+   authority, multiple hosts, removed/merged creator, settlement interaction).
+2. Implement the accepted payment-share and self-service claim model:
+   migration, shared contracts, queries, tRPC procedures, API authorization,
+   trip moderation setting, receipt creator field, and tests. Keep balances out
+   until the payer model is stable.
+3. Add settlement writes and balance endpoints on top of
+   `checkItemClaimIntegrity` / `checkSettlementIntegrity` and principal-keyed
+   mapping.
+4. Implement OCR → parser → quality gate → vision-LLM escalation and the
    labeled-corpus evaluation harness.
-4. Add account deletion, guest/account lifecycle cleanup, and guest-merge
+5. Add account deletion, guest/account lifecycle cleanup, and guest-merge
    conflict-resolution UX, including same-item duplicate claims.
-5. After explicit authorization: configure remote D1/R2, replace the
+6. After explicit authorization: configure remote D1/R2, replace the
    `database_id` placeholder, apply migrations remotely, set
    `RATE_LIMIT_PEPPER`, and deploy.
 
@@ -236,7 +258,10 @@ capabilities: use `trip.getJoinCode`/`trip.rotateJoinCode` as host only, and
 `trip.join` for redemption. Do not expose the code in trip DTOs or to non-hosts,
 and do not distinguish invalid/expired/locked codes. Join limits are 20/IP and
 100/code per 10 minutes. Removed members reactivate; merged guest history is not
-rewritten. There is no payer attribution, receipt flow, claim/settlement write,
+rewritten. ADR-0012 is Proposed for payment shares (1..N), self-service own-item claims,
+host moderation, and optional receipt-creator moderation via a host-only trip
+setting; read it and resolve its open questions before writing schema/API/UI
+code. There is no payer attribution, receipt flow, claim/settlement write,
 balance endpoint, or conflict-resolution UI yet. The merge-aware query layer is
 implemented: use `listTripMemberPrincipals` + `toPrincipalContributions` for
 balances, and call `checkItemClaimIntegrity` / `checkSettlementIntegrity`

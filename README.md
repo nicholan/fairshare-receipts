@@ -142,7 +142,7 @@ Deployment is not set up: `apps/api/wrangler.jsonc` still contains a placeholder
 ## Next up
 
 1. Complete the remaining Phase 0 items: add the native mobile redirect URLs and re-enable CAPTCHA in Supabase (see [docs/auth-setup.md](docs/auth-setup.md)). Web guest, Google OAuth, merge, and join are verified; native browser-return, magic-link retry, CAPTCHA, and device smoke tests remain.
-2. Design receipt payer attribution (ADR) before balance endpoints; then add receipt entry/review and item claims with server-side confirmation and member-policy checks.
+2. Review and accept proposed [ADR-0012](docs/decisions/0012-payer-shares-and-claim-moderation.md) (payment shares, self-service claims, host/creator moderation), resolve its open questions, then implement receipt entry/review and item claims before balance endpoints.
 3. Add settlement writes and balance endpoints on top of the existing integrity checks and principal-keyed mapping.
 4. Implement OCR → parser → quality gate → vision-LLM escalation with a labeled receipt corpus and an evaluation harness.
 5. Add account deletion, guest/account lifecycle cleanup, and guest-merge conflict-resolution UX, including same-item duplicate claims.
