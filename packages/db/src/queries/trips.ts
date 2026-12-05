@@ -1,7 +1,8 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 
 import type { Trip, TripMember } from "../schema";
-import { tripMembers, trips } from "../schema";
+import { principalMerges, tripMembers, trips } from "../schema";
+import { chunkValues } from "./batching";
 import type { Database } from "./identity";
 
 export interface TripAccess {
@@ -19,6 +20,21 @@ export interface TripMemberPrincipal {
 	readonly tripId: string;
 	readonly memberId: string;
 	readonly principalId: string;
+}
+
+interface TripMemberPrincipalRow {
+	readonly tripId: string;
+	readonly memberId: string;
+	readonly principalId: string | null;
+	readonly mergedIntoMemberId: string | null;
+}
+
+function compareIds(left: string, right: string): number {
+	return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function uniqueSortedIds(ids: readonly string[]): string[] {
+	return [...new Set(ids)].sort();
 }
 
 /**
@@ -74,60 +90,217 @@ export async function listTripMembers(
 }
 
 /**
- * Lists every trip in which a principal has a membership, including removed
- * memberships so cross-trip balance history stays complete. Authorization must
+ * Lists one membership per trip in which a principal participated, including
+ * removed memberships and memberships held by guest principals that were merged
+ * into this account. When the account and a merged guest both have a row in the
+ * same trip (an unresolved merge conflict), the account's own membership wins.
+ *
+ * Removed guest rows are never rewritten by the merge, so following
+ * `principal_merges` here is what keeps that history visible. The returned
+ * membership can therefore still carry a guest principal id; use
+ * `listTripMemberPrincipals` when a balance key is needed. Authorization must
  * use `findTripAccess`, which excludes removed rows.
  */
 export async function listTripsForPrincipal(
 	db: Database,
 	principalId: string,
 ): Promise<PrincipalTripMembership[]> {
-	return db
-		.select({ trip: trips, member: tripMembers })
-		.from(tripMembers)
-		.innerJoin(trips, eq(trips.id, tripMembers.tripId))
-		.where(eq(tripMembers.principalId, principalId))
-		.orderBy(asc(trips.createdAt), asc(trips.id), asc(tripMembers.id));
+	const mergedGuests = await db
+		.select({ guestPrincipalId: principalMerges.guestPrincipalId })
+		.from(principalMerges)
+		.where(eq(principalMerges.accountPrincipalId, principalId));
+
+	const principalIds = uniqueSortedIds([
+		principalId,
+		...mergedGuests.map((row) => row.guestPrincipalId),
+	]);
+
+	const memberships: PrincipalTripMembership[] = [];
+	for (const principalChunk of chunkValues(principalIds)) {
+		const rows = await db
+			.select({ trip: trips, member: tripMembers })
+			.from(tripMembers)
+			.innerJoin(trips, eq(trips.id, tripMembers.tripId))
+			.where(inArray(tripMembers.principalId, principalChunk));
+		memberships.push(...rows);
+	}
+
+	const preferredByTrip = new Map<string, PrincipalTripMembership>();
+	for (const membership of memberships) {
+		const current = preferredByTrip.get(membership.trip.id);
+		if (
+			current === undefined ||
+			isPreferredMembership(membership, current, principalId)
+		) {
+			preferredByTrip.set(membership.trip.id, membership);
+		}
+	}
+
+	return [...preferredByTrip.values()].sort(compareMemberships);
 }
 
 /**
- * Resolves per-trip member ids to stable principal ids for the requested trips.
+ * Prefers the requested account's own row over a merged guest row. This matters
+ * when an account was removed from a trip and an unresolved guest membership
+ * still exists: showing the account row keeps the trip list consistent with
+ * authorization, while the guest row remains available through `listTripMembers`.
+ */
+function isPreferredMembership(
+	candidate: PrincipalTripMembership,
+	current: PrincipalTripMembership,
+	principalId: string,
+): boolean {
+	const candidateIsAccount = candidate.member.principalId === principalId;
+	const currentIsAccount = current.member.principalId === principalId;
+	if (candidateIsAccount !== currentIsAccount) {
+		return candidateIsAccount;
+	}
+
+	const candidateIsActive = candidate.member.removedAt === null;
+	const currentIsActive = current.member.removedAt === null;
+	if (candidateIsActive !== currentIsActive) {
+		return candidateIsActive;
+	}
+
+	const joinedDelta =
+		candidate.member.joinedAt.getTime() - current.member.joinedAt.getTime();
+	if (joinedDelta !== 0) {
+		return joinedDelta < 0;
+	}
+
+	return compareIds(candidate.member.id, current.member.id) < 0;
+}
+
+function compareMemberships(
+	left: PrincipalTripMembership,
+	right: PrincipalTripMembership,
+): number {
+	return (
+		left.trip.createdAt.getTime() - right.trip.createdAt.getTime() ||
+		compareIds(left.trip.id, right.trip.id) ||
+		compareIds(left.member.id, right.member.id)
+	);
+}
+
+/**
+ * Resolves membership rows to the principal that owns them for balance
+ * purposes. A guest principal merged into an account resolves to the account;
+ * an unresolved conflict row marked with `merged_into_member_id` resolves to
+ * the target member's principal. Removed memberships are included so financial
+ * history is not dropped.
  *
- * A null `principal_id` is a pre-migration invariant violation; fail closed
- * instead of silently omitting a participant from a balance.
+ * A null `principal_id` is a pre-migration invariant violation, and multiple
+ * merge targets or an inconsistent conflict target are data corruption. All
+ * three fail closed instead of silently omitting or double-keying a participant.
  *
- * @throws Error when a membership row has no principal id.
+ * @throws Error when a membership cannot be resolved to exactly one principal.
  */
 export async function listTripMemberPrincipals(
 	db: Database,
 	tripIds: readonly string[],
 ): Promise<TripMemberPrincipal[]> {
-	if (tripIds.length === 0) {
+	const uniqueTripIds = uniqueSortedIds(tripIds);
+	if (uniqueTripIds.length === 0) {
 		return [];
 	}
 
-	const rows = await db
-		.select({
-			tripId: tripMembers.tripId,
-			memberId: tripMembers.id,
-			principalId: tripMembers.principalId,
-		})
-		.from(tripMembers)
-		.where(inArray(tripMembers.tripId, [...tripIds]))
-		.orderBy(
-			asc(tripMembers.tripId),
-			asc(tripMembers.joinedAt),
-			asc(tripMembers.id),
-		);
+	// Chunks are sorted, and every row for one trip is in one chunk, so the
+	// concatenated order remains tripId/joinedAt/id even though it spans queries.
+	const rows: TripMemberPrincipalRow[] = [];
+	for (const tripChunk of chunkValues(uniqueTripIds)) {
+		const chunkRows = await db
+			.select({
+				tripId: tripMembers.tripId,
+				memberId: tripMembers.id,
+				principalId: tripMembers.principalId,
+				mergedIntoMemberId: tripMembers.mergedIntoMemberId,
+			})
+			.from(tripMembers)
+			.where(inArray(tripMembers.tripId, tripChunk))
+			.orderBy(
+				asc(tripMembers.tripId),
+				asc(tripMembers.joinedAt),
+				asc(tripMembers.id),
+			);
+		rows.push(...chunkRows);
+	}
+
+	const rowsById = new Map(rows.map((row) => [row.memberId, row]));
+	const principalIds = rows
+		.map((row) => row.principalId)
+		.filter((principalId): principalId is string => principalId !== null);
+	const mergedPrincipalByGuest = await loadPrincipalMergeMap(db, principalIds);
 
 	return rows.map((row) => {
 		if (row.principalId === null) {
 			throw new Error(`Trip member ${row.memberId} has no principal id`);
 		}
+
+		const mergedPrincipal = mergedPrincipalByGuest.get(row.principalId);
+		let effectivePrincipalId = mergedPrincipal ?? row.principalId;
+
+		if (row.mergedIntoMemberId !== null) {
+			const target = rowsById.get(row.mergedIntoMemberId);
+			if (target === undefined) {
+				throw new Error(
+					`Trip member ${row.memberId} merges into unknown member ${row.mergedIntoMemberId}`,
+				);
+			}
+			if (target.principalId === null) {
+				throw new Error(`Trip member ${target.memberId} has no principal id`);
+			}
+
+			const targetPrincipalId =
+				mergedPrincipalByGuest.get(target.principalId) ?? target.principalId;
+			if (
+				mergedPrincipal !== undefined &&
+				mergedPrincipal !== targetPrincipalId
+			) {
+				throw new Error(
+					`Trip member ${row.memberId} has inconsistent merge targets`,
+				);
+			}
+			effectivePrincipalId = targetPrincipalId;
+		}
+
 		return {
 			tripId: row.tripId,
 			memberId: row.memberId,
-			principalId: row.principalId,
+			principalId: effectivePrincipalId,
 		};
 	});
+}
+
+/**
+ * Builds the guest → account redirect used by balances. A guest principal with
+ * more than one merge target cannot be resolved deterministically, so fail
+ * closed rather than pick an arbitrary account.
+ */
+async function loadPrincipalMergeMap(
+	db: Database,
+	principalIds: readonly string[],
+): Promise<Map<string, string>> {
+	const mergedByGuest = new Map<string, string>();
+
+	for (const principalChunk of chunkValues(uniqueSortedIds(principalIds))) {
+		const rows = await db
+			.select({
+				guestPrincipalId: principalMerges.guestPrincipalId,
+				accountPrincipalId: principalMerges.accountPrincipalId,
+			})
+			.from(principalMerges)
+			.where(inArray(principalMerges.guestPrincipalId, principalChunk));
+
+		for (const row of rows) {
+			const existing = mergedByGuest.get(row.guestPrincipalId);
+			if (existing !== undefined && existing !== row.accountPrincipalId) {
+				throw new Error(
+					`Principal ${row.guestPrincipalId} has multiple merge targets`,
+				);
+			}
+			mergedByGuest.set(row.guestPrincipalId, row.accountPrincipalId);
+		}
+	}
+
+	return mergedByGuest;
 }

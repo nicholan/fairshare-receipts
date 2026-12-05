@@ -3,6 +3,7 @@ import * as schema from "@fairshare/db";
 import {
 	checkItemClaimIntegrity,
 	checkSettlementIntegrity,
+	createAccountPrincipal,
 	createGuestPrincipal,
 	type Database,
 	getReceipt,
@@ -12,6 +13,8 @@ import {
 	listTripMemberPrincipals,
 	listTripMembers,
 	listTripsForPrincipal,
+	mergeGuestIntoAccount,
+	principalMerges,
 	receiptItems,
 	receipts,
 	tripMembers,
@@ -71,13 +74,18 @@ async function addMember(
 	return id;
 }
 
-async function createReceipt(db: Database, tripId: string): Promise<string> {
+async function createReceipt(
+	db: Database,
+	tripId: string,
+	confirmed = true,
+): Promise<string> {
 	const id = testId("receipt");
 	await db.insert(receipts).values({
 		id,
 		tripId,
 		merchant: "Test merchant",
 		totalCents: 2500,
+		confirmedAt: confirmed ? now : null,
 		createdAt: now,
 		updatedAt: now,
 	});
@@ -227,6 +235,165 @@ describe("principal mapping reads", () => {
 		const memberships = await listTripsForPrincipal(db, principal.id);
 		expect(memberships).toHaveLength(1);
 		expect(memberships[0]?.member.removedAt).toEqual(now);
+	});
+
+	it("resolves a merged guest's removed and conflicting memberships to the account", async () => {
+		const db = makeDb();
+		const guest = await createGuestPrincipal(db, { id: testId("prn"), now });
+		const account = await createAccountPrincipal(db, {
+			id: testId("prn"),
+			now,
+		});
+		const activeTripId = await createTrip(db, "Active trip");
+		const removedTripId = await createTrip(db, "Removed trip");
+		const conflictTripId = await createTrip(db, "Conflict trip");
+		const guestActiveMemberId = await addMember(db, {
+			tripId: activeTripId,
+			principalId: guest.id,
+			displayName: "Guest",
+		});
+		const guestRemovedMemberId = await addMember(db, {
+			tripId: removedTripId,
+			principalId: guest.id,
+			displayName: "Guest",
+			removed: true,
+		});
+		const guestConflictMemberId = await addMember(db, {
+			tripId: conflictTripId,
+			principalId: guest.id,
+			displayName: "Guest",
+		});
+		const accountConflictMemberId = await addMember(db, {
+			tripId: conflictTripId,
+			principalId: account.id,
+			displayName: "Account",
+		});
+
+		const merge = await mergeGuestIntoAccount(db, {
+			guestPrincipalId: guest.id,
+			accountPrincipalId: account.id,
+			now,
+		});
+		expect(merge.movedMemberIds).toEqual([guestActiveMemberId]);
+		expect(merge.conflictMemberIds).toEqual([guestConflictMemberId]);
+
+		// The merge intentionally leaves removed and conflicting rows on the
+		// guest principal; the query layer must resolve them for balances.
+		const removedRows = await listTripMembers(db, removedTripId);
+		expect(
+			removedRows.find((row) => row.id === guestRemovedMemberId)?.principalId,
+		).toBe(guest.id);
+		const conflictRows = await listTripMembers(db, conflictTripId);
+		expect(
+			conflictRows.find((row) => row.id === guestConflictMemberId)?.principalId,
+		).toBe(guest.id);
+
+		const links = await listTripMemberPrincipals(db, [
+			activeTripId,
+			removedTripId,
+			conflictTripId,
+		]);
+		const byMember = new Map(links.map((link) => [link.memberId, link]));
+		expect(byMember.get(guestActiveMemberId)?.principalId).toBe(account.id);
+		expect(byMember.get(guestRemovedMemberId)?.principalId).toBe(account.id);
+		expect(byMember.get(guestConflictMemberId)?.principalId).toBe(account.id);
+		expect(byMember.get(accountConflictMemberId)?.principalId).toBe(account.id);
+
+		const contributions = toPrincipalContributions(links, [
+			{
+				memberId: guestActiveMemberId,
+				paidCents: toCents(300),
+				owedCents: toCents(100),
+			},
+			{
+				memberId: guestRemovedMemberId,
+				paidCents: toCents(500),
+				owedCents: toCents(200),
+			},
+			{
+				memberId: guestConflictMemberId,
+				paidCents: toCents(200),
+				owedCents: toCents(400),
+			},
+		]);
+		expect(contributions).toEqual([
+			{ participantId: account.id, paidCents: 1000, owedCents: 700 },
+		]);
+
+		const memberships = await listTripsForPrincipal(db, account.id);
+		expect(memberships.map((row) => row.trip.id).sort()).toEqual(
+			[activeTripId, removedTripId, conflictTripId].sort(),
+		);
+		expect(
+			memberships.find((row) => row.trip.id === conflictTripId)?.member.id,
+		).toBe(accountConflictMemberId);
+	});
+
+	it("fails closed when a guest has multiple merge targets", async () => {
+		const db = makeDb();
+		const guest = await createGuestPrincipal(db, { id: testId("prn"), now });
+		const accountA = await createAccountPrincipal(db, {
+			id: testId("prn"),
+			now,
+		});
+		const accountB = await createAccountPrincipal(db, {
+			id: testId("prn"),
+			now,
+		});
+		const tripId = await createTrip(db, "Ambiguous merge trip");
+		await addMember(db, {
+			tripId,
+			principalId: guest.id,
+			displayName: "Guest",
+		});
+
+		await db.insert(principalMerges).values([
+			{
+				guestPrincipalId: guest.id,
+				accountPrincipalId: accountA.id,
+				createdAt: now,
+			},
+			{
+				guestPrincipalId: guest.id,
+				accountPrincipalId: accountB.id,
+				createdAt: now,
+			},
+		]);
+
+		await expect(listTripMemberPrincipals(db, [tripId])).rejects.toThrow(
+			"multiple merge targets",
+		);
+	});
+
+	it("chunks more trip ids than D1 can bind in one query", async () => {
+		const db = makeDb();
+		const principal = await createGuestPrincipal(db, {
+			id: testId("prn"),
+			now,
+		});
+		const tripA = await createTrip(db, "Chunk trip A");
+		const tripB = await createTrip(db, "Chunk trip B");
+		await addMember(db, {
+			tripId: tripA,
+			principalId: principal.id,
+			displayName: "A",
+		});
+		await addMember(db, {
+			tripId: tripB,
+			principalId: principal.id,
+			displayName: "B",
+		});
+
+		const tripIds = [
+			tripA,
+			tripB,
+			...Array.from({ length: 118 }, () => testId("missing_trip")),
+		];
+		const links = await listTripMemberPrincipals(db, tripIds);
+		expect(links).toHaveLength(2);
+		expect(new Set(links.map((link) => link.tripId))).toEqual(
+			new Set([tripA, tripB]),
+		);
 	});
 
 	it("fails closed when a membership has no principal id", async () => {
@@ -386,6 +553,53 @@ describe("item claim integrity", () => {
 		expect(
 			await checkItemClaimIntegrity(db, { itemId, memberIds: [] }),
 		).toEqual({ ok: true, itemId, tripId, memberIds: [] });
+	});
+
+	it("rejects claims on an unconfirmed receipt", async () => {
+		const db = makeDb();
+		const principal = await createGuestPrincipal(db, {
+			id: testId("prn"),
+			now,
+		});
+		const tripId = await createTrip(db, "Claim trip");
+		const memberId = await addMember(db, {
+			tripId,
+			principalId: principal.id,
+			displayName: "Claimant",
+		});
+		const receiptId = await createReceipt(db, tripId, false);
+		const itemId = await createReceiptItem(db, receiptId, "Coffee");
+
+		expect(
+			await checkItemClaimIntegrity(db, {
+				itemId,
+				memberIds: [memberId],
+			}),
+		).toEqual({ ok: false, reason: "receipt_not_confirmed" });
+	});
+
+	it("checks a claim set larger than D1's bound-parameter limit", async () => {
+		const db = makeDb();
+		const tripId = await createTrip(db, "Large claim trip");
+		const receiptId = await createReceipt(db, tripId);
+		const itemId = await createReceiptItem(db, receiptId, "Large item");
+		const memberIds: string[] = [];
+		for (let index = 0; index < 101; index += 1) {
+			memberIds.push(
+				await addMember(db, {
+					tripId,
+					principalId: null,
+					displayName: `Member ${index}`,
+				}),
+			);
+		}
+
+		expect(await checkItemClaimIntegrity(db, { itemId, memberIds })).toEqual({
+			ok: true,
+			itemId,
+			tripId,
+			memberIds,
+		});
 	});
 
 	it("rejects a claim whose member belongs to another trip", async () => {
