@@ -25,8 +25,9 @@ The product direction is:
   but split payments should not require a different receipt model.
 
 The open questions in the proposal are resolved below. This ADR is accepted as
-the policy for the server-first payment-share and claim slice; balance
-endpoints, receipt entry/review, OCR, and settlement writes remain out of
+the policy for the server-first payment-share, claim, moderation, and receipt
+create/get/confirm slice. The mobile receipt/claim UI, balance endpoints, OCR,
+a receipt update/correction endpoint, and settlement writes remain out of
 scope.
 
 ## Decision
@@ -143,37 +144,66 @@ scope.
   future edit flow must revalidate payment shares against the total before the
   receipt becomes financially usable again.
 - Payment shares are validated against `receipts.total_cents`. The receipt
-  review/confirmation flow must separately decide how to enforce
-  `items + extras = total`, because `splitReceipt` allocates the computed
-  amount. This slice does not implement confirmation, so that reconciliation
-  gate remains part of the next slice.
+  review/confirmation flow enforces `items + extras = total` at confirmation,
+  because `splitReceipt` allocates the computed amount. Drafts may not
+  reconcile so the review UI can show the discrepancy, but they cannot be
+  confirmed until the amounts are corrected.
 - Once any settlement exists for a trip, all claim mutations (self-service and
   moderation) and payment-share replacements are rejected with a conflict.
-  Settlement void/reopen and post-settlement correction are a separate
-  lifecycle decision.
-- No balance endpoints, OCR, receipt creation, or settlement writes are added
-  by this ADR.
+  Receipt confirmation also rejects a trip with a settlement. Settlement
+  void/reopen and post-settlement correction are a separate lifecycle decision.
+- No balance endpoints, OCR, receipt update/correction, or settlement writes are
+  added by this ADR.
+
+### Receipt creation and confirmation (implemented 2026-12-05)
+
+- `receipt.create` is open to any active trip member. It persists a draft with
+  `createdByMemberId` set to the caller's active membership, the items,
+  merchant/purchased date, extras, and a positive total. A draft may not
+  reconcile (items + extras ≠ total) so the review view can show the
+  discrepancy; a draft whose computed total is negative is rejected.
+- `receipt.get` is available to any active trip member and returns the
+  server-authoritative detail: items, active claims, payment shares, computed
+  reconciliation, confirmation state, and the viewer's `canEdit` /
+  `canModerateClaims` capabilities. It omits `imageKey` and principal ids.
+- `receipt.confirm` is restricted to the host or receipt creator. It requires an
+  unconfirmed receipt, a settlement-free trip, at least one item, a positive
+  total, `items + extras = total`, and payment shares summing exactly to
+  `receipts.total_cents`.
+- Confirmation is one conditional `UPDATE` that checks every invariant and sets
+  `confirmed_at` in the same statement. D1 has no interactive transaction, so a
+  read-then-write would be racy; with the single statement a concurrent edit or
+  settlement affects zero rows instead of confirming inconsistent financial
+  data. Confirming an already confirmed receipt is idempotent for an authorized
+  caller.
+- Confirmed receipts are locked: payment-share replacement returns a conflict
+  and the detail advertises `canEdit = false`. A receipt update/correction
+  endpoint is not part of this slice; draft correction is the next server step.
+- Confirmation does not create claims, assign unclaimed money, or write
+  balances.
 
 ## Consequences
 
 - Migration `0004` adds two tables, `receipts.created_by_member_id`,
   `trips.claim_moderation_mode`, and the claim-event table. The schema now has
   fourteen tables.
-- The API adds trip moderation-setting, receipt payment-share, self-claim, and
-  moderation procedures. They are server-first; the mobile receipt/claim UI is
-  not part of this slice.
+- The API adds trip moderation-setting, receipt create/get/confirm,
+  payment-share, self-claim, and moderation procedures. They are server-first;
+  the mobile receipt/claim UI and a receipt update/correction endpoint are not
+  part of this slice.
 - The claim contract becomes per-caller. That is a security improvement over
   full-set replacement, not only a UX change.
 - The single-payer UI can remain simple: select one member, auto-fill the
   total, and hide the amount field. “Split payment” exposes multiple shares
   later.
-- Tests must cover self-claim, cross-member denial, host moderation, creator
+- Tests must cover receipt creation, the positive-total and reconciliation
+  gates, the atomic confirmation condition, idempotent confirmation, the
+  settlement freeze, self-claim, cross-member denial, host moderation, creator
   moderation on and off, removed-member denial, merge-resolved creator
-  authority, the host-only fallback, the settlement guard, exact share sums,
-  and audit-event contents.
-- D1 has no interactive transactions. The service validates authorization and
-  domain state before writing, and uses `db.batch` for the state-plus-event and
-  share-replacement writes. The existing read-check-write caveat remains.
+  authority, the host-only fallback, exact share sums, and audit-event contents.
+- D1 has no interactive transactions. Receipt confirmation is a single
+  conditional `UPDATE`; claim transitions and share replacement use `db.batch`.
+  Other read-check-write paths keep the existing caveat.
 - Financial tests must cover payment-sum equality, multiple claimants,
   rounding via ADR-0002/0003, and future principal-keyed balance aggregation.
 

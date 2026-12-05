@@ -2,6 +2,8 @@ import {
 	addItemClaim,
 	addTripMember,
 	checkItemClaimIntegrity,
+	confirmReceiptIfConsistent,
+	createReceiptWithItems,
 	createTripWithHost,
 	type Database,
 	findTripAccess,
@@ -13,6 +15,8 @@ import {
 	hasTripSettlements,
 	isUniqueConstraintError,
 	listActiveTripMemberIds,
+	listReceiptItemClaims,
+	listReceiptItems,
 	listReceiptPaymentShares,
 	listTripMemberPrincipals,
 	listTripMembers,
@@ -32,8 +36,13 @@ import {
 	type ItemClaimModerateInput,
 	type ItemClaimSetInput,
 	paymentSharesSumToTotal,
+	type ReceiptCreateInput,
+	type ReceiptDetail,
+	type ReceiptGetInput,
 	type ReceiptPaymentSharesResponse,
 	type ReceiptPaymentSharesSetInput,
+	reconcileReceiptAmounts,
+	sumCents,
 	type TripClaimModerationUpdateInput,
 	type TripCreateInput,
 	type TripDetail,
@@ -212,6 +221,101 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			return false;
 		}
 		return isReceiptCreator(receipt, access.member.id, access.trip.id);
+	}
+
+	async function toReceiptDetail(
+		receipt: Receipt,
+		access: { readonly trip: Trip; readonly member: TripMember },
+	): Promise<ReceiptDetail> {
+		const items = await listReceiptItems(db, receipt.id);
+		const claims = await listReceiptItemClaims(db, receipt.id);
+		const shares = await listReceiptPaymentShares(db, receipt.id);
+		const totalCents = toCents(receipt.totalCents);
+		const reconciliation = reconcileReceiptAmounts({
+			items: items.map((item) => ({ totalCents: toCents(item.totalCents) })),
+			taxCents: toCents(receipt.taxCents),
+			tipCents: toCents(receipt.tipCents),
+			serviceChargeCents: toCents(receipt.serviceChargeCents),
+			discountCents: toCents(receipt.discountCents),
+			totalCents,
+		});
+		const paymentSharesTotalCents = sumCents(
+			shares.map((share) => toCents(share.amountCents)),
+		);
+
+		const isHost = access.member.isHost;
+		const isCreator = isHost
+			? false
+			: await isReceiptCreator(receipt, access.member.id, receipt.tripId);
+		const isConfirmed = receipt.confirmedAt !== null;
+		const canEdit = !isConfirmed && (isHost || isCreator);
+		const canModerateClaims =
+			isConfirmed &&
+			(isHost ||
+				(isCreator &&
+					access.trip.claimModerationMode === "host_and_receipt_creator"));
+
+		return {
+			id: receipt.id,
+			tripId: receipt.tripId,
+			currency: access.trip.currency,
+			merchant: receipt.merchant,
+			purchasedAt: receipt.purchasedAt,
+			createdByMemberId: receipt.createdByMemberId,
+			createdAt: receipt.createdAt.toISOString(),
+			updatedAt: receipt.updatedAt.toISOString(),
+			confirmedAt: receipt.confirmedAt?.toISOString() ?? null,
+			viewerMemberId: access.member.id,
+			canEdit,
+			canModerateClaims,
+			items: items.map((item) => ({
+				id: item.id,
+				description: item.description,
+				quantity: item.quantity,
+				unitPriceCents: toCents(item.unitPriceCents),
+				totalCents: toCents(item.totalCents),
+				sortOrder: item.sortOrder,
+			})),
+			claims: claims.map((claim) => ({
+				itemId: claim.itemId,
+				memberId: claim.memberId,
+				createdAt: claim.createdAt.toISOString(),
+			})),
+			paymentShares: shares.map((share) => ({
+				memberId: share.memberId,
+				amountCents: toCents(share.amountCents),
+			})),
+			taxCents: toCents(receipt.taxCents),
+			tipCents: toCents(receipt.tipCents),
+			serviceChargeCents: toCents(receipt.serviceChargeCents),
+			discountCents: toCents(receipt.discountCents),
+			totalCents,
+			itemsCents: reconciliation.itemsCents,
+			extrasCents: reconciliation.extrasCents,
+			computedTotalCents: reconciliation.computedTotalCents,
+			discrepancyCents: reconciliation.discrepancyCents,
+			reconciles: reconciliation.reconciles,
+			paymentSharesTotalCents,
+			paymentSharesReconcile: paymentSharesTotalCents === totalCents,
+		};
+	}
+
+	async function loadReceiptDetail(
+		receiptId: string,
+		caller: AuthPrincipal,
+	): Promise<ReceiptDetail | null> {
+		const receipt = await getReceipt(db, receiptId);
+		if (receipt === null) {
+			return null;
+		}
+		const access = await findTripAccess(db, {
+			tripId: receipt.tripId,
+			principalId: caller.id,
+		});
+		if (access === null) {
+			return null;
+		}
+		return toReceiptDetail(receipt, access);
 	}
 
 	const trips: TripService = {
@@ -490,6 +594,129 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 	};
 
 	const receipts: ReceiptService = {
+		async create(input: ReceiptCreateInput, caller: AuthPrincipal) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const reconciliation = reconcileReceiptAmounts(input);
+			if (reconciliation.computedTotalCents < 0) {
+				return { ok: false as const, reason: "invalid_amounts" as const };
+			}
+
+			const createdAt = now();
+			const receiptId = createId();
+			const items = input.items.map((item, index) => ({
+				id: createId(),
+				description: item.description,
+				quantity: item.quantity,
+				unitPriceCents: item.unitPriceCents,
+				totalCents: item.totalCents,
+				sortOrder: index,
+			}));
+
+			await createReceiptWithItems(db, {
+				id: receiptId,
+				tripId: access.trip.id,
+				createdByMemberId: access.member.id,
+				merchant:
+					input.merchant === undefined ||
+					input.merchant === null ||
+					input.merchant.length === 0
+						? null
+						: input.merchant,
+				purchasedAt: input.purchasedAt ?? null,
+				taxCents: input.taxCents,
+				tipCents: input.tipCents,
+				serviceChargeCents: input.serviceChargeCents,
+				discountCents: input.discountCents,
+				totalCents: input.totalCents,
+				now: createdAt,
+				items,
+			});
+
+			const detail = await loadReceiptDetail(receiptId, caller);
+			if (detail === null) {
+				throw new Error("Receipt disappeared after creation");
+			}
+			return { ok: true as const, receipt: detail };
+		},
+
+		async get(input: ReceiptGetInput, caller: AuthPrincipal) {
+			return loadReceiptDetail(input.receiptId, caller);
+		},
+
+		async confirm(input: ReceiptGetInput, caller: AuthPrincipal) {
+			const receipt = await getReceipt(db, input.receiptId);
+			if (receipt === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const access = await findTripAccess(db, {
+				tripId: receipt.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const mayConfirm =
+				access.member.isHost ||
+				(await isReceiptCreator(receipt, access.member.id, receipt.tripId));
+			if (!mayConfirm) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			if (receipt.confirmedAt !== null) {
+				const detail = await loadReceiptDetail(receipt.id, caller);
+				if (detail === null) {
+					return { ok: false as const, reason: "not_found" as const };
+				}
+				return { ok: true as const, receipt: detail };
+			}
+
+			if (await hasTripSettlements(db, receipt.tripId)) {
+				return { ok: false as const, reason: "settlements_exist" as const };
+			}
+
+			const confirmed = await confirmReceiptIfConsistent(db, {
+				receiptId: receipt.id,
+				now: now(),
+			});
+			const detail = await loadReceiptDetail(receipt.id, caller);
+			if (detail === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (confirmed || detail.confirmedAt !== null) {
+				return { ok: true as const, receipt: detail };
+			}
+
+			// The UPDATE affected no rows. Re-read the receipt so the caller gets a
+			// specific reason instead of a generic failure. The SQL re-checked
+			// every invariant atomically; these reads only classify the result.
+			if (await hasTripSettlements(db, receipt.tripId)) {
+				return { ok: false as const, reason: "settlements_exist" as const };
+			}
+			if (
+				!detail.reconciles ||
+				detail.items.length === 0 ||
+				detail.totalCents <= 0
+			) {
+				return {
+					ok: false as const,
+					reason: "reconciliation_mismatch" as const,
+				};
+			}
+			if (!detail.paymentSharesReconcile) {
+				return { ok: false as const, reason: "amount_mismatch" as const };
+			}
+			return { ok: false as const, reason: "reconciliation_mismatch" as const };
+		},
+
 		async setPaymentShares(
 			input: ReceiptPaymentSharesSetInput,
 			caller: AuthPrincipal,

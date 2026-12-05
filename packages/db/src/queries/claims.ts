@@ -1,7 +1,7 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 
 import type { ItemClaim } from "../schema";
-import { itemClaimEvents, itemClaims } from "../schema";
+import { itemClaimEvents, itemClaims, receiptItems } from "../schema";
 import type { Database } from "./identity";
 
 /**
@@ -103,4 +103,27 @@ export async function removeItemClaim(
 	);
 
 	await db.batch([appendEvent, db.delete(itemClaims).where(activeClaim)]);
+}
+
+export interface ReceiptItemClaim {
+	readonly itemId: string;
+	readonly memberId: string;
+	readonly createdAt: Date;
+}
+
+/** Lists the active claims on every item of one receipt. */
+export async function listReceiptItemClaims(
+	db: Database,
+	receiptId: string,
+): Promise<ReceiptItemClaim[]> {
+	return db
+		.select({
+			itemId: itemClaims.itemId,
+			memberId: itemClaims.memberId,
+			createdAt: itemClaims.createdAt,
+		})
+		.from(itemClaims)
+		.innerJoin(receiptItems, eq(receiptItems.id, itemClaims.itemId))
+		.where(eq(receiptItems.receiptId, receiptId))
+		.orderBy(asc(itemClaims.itemId), asc(itemClaims.memberId));
 }

@@ -4,6 +4,9 @@ import type {
 	ItemClaimModerateResponse,
 	ItemClaimSetInput,
 	ItemClaimSetResponse,
+	ReceiptCreateInput,
+	ReceiptDetail,
+	ReceiptGetInput,
 	ReceiptPaymentSharesResponse,
 	ReceiptPaymentSharesSetInput,
 	TripClaimModerationResponse,
@@ -54,6 +57,25 @@ export type ReceiptPaymentSharesResult =
 				| "amount_mismatch";
 	  };
 
+export type ReceiptCreateResult =
+	| { readonly ok: true; readonly receipt: ReceiptDetail }
+	| {
+			readonly ok: false;
+			readonly reason: "not_found" | "invalid_amounts";
+	  };
+
+export type ReceiptConfirmResult =
+	| { readonly ok: true; readonly receipt: ReceiptDetail }
+	| {
+			readonly ok: false;
+			readonly reason:
+				| "not_found"
+				| "forbidden"
+				| "settlements_exist"
+				| "amount_mismatch"
+				| "reconciliation_mismatch";
+	  };
+
 export type ItemClaimSetResult =
 	| { readonly ok: true; readonly claim: ItemClaimSetResponse }
 	| {
@@ -96,6 +118,18 @@ export interface TripService {
 }
 
 export interface ReceiptService {
+	/** Any active trip member may create a draft receipt. */
+	create(
+		input: ReceiptCreateInput,
+		caller: Caller,
+	): Promise<ReceiptCreateResult>;
+	/** Any active trip member may read a receipt on their trip. */
+	get(input: ReceiptGetInput, caller: Caller): Promise<ReceiptDetail | null>;
+	/** Host or receipt creator; requires reconciled items and exact shares. */
+	confirm(
+		input: ReceiptGetInput,
+		caller: Caller,
+	): Promise<ReceiptConfirmResult>;
 	/** Host or receipt creator; replaces the full set while unconfirmed. */
 	setPaymentShares(
 		input: ReceiptPaymentSharesSetInput,

@@ -17,11 +17,15 @@ import {
 	joinCodeSchema,
 	paymentShareSchema,
 	paymentSharesSumToTotal,
+	receiptCreateInputSchema,
+	receiptDetailSchema,
 	receiptExtractionSchema,
 	receiptItemsUpdateSchema,
 	receiptPaymentSharesResponseSchema,
 	receiptPaymentSharesSetInputSchema,
 	reconcileExtraction,
+	reconcileReceiptAmounts,
+	signedCentsSchema,
 	tripClaimModerationResponseSchema,
 	tripClaimModerationUpdateInputSchema,
 	tripCreateInputSchema,
@@ -320,6 +324,165 @@ describe("claim and moderation contracts", () => {
 				mode: "host_only",
 			}),
 		).toEqual({ tripId: "trip_1", mode: "host_only" });
+	});
+});
+
+describe("receipt create and detail contracts", () => {
+	const item = {
+		description: "  Pasta  ",
+		quantity: 2,
+		unitPriceCents: 1200,
+		totalCents: 2400,
+	};
+	const createInput = {
+		tripId: "trip_1",
+		merchant: "  Trattoria  ",
+		purchasedAt: " 2026-12-05 ",
+		items: [item],
+		taxCents: 420,
+		totalCents: 2820,
+	};
+
+	test("normalizes manual entry and applies zero extras", () => {
+		const parsed = v.parse(receiptCreateInputSchema, createInput);
+
+		expect(parsed.merchant).toBe("Trattoria");
+		expect(parsed.purchasedAt).toBe("2026-12-05");
+		expect(parsed.items[0]?.description).toBe("Pasta");
+		expect(plain(parsed.tipCents)).toBe(0);
+		expect(plain(parsed.serviceChargeCents)).toBe(0);
+		expect(plain(parsed.discountCents)).toBe(0);
+
+		const reconciliation = reconcileReceiptAmounts(parsed);
+		expect(plain(reconciliation.computedTotalCents)).toBe(2820);
+		expect(reconciliation.reconciles).toBe(true);
+	});
+
+	test("rejects empty items, zero totals, and unknown fields", () => {
+		expect(
+			v.safeParse(receiptCreateInputSchema, {
+				...createInput,
+				items: [],
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptCreateInputSchema, {
+				...createInput,
+				totalCents: 0,
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptCreateInputSchema, {
+				...createInput,
+				currency: "EUR",
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptCreateInputSchema, {
+				...createInput,
+				items: [{ ...item, id: "item_1" }],
+			}).success,
+		).toBe(false);
+	});
+
+	test("supports negative extras and a signed discrepancy", () => {
+		const parsed = v.parse(receiptCreateInputSchema, {
+			tripId: "trip_1",
+			items: [{ ...item, totalCents: 2400 }],
+			discountCents: 500,
+			totalCents: 1900,
+		});
+		const reconciliation = reconcileReceiptAmounts(parsed);
+
+		expect(plain(reconciliation.extrasCents)).toBe(-500);
+		expect(plain(reconciliation.computedTotalCents)).toBe(1900);
+		expect(plain(reconciliation.discrepancyCents)).toBe(0);
+		expect(reconciliation.reconciles).toBe(true);
+		expect(v.safeParse(signedCentsSchema, -500).success).toBe(true);
+		expect(v.safeParse(signedCentsSchema, 1.5).success).toBe(false);
+	});
+
+	test("parses a complete detail and rejects leaked or malformed fields", () => {
+		const detail = {
+			id: "receipt_1",
+			tripId: "trip_1",
+			currency: "EUR",
+			merchant: "Trattoria",
+			purchasedAt: "2026-12-05",
+			createdByMemberId: "member_1",
+			createdAt: "2026-12-05T10:00:00.000Z",
+			updatedAt: "2026-12-05T10:00:00.000Z",
+			confirmedAt: null,
+			viewerMemberId: "member_1",
+			canEdit: true,
+			canModerateClaims: false,
+			items: [
+				{
+					id: "item_1",
+					description: "Pasta",
+					quantity: 2,
+					unitPriceCents: 1200,
+					totalCents: 2400,
+					sortOrder: 0,
+				},
+			],
+			claims: [
+				{
+					itemId: "item_1",
+					memberId: "member_1",
+					createdAt: "2026-12-05T10:01:00.000Z",
+				},
+			],
+			paymentShares: [{ memberId: "member_1", amountCents: 2400 }],
+			taxCents: 0,
+			tipCents: 0,
+			serviceChargeCents: 0,
+			discountCents: 0,
+			totalCents: 2400,
+			itemsCents: 2400,
+			extrasCents: 0,
+			computedTotalCents: 2400,
+			discrepancyCents: 0,
+			reconciles: true,
+			paymentSharesTotalCents: 2400,
+			paymentSharesReconcile: true,
+		};
+
+		expect(v.parse(receiptDetailSchema, detail)).toMatchObject({
+			id: "receipt_1",
+			viewerMemberId: "member_1",
+			totalCents: 2400,
+		});
+		expect(
+			v.safeParse(receiptDetailSchema, {
+				...detail,
+				imageKey: "receipts/1",
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptDetailSchema, { ...detail, items: [] }).success,
+		).toBe(true);
+		expect(
+			v.safeParse(receiptDetailSchema, {
+				...detail,
+				items: [
+					{
+						id: "item_1",
+						description: "Pasta",
+						quantity: 2,
+						unitPriceCents: 1200,
+						totalCents: -1,
+						sortOrder: 0,
+					},
+				],
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptDetailSchema, {
+				...detail,
+				paymentShares: [{ memberId: "member_1", amountCents: 0 }],
+			}).success,
+		).toBe(false);
 	});
 });
 

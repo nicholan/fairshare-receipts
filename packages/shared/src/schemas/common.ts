@@ -16,6 +16,19 @@ export const centsSchema = v.pipe(
 );
 
 /**
+ * Signed integer cents for a reconciliation difference or receipt extras.
+ * A discount can make extras negative, and `declared - computed` can be
+ * negative, so these values cannot use the non-negative `centsSchema`.
+ */
+export const signedCentsSchema = v.pipe(
+	v.number(),
+	v.integer("Amount must be an integer number of cents"),
+	v.minValue(-MAX_AMOUNT_CENTS, "Amount is unrealistically small"),
+	v.maxValue(MAX_AMOUNT_CENTS, "Amount is unrealistically large"),
+	v.transform((value) => value as Cents),
+);
+
+/**
  * ISO 4217 currency code. EUR is the only supported currency until
  * multi-currency and minor-unit handling are designed (ADR-0006). Currency is
  * always explicit: there is no implicit default to guess from.
