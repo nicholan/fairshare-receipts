@@ -7,7 +7,7 @@ import {
 	simplifyDebts,
 	toPrincipalContributions,
 } from "./debts";
-import { toCents } from "./money";
+import { type Cents, toCents } from "./money";
 import { plain } from "./test-helpers";
 
 describe("buildBalances", () => {
@@ -247,6 +247,71 @@ describe("toPrincipalContributions", () => {
 					{ memberId: "member_ana", principalId: "prn_ana" },
 				],
 				[],
+			),
+		).toThrow(RangeError);
+	});
+
+	test("includes a linked principal with no contributions", () => {
+		const contributions = toPrincipalContributions(
+			[
+				{ memberId: "member_ana", principalId: "prn_ana" },
+				{ memberId: "member_bo", principalId: "prn_bo" },
+			],
+			[
+				{
+					memberId: "member_ana",
+					paidCents: toCents(100),
+					owedCents: toCents(100),
+				},
+			],
+		);
+
+		expect(plain(contributions)).toEqual([
+			{ participantId: "prn_ana", paidCents: 100, owedCents: 100 },
+			{ participantId: "prn_bo", paidCents: 0, owedCents: 0 },
+		]);
+	});
+
+	test("rejects negative contributions", () => {
+		expect(() =>
+			toPrincipalContributions(
+				[{ memberId: "member_ana", principalId: "prn_ana" }],
+				[
+					{
+						memberId: "member_ana",
+						paidCents: toCents(-1),
+						owedCents: toCents(0),
+					},
+				],
+			),
+		).toThrow(RangeError);
+
+		expect(() =>
+			toPrincipalContributions(
+				[{ memberId: "member_ana", principalId: "prn_ana" }],
+				[
+					{
+						memberId: "member_ana",
+						paidCents: toCents(0),
+						owedCents: toCents(-1),
+					},
+				],
+			),
+		).toThrow(RangeError);
+	});
+
+	test("rejects a non-integer contribution", () => {
+		expect(() =>
+			toPrincipalContributions(
+				[{ memberId: "member_ana", principalId: "prn_ana" }],
+				[
+					{
+						memberId: "member_ana",
+						// Runtime guard test: the brand is erased at runtime.
+						paidCents: 1.5 as Cents,
+						owedCents: toCents(0),
+					},
+				],
 			),
 		).toThrow(RangeError);
 	});

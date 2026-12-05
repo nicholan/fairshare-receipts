@@ -204,15 +204,20 @@ export function simplifyAcrossTrips(
  * A person has a different `trip_members.id` in every trip, so balances must be
  * keyed by the stable principal before aggregation (ADR-0004). Multiple
  * membership rows for the same principal (including across trips) are summed;
- * duplicate contributions for the same member are also summed. Unknown members
- * and duplicate member links are rejected instead of being silently dropped,
- * because either would corrupt a balance.
+ * duplicate contributions for the same member are also summed. Every linked
+ * principal is returned, including one with no contributions, so a member who
+ * paid and owes nothing is still represented. Unknown members and duplicate
+ * member links are rejected instead of being silently dropped, because either
+ * would corrupt a balance.
+ *
+ * Paid and owed amounts must be non-negative integer cents; a negative value is
+ * rejected rather than netted as an implicit adjustment.
  *
  * Only EUR contributions may reach this function: ADR-0006 constrains persisted
  * trips to EUR, and no currency conversion policy exists.
  *
- * @throws RangeError for unknown members, duplicate member links, or
- * non-integer/non-safe amounts.
+ * @throws RangeError for unknown members, duplicate member links, negative
+ * amounts, or non-integer/non-safe amounts.
  */
 export function toPrincipalContributions(
 	members: readonly MemberPrincipalLink[],
@@ -227,6 +232,12 @@ export function toPrincipalContributions(
 	}
 
 	const totals = new Map<string, { paid: number; owed: number }>();
+	for (const principalId of principalByMember.values()) {
+		if (!totals.has(principalId)) {
+			totals.set(principalId, { paid: 0, owed: 0 });
+		}
+	}
+
 	for (const contribution of contributions) {
 		const principalId = principalByMember.get(contribution.memberId);
 		if (principalId === undefined) {
@@ -235,10 +246,20 @@ export function toPrincipalContributions(
 			);
 		}
 
-		const current = totals.get(principalId) ?? { paid: 0, owed: 0 };
-		current.paid += toCents(contribution.paidCents);
-		current.owed += toCents(contribution.owedCents);
-		totals.set(principalId, current);
+		const paidCents = toCents(contribution.paidCents);
+		const owedCents = toCents(contribution.owedCents);
+		if (paidCents < 0 || owedCents < 0) {
+			throw new RangeError(
+				`Contribution for member ${contribution.memberId} must be non-negative`,
+			);
+		}
+
+		const current = totals.get(principalId);
+		if (current === undefined) {
+			throw new Error(`Unmapped principal: ${principalId}`);
+		}
+		current.paid += paidCents;
+		current.owed += owedCents;
 	}
 
 	return [...totals.entries()]
