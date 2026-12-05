@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-import { idSchema } from "./common";
+import { idSchema, isoTimestampSchema } from "./common";
 
 /**
  * Request and response contracts for the local session API (ADR-0008).
@@ -16,9 +16,6 @@ export const authPrincipalSchema = v.object({
 	id: idSchema,
 	kind: principalKindSchema,
 });
-
-/** ISO 8601 timestamp, as serialized by `Date#toISOString()`. */
-const isoTimestampSchema = v.pipe(v.string(), v.isoTimestamp());
 
 export const authSessionSchema = v.object({
 	/** Idle expiry; activity extends it up to `absoluteExpiresAt`. */

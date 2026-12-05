@@ -113,15 +113,32 @@ const INITIAL_STATE: AuthState = {
 
 const MAX_CAPTCHA_TOKEN_LENGTH = 4096;
 
+/** Stable cache scope; a guest→account upgrade intentionally changes it. */
+function principalScope(principal: AuthPrincipal | null): string | null {
+	return principal === null ? null : `${principal.kind}:${principal.id}`;
+}
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export function AuthProvider({ children }: { readonly children: ReactNode }) {
+export function AuthProvider({
+	children,
+	onSessionBoundary,
+}: {
+	readonly children: ReactNode;
+	/**
+	 * Called synchronously before a principal change is committed, so the
+	 * server-state cache can be cleared before the new UI can read it.
+	 */
+	readonly onSessionBoundary?: () => void;
+}) {
 	const [state, setState] = useState<AuthState>(INITIAL_STATE);
 	const mountedRef = useRef(true);
 	const didBootstrapRef = useRef(false);
 	const refreshInFlightRef = useRef<Promise<string | null> | null>(null);
 	const callbackInFlightRef = useRef(new Map<string, Promise<void>>());
 	const handledCallbackKeysRef = useRef(new Set<string>());
+	const onSessionBoundaryRef = useRef(onSessionBoundary);
+	const committedScopeRef = useRef<string | null>(null);
 	/**
 	 * Monotonic generation for auth flows that can change the local session.
 	 * A bootstrap, refresh, callback, or sign-in captures the generation it
@@ -130,6 +147,19 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 	 * rotation, but it prevents client-state/token clobbering.
 	 */
 	const authEpochRef = useRef(0);
+
+	useEffect(() => {
+		onSessionBoundaryRef.current = onSessionBoundary;
+	}, [onSessionBoundary]);
+
+	const clearForPrincipal = useCallback((principal: AuthPrincipal | null) => {
+		const scope = principalScope(principal);
+		if (scope === committedScopeRef.current) {
+			return;
+		}
+		committedScopeRef.current = scope;
+		onSessionBoundaryRef.current?.();
+	}, []);
 
 	const beginAuthEpoch = useCallback((): number => {
 		authEpochRef.current += 1;
@@ -152,6 +182,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			) {
 				return;
 			}
+			clearForPrincipal(input.principal);
 			setState((previous) => {
 				const samePrincipal =
 					previous.principal?.id === input.principal.id &&
@@ -168,13 +199,14 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 				};
 			});
 		},
-		[],
+		[clearForPrincipal],
 	);
 
 	const setSignedOut = useCallback(() => {
 		if (!mountedRef.current) {
 			return;
 		}
+		clearForPrincipal(null);
 		setState({
 			status: "signed_out",
 			principal: null,
@@ -183,21 +215,25 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
 			email: null,
 			error: null,
 		});
-	}, []);
+	}, [clearForPrincipal]);
 
-	const setErrorState = useCallback((error: unknown) => {
-		if (!mountedRef.current) {
-			return;
-		}
-		setState({
-			status: "error",
-			principal: null,
-			session: null,
-			merge: null,
-			email: null,
-			error: describeAuthError(error),
-		});
-	}, []);
+	const setErrorState = useCallback(
+		(error: unknown) => {
+			if (!mountedRef.current) {
+				return;
+			}
+			clearForPrincipal(null);
+			setState({
+				status: "error",
+				principal: null,
+				session: null,
+				merge: null,
+				email: null,
+				error: describeAuthError(error),
+			});
+		},
+		[clearForPrincipal],
+	);
 
 	/**
 	 * Sends the Supabase access token to `/auth/exchange` and records the local

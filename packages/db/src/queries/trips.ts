@@ -72,6 +72,46 @@ export async function getTrip(
 	return trip ?? null;
 }
 
+export interface CreateTripWithHostInput {
+	readonly tripId: string;
+	readonly name: string;
+	readonly currency: Trip["currency"];
+	readonly joinCode: string;
+	readonly hostMemberId: string;
+	readonly hostPrincipalId: string;
+	readonly hostDisplayName: string;
+	readonly now: Date;
+}
+
+/**
+ * Inserts a trip and its host membership in one D1 batch. The caller generates
+ * the ids, display name, and join code; a unique join-code collision aborts the
+ * whole batch, so a failed create leaves no trip or orphan member. Every new
+ * membership has a principal (ADR-0010).
+ */
+export async function createTripWithHost(
+	db: Database,
+	input: CreateTripWithHostInput,
+): Promise<void> {
+	await db.batch([
+		db.insert(trips).values({
+			id: input.tripId,
+			name: input.name,
+			currency: input.currency,
+			joinCode: input.joinCode,
+			createdAt: input.now,
+		}),
+		db.insert(tripMembers).values({
+			id: input.hostMemberId,
+			tripId: input.tripId,
+			principalId: input.hostPrincipalId,
+			displayName: input.hostDisplayName,
+			isHost: true,
+			joinedAt: input.now,
+		}),
+	]);
+}
+
 /**
  * Lists every membership row for a trip, including removed members. Financial
  * history and balance mapping must not silently drop a removed participant;

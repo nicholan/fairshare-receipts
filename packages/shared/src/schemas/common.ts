@@ -31,6 +31,9 @@ export const idSchema = v.pipe(
 	v.maxLength(64, "Id is too long"),
 );
 
+/** ISO 8601 timestamp, as serialized by `Date#toISOString()`. */
+export const isoTimestampSchema = v.pipe(v.string(), v.isoTimestamp());
+
 export const displayNameSchema = v.pipe(
 	v.string(),
 	v.trim(),

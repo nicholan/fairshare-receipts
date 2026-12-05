@@ -231,11 +231,15 @@ export default function HomeScreen() {
 					) : null}
 
 					<ThemedView type="backgroundElement" style={styles.card}>
-						<ThemedText type="smallBold">Next up</ThemedText>
+						<ThemedText type="smallBold">Trips are ready</ThemedText>
 						<ThemedText type="small" themeColor="textSecondary">
-							Trips, receipts, claims, and balances are not part of this build
-							yet. This screen verifies the new sign-in and local session layer.
+							Create a trip from the Trips tab. Receipts, claims, and balances
+							are the next slice.
 						</ThemedText>
+						<AuthButton
+							label="View trips"
+							onPress={() => router.push("/trips")}
+						/>
 					</ThemedView>
 				</ScrollView>
 			</SafeAreaView>

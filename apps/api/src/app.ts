@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 
 import { getSupabaseVerifier } from "./auth/config";
@@ -16,7 +17,11 @@ import {
 	type RateLimitConfig,
 } from "./http/rate-limit";
 import { createAuthRoutes } from "./routes/auth";
+import { createTrpcHandler } from "./trpc/mount";
 import type { AppBindings, AppContext, AppEnv } from "./types";
+
+/** Domain procedure bodies are small; this bounds tRPC request parsing. */
+const TRPC_MAX_BODY_BYTES = 64 * 1024;
 
 export interface AppOptions {
 	/** Injected by tests; production builds a JWKS verifier from Worker config. */
@@ -78,6 +83,25 @@ export function createApp(options: AppOptions = {}): Hono<AppEnv> {
 				options.exchangeRateLimit ?? DEFAULT_EXCHANGE_RATE_LIMIT,
 		}),
 	);
+
+	// tRPC is mounted after the global database, auth, and cookie-origin
+	// middleware so domain procedures never re-resolve a session. Domain
+	// requests use the local session only (ADR-0008).
+	const handleTrpcRequest = createTrpcHandler({ now });
+	app.use(
+		"/trpc/*",
+		bodyLimit({
+			maxSize: TRPC_MAX_BODY_BYTES,
+			onError: () => {
+				throw new ApiError(
+					413,
+					"payload_too_large",
+					"Request body is too large",
+				);
+			},
+		}),
+	);
+	app.all("/trpc/*", (c) => handleTrpcRequest(c));
 
 	app.get("/", (c) => c.text("Hello Hono!"));
 

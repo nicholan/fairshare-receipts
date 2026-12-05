@@ -15,6 +15,9 @@ import {
 	receiptItemsUpdateSchema,
 	reconcileExtraction,
 	tripCreateInputSchema,
+	tripDetailSchema,
+	tripGetInputSchema,
+	tripListResponseSchema,
 	validateReceiptExtraction,
 } from "./index";
 
@@ -223,16 +226,18 @@ describe("currencyCodeSchema", () => {
 });
 
 describe("tripCreateInputSchema", () => {
-	test("requires an explicit EUR currency and defaults participants", () => {
+	test("requires an explicit EUR currency and trims the host name", () => {
 		const parsed = v.parse(tripCreateInputSchema, {
-			name: "Lisbon trip",
+			name: "  Lisbon trip  ",
 			currency: "EUR",
 			hostName: "  Ana  ",
 		});
 
-		expect(parsed.currency).toBe("EUR");
-		expect(parsed.participantNames).toEqual([]);
-		expect(parsed.hostName).toBe("Ana");
+		expect(parsed).toEqual({
+			name: "Lisbon trip",
+			currency: "EUR",
+			hostName: "Ana",
+		});
 	});
 
 	test("rejects a missing or non-EUR currency", () => {
@@ -251,8 +256,81 @@ describe("tripCreateInputSchema", () => {
 		).toThrow(/EUR/);
 	});
 
+	test("rejects legacy invite placeholders instead of dropping them", () => {
+		expect(() =>
+			v.parse(tripCreateInputSchema, {
+				name: "Lisbon trip",
+				currency: "EUR",
+				hostName: "Ana",
+				participantNames: ["Bo"],
+			}),
+		).toThrow();
+	});
+
 	test("trims display names", () => {
 		expect(v.parse(displayNameSchema, "  Bo ")).toBe("Bo");
 		expect(v.safeParse(displayNameSchema, "   ").success).toBe(false);
+	});
+});
+
+describe("trip read contracts", () => {
+	const member = {
+		memberId: "member_1",
+		displayName: "Ana",
+		isHost: true,
+	} as const;
+	const trip = {
+		id: "trip_1",
+		name: "Lisbon trip",
+		currency: "EUR",
+		createdAt: "2026-12-05T10:00:00.000Z",
+	} as const;
+
+	test("parses get input and trip/list/detail responses", () => {
+		expect(v.parse(tripGetInputSchema, { tripId: "trip_1" })).toEqual({
+			tripId: "trip_1",
+		});
+		expect(
+			v.parse(tripDetailSchema, {
+				...trip,
+				viewerMemberId: member.memberId,
+				members: [member],
+			}),
+		).toEqual({
+			...trip,
+			viewerMemberId: "member_1",
+			members: [member],
+		});
+		expect(
+			v.parse(tripListResponseSchema, {
+				trips: [{ ...trip, membership: member }],
+			}),
+		).toEqual({ trips: [{ ...trip, membership: member }] });
+	});
+
+	test("rejects leaked or malformed detail fields", () => {
+		expect(
+			v.safeParse(tripDetailSchema, {
+				...trip,
+				viewerMemberId: "member_1",
+				members: [member],
+				joinCode: "ABC234",
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(tripDetailSchema, {
+				...trip,
+				viewerMemberId: "member_1",
+				members: [],
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(tripDetailSchema, {
+				...trip,
+				createdAt: "not-a-date",
+				viewerMemberId: "member_1",
+				members: [member],
+			}).success,
+		).toBe(false);
 	});
 });

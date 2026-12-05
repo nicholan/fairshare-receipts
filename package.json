@@ -9,7 +9,7 @@
 		"lint": "biome check .",
 		"lint:fix": "biome check --write .",
 		"format": "biome format --write .",
-		"test": "bun test packages/shared && bun --filter api test && bun --filter mobile test",
+		"test": "bun test packages/shared && bun test packages/trpc && bun --filter api test && bun --filter mobile test",
 		"typecheck": "bun --filter '*' typecheck",
 		"build:android": "bun --filter mobile build:android",
 		"install:android": "bun --filter mobile install:android",

@@ -1,0 +1,169 @@
+import { describe, expect, test } from "bun:test";
+import type {
+	TripCreateInput,
+	TripDetail,
+	TripSummary,
+} from "@fairshare/shared";
+
+import type { AppServices, TripService } from "./context";
+import { toApiErrorCode, toPublicMessage } from "./errors";
+import { appRouter } from "./router";
+
+const summary: TripSummary = {
+	id: "trip_1",
+	name: "Lisbon trip",
+	currency: "EUR",
+	createdAt: "2026-12-05T10:00:00.000Z",
+	membership: {
+		memberId: "member_1",
+		displayName: "Ana",
+		isHost: true,
+	},
+};
+
+const detail: TripDetail = {
+	id: "trip_1",
+	name: "Lisbon trip",
+	currency: "EUR",
+	createdAt: "2026-12-05T10:00:00.000Z",
+	viewerMemberId: "member_1",
+	members: [
+		{
+			memberId: "member_1",
+			displayName: "Ana",
+			isHost: true,
+		},
+	],
+};
+
+const caller = { id: "principal_1", kind: "guest" } as const;
+
+function makeServices(overrides: Partial<TripService> = {}): AppServices {
+	const trips: TripService = {
+		create: async () => detail,
+		list: async () => ({ trips: [summary] }),
+		get: async ({ tripId }) => (tripId === "trip_1" ? detail : null),
+		...overrides,
+	};
+	return { trips };
+}
+
+function makeCaller(
+	auth: typeof caller | null = caller,
+	services: AppServices = makeServices(),
+) {
+	return appRouter.createCaller({ caller: auth, services });
+}
+
+describe("trip procedures", () => {
+	test("requires a local session", async () => {
+		await expect(makeCaller(null).trip.list()).rejects.toMatchObject({
+			code: "UNAUTHORIZED",
+		});
+	});
+
+	test("lists the caller's trips", async () => {
+		await expect(makeCaller().trip.list()).resolves.toEqual({
+			trips: [summary],
+		});
+	});
+
+	test("creates a trip with a trimmed display name", async () => {
+		const received: TripCreateInput[] = [];
+		const services = makeServices({
+			create: async (input) => {
+				received.push(input);
+				return detail;
+			},
+		});
+
+		await expect(
+			makeCaller(caller, services).trip.create({
+				name: "  Lisbon trip  ",
+				currency: "EUR",
+				hostName: "  Ana  ",
+			}),
+		).resolves.toEqual(detail);
+
+		expect(received).toEqual([
+			{
+				name: "Lisbon trip",
+				currency: "EUR",
+				hostName: "Ana",
+			},
+		]);
+	});
+
+	test("rejects legacy invite placeholders instead of passing them through", async () => {
+		await expect(
+			makeCaller().trip.create({
+				name: "Lisbon trip",
+				currency: "EUR",
+				hostName: "Ana",
+				participantNames: ["Bo"],
+			} as unknown as TripCreateInput),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	});
+
+	test("treats a missing or inaccessible trip as not found", async () => {
+		await expect(
+			makeCaller().trip.get({ tripId: "trip_missing" }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+
+	test("returns the detail for an accessible trip", async () => {
+		await expect(makeCaller().trip.get({ tripId: "trip_1" })).resolves.toEqual(
+			detail,
+		);
+	});
+
+	test("rejects a response that violates the shared DTO", async () => {
+		const services = makeServices({
+			get: async () =>
+				({ ...detail, joinCode: "ABC234" }) as unknown as TripDetail,
+		});
+
+		await expect(
+			makeCaller(caller, services).trip.get({ tripId: "trip_1" }),
+		).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+	});
+});
+
+describe("tRPC error vocabulary", () => {
+	test("maps tRPC codes to the shared API codes", () => {
+		expect(toApiErrorCode("BAD_REQUEST")).toBe("bad_request");
+		expect(toApiErrorCode("UNAUTHORIZED")).toBe("unauthorized");
+		expect(toApiErrorCode("NOT_FOUND")).toBe("not_found");
+		expect(toApiErrorCode("CONFLICT")).toBe("conflict");
+		expect(toApiErrorCode("TOO_MANY_REQUESTS")).toBe("rate_limited");
+		expect(toApiErrorCode("INTERNAL_SERVER_ERROR")).toBe("internal_error");
+		expect(toApiErrorCode("GATEWAY_TIMEOUT")).toBe("internal_error");
+	});
+
+	test("never exposes internal or validation details", () => {
+		expect(toPublicMessage("internal_error", "D1_ERROR: secret SQL")).toBe(
+			"Internal server error",
+		);
+		expect(toPublicMessage("bad_request", "Expected string")).toBe(
+			"Request is invalid",
+		);
+		expect(toPublicMessage("not_found", "Trip not found")).toBe(
+			"Trip not found",
+		);
+	});
+});
+
+/**
+ * Compile-time checks for client inference across the package boundary. These
+ * are never executed; `tsc` fails if either `@ts-expect-error` becomes unused.
+ */
+type TestCaller = ReturnType<typeof appRouter.createCaller>;
+
+function compileTimeChecks(testCaller: TestCaller): void {
+	// @ts-expect-error unknown procedure
+	void testCaller.trip.remove;
+	// @ts-expect-error tripId must be a string
+	void testCaller.trip.get({ tripId: 123 });
+}
+
+void compileTimeChecks;

@@ -1,0 +1,22 @@
+{
+	"name": "@fairshare/trpc",
+	"private": true,
+	"version": "0.0.1",
+	"exports": {
+		".": {
+			"types": "./src/index.ts"
+		},
+		"./router": "./src/router.ts"
+	},
+	"scripts": {
+		"test": "bun test",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@fairshare/shared": "workspace:*",
+		"@trpc/server": "11.36.4"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.4.5"
+	}
+}

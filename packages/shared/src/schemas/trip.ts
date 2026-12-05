@@ -6,6 +6,7 @@ import {
 	currencyCodeSchema,
 	displayNameSchema,
 	idSchema,
+	isoTimestampSchema,
 	joinCodeSchema,
 } from "./common";
 import {
@@ -21,23 +22,53 @@ const tripNameSchema = v.pipe(
 	v.maxLength(80, "Trip name is too long"),
 );
 
-export const tripCreateInputSchema = v.object({
+/**
+ * Strict on purpose: a legacy `participantNames` field must be rejected rather
+ * than silently dropped. Invite placeholders need an explicit identity/claim
+ * design and are deferred (ADR-0010).
+ */
+export const tripCreateInputSchema = v.strictObject({
 	name: tripNameSchema,
 	/** Required: the client must state the currency (ADR-0006). */
 	currency: currencyCodeSchema,
 	/** Display name for the authenticated host; never an identity input. */
 	hostName: displayNameSchema,
-	/**
-	 * Optional display names for invite placeholders. The server must attach a
-	 * principal when a placeholder joins and must never treat a name as access.
-	 */
-	participantNames: v.optional(
-		v.pipe(
-			v.array(displayNameSchema),
-			v.maxLength(19, "Too many participants for one trip"),
-		),
-		[],
+});
+
+export const tripGetInputSchema = v.object({
+	tripId: idSchema,
+});
+
+export const tripMemberSummarySchema = v.strictObject({
+	memberId: idSchema,
+	displayName: displayNameSchema,
+	isHost: v.boolean(),
+});
+
+/** A trip as seen by one caller's own membership. */
+export const tripSummarySchema = v.strictObject({
+	id: idSchema,
+	name: tripNameSchema,
+	currency: currencyCodeSchema,
+	createdAt: isoTimestampSchema,
+	membership: tripMemberSummarySchema,
+});
+
+/** A trip the caller may open; `viewerMemberId` identifies the caller's row. */
+export const tripDetailSchema = v.strictObject({
+	id: idSchema,
+	name: tripNameSchema,
+	currency: currencyCodeSchema,
+	createdAt: isoTimestampSchema,
+	viewerMemberId: idSchema,
+	members: v.pipe(
+		v.array(tripMemberSummarySchema),
+		v.minLength(1, "A trip needs at least the host membership"),
 	),
+});
+
+export const tripListResponseSchema = v.strictObject({
+	trips: v.array(tripSummarySchema),
 });
 
 export const tripJoinInputSchema = v.object({
@@ -87,6 +118,16 @@ export const settlementRecordInputSchema = v.object({
 });
 
 export type TripCreateInput = v.InferOutput<typeof tripCreateInputSchema>;
+
+export type TripGetInput = v.InferOutput<typeof tripGetInputSchema>;
+
+export type TripMemberSummary = v.InferOutput<typeof tripMemberSummarySchema>;
+
+export type TripSummary = v.InferOutput<typeof tripSummarySchema>;
+
+export type TripDetail = v.InferOutput<typeof tripDetailSchema>;
+
+export type TripListResponse = v.InferOutput<typeof tripListResponseSchema>;
 
 export type TripJoinInput = v.InferOutput<typeof tripJoinInputSchema>;
 

@@ -12,6 +12,8 @@
 	"dependencies": {
 		"@fairshare/db": "workspace:*",
 		"@fairshare/shared": "workspace:*",
+		"@fairshare/trpc": "workspace:*",
+		"@trpc/server": "11.36.4",
 		"drizzle-orm": "^0.45.4",
 		"hono": "^4.13.16",
 		"jose": "^6.2.19",
