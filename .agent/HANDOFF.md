@@ -2,246 +2,214 @@
 
 ## Goal
 
-FairShare Receipts — Phase 1 domain logic and Phase 2 API/identity remain in
-place, and the trip shell now includes join-by-code. This session implemented
-the join-code policy, host-only code display/rotation, redemption with
-reactivation, rate limiting, and the mobile join/invite flows.
-
-The next development step is receipt payment shares, self-service item claims,
-and moderation. ADR-0012 is **Proposed** and must be reviewed/accepted before
-any schema, API, or UI code. Do not add balance endpoints or infer `paidCents`
-before the policy is accepted.
+FairShare Receipts — ADR-0012 is accepted and the server-first payment-share,
+self-service claim, and moderation slice is implemented. Receipt
+creation/review/confirmation, mobile receipt/claim UI, balance endpoints,
+settlement writes, OCR, and deployment remain future work.
 
 ## Status
 
 - Completed this session:
-  - **Join policy (ADR-0011).** Codes expire after 30 days from creation or
-    rotation, are host-only, can be rotated, and are protected by 20 attempts
-    per IP per 10 minutes plus 100 attempts per submitted code per 10 minutes.
-    Invalid, expired, locked, and per-code-limited attempts share one generic
-    invalid-code response. Removed members reactivate their existing membership.
-  - **Shared contracts.** Added `tripJoinCodeResponseSchema`, a normalized strict
-    `tripJoinInputSchema` (trim + uppercase, unambiguous alphabet), exported
-    `JOIN_CODE_REGEX`, and corrected the alphabet comment to exclude 0/O and 1/I
-    (L remains in the 32-character alphabet for unbiased modulo generation).
-  - **DB helpers.** Added `findTripByJoinCode`, `findTripMemberByPrincipal`,
-    `addTripMember`, `reactivateTripMember`, and `updateTripJoinCode`.
-    `createTripWithHost` now stores a 30-day `joinCodeExpiresAt`. No migration
-    was needed.
-  - **tRPC procedures.** Added `trip.join`, host-only `trip.getJoinCode`, and
-    host-only `trip.rotateJoinCode`. Join rate limits return `TOO_MANY_REQUESTS`
-    with `retryAfterSeconds`; invalid codes return `NOT_FOUND` with generic copy.
-    The error formatter now carries retry metadata in `data.apiError`.
-  - **API services.** Join checks the IP limit, the per-code limit, code
-    existence/expiry/lock, then returns the existing active detail, reactivates
-    a removed row, or inserts a non-host membership. `trip.getJoinCode` returns
-    `not_found` to non-members and `forbidden` to active non-hosts. Rotation
-    resets the code, expiry, failure count, and lock. The mount supplies the
-    trusted client IP and `RATE_LIMIT_PEPPER` to the service.
-  - **Mobile.** Added the join-by-code screen and trips-list Join action.
-    Hosts see an Invite card with the code, expiry, Share, and a confirmed New
-    code action. Non-hosts never request the code. Join errors use
-    join-specific copy for the generic `not_found`.
-  - **Tests and docs.** Added 3 shared schema tests, 5 tRPC contract tests, 7
-    API tests, and 3 mobile tests. Updated architecture, README, subproject
-    READMEs, ADR index, ADR-0011, AGENTS context loading, and this handoff.
-  - **Manual web smoke test (2026-12-05).** Verified anonymous trip creation,
-    trip listing, guest→Google account merge, sign-out cache clearing,
-    re-login, host member/invite/expiry/share/new-code UI, and a second browser
-    joining by code with the host shown correctly.
-  - **Payer/claims plan (ADR-0012, Proposed).** Recorded the proposed payment
-    share model (1..N rows, no single/multi receipt type), self-service claim and
-    unclaim for one's own items, host moderation, and optional receipt-creator
-    moderation controlled by a host-only trip setting. No code or migration was
-    added; the open questions remain part of the ADR.
+  - **ADR-0012 accepted.** Resolved all nine open questions: host + receipt
+    creator edit payment shares; exact-sum shares required to confirm and
+    financial fields locked after confirmation; unclaimed items stay in the
+    ADR-0003 bucket; append-only audit events for claims and removals; creator
+    content authority independent of the claim-moderation setting; every active
+    host has host powers; merge-resolved creator with host-only fallback; and
+    all claim/share mutations blocked once a settlement exists.
+  - **Schema and migration `0004`.** Added `receipt_payment_shares`,
+    `item_claim_events`, `receipts.created_by_member_id`, and
+    `trips.claim_moderation_mode`. Fourteen tables total. Migration applied to
+    local D1 only; no remote migration or deployment.
+  - **Shared contracts.** Payment-share set/response and positive-cents schemas,
+    `paymentSharesSumToTotal`, self-claim toggle, moderation input/response,
+    trip claim-moderation update/response, `claimModerationMode` in trip detail,
+    and removal of the rejected coordinator-style `claimSetInputSchema`.
+  - **DB queries.** `list/replaceReceiptPaymentShares`,
+    `listActiveTripMemberIds`, `updateTripClaimModerationMode`,
+    `get/add/removeItemClaim`, and `hasTripSettlements`. Claim transitions and
+    their `item_claim_events` rows are written in one D1 batch; removal uses a
+    conditional `INSERT ... SELECT` so retries do not duplicate history.
+  - **tRPC/API.** Added `trip.updateClaimModeration`,
+    `receipt.setPaymentShares`, `claim.setOwn`, and `claim.moderate`. The server
+    derives the claimant from the caller's active membership and enforces
+    host/creator authorization, active share members, the exact share sum, the
+    confirmed-receipt gate, and the settlement freeze.
+  - **Tests.** 6 new shared tests, 19 new tRPC contract tests, and 16 new API
+    integration tests. The full suite is now 300 tests.
+  - **Docs.** ADR-0012, ADR index, ADR-0004 consequence, architecture, root
+    README, API/mobile READMEs, and AGENTS.
 - In progress:
-  - ADR-0012 is proposed for review; no payer/claim/moderation code or migration
-    has been written.
+  - None; the working tree is clean after the implementation/docs commit and
+    this handoff commit.
 - Prior work still in place:
   - Auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS verification,
     local hashed sessions, guest upgrade/merge, CORS, D1 rate limits, hourly
     cleanup. Do not regress ADR-0008.
-  - Pure `packages/trpc` contract, `/trpc` mount, trip create/list/get, mobile
-    trip list/create/detail, TanStack Query cache clearing.
-  - Twelve Drizzle tables; migrations `0000`–`0003` applied to local D1 only.
-  - Merge-aware principal attribution, chunked reads, claim/settlement
-    integrity checks.
+  - Join codes: 30-day host-only capabilities with rotation, rate limits,
+    reactivation, and mobile invite/join flows (ADR-0011).
+  - Pure `packages/trpc` contract, `/trpc` mount, merge-aware principal mapping,
+    chunked reads, and cross-trip claim/settlement integrity checks.
   - Currency EUR-only (ADR-0006); extraction contract only; no OCR/LLM.
 
 ## Decisions and Constraints
 
-- **Join code lifetime and exposure.** A code is valid for 30 days from creation
-  or rotation. Only the host can fetch or rotate it; `trip.get`, `trip.list`,
-  `trip.create`, and `trip.join` never include it. Null `joinCodeExpiresAt`
-  (legacy rows) is invalid; rotate to issue a new code (ADR-0011).
-- **Rotation.** `trip.rotateJoinCode` generates a new code, resets expiry to 30
-  days, clears `join_code_failed_attempts`/`join_code_locked_until`, and
-  invalidates the old code immediately. There is no grace period.
-- **One invalid-code response.** Nonexistent, expired, locked, and per-code
-  limited attempts all map to the same `not_found` domain result. Do not add
-  distinct expired/invalid/rate-limited responses for unauthenticated code
-  guessing.
-- **Rate limits.** Per-IP 20/10 minutes returns `rate_limited` with retry
-  metadata. Per-code 100/10 minutes returns the generic invalid-code result; it
-  is attempt-based because a failed lookup cannot identify a trip row. The
-  `trips.join_code_failed_attempts`/`join_code_locked_until` columns are honored
-  when set but are not written by this flow.
-- **Reactivation.** Join looks up the caller's own `(trip_id, principal_id)` row.
-  An active row is idempotent; a removed row is reactivated, updates its display
-  name, and preserves `is_host`. A new membership is non-host. A merged guest's
-  removed/conflict row is not rewritten; a new account row may coexist with that
-  history until conflict resolution (ADR-0011).
-- **Code input.** The server strips whitespace and uppercases before validating
-  the six-character alphabet. The mobile input filters to the alphabet as the
-  user types. Do not reject a lowercase pasted code.
-- **Security.** Treat the code as a capability. Never log it, put it in a URL,
-  or return it to non-hosts. `/trpc` responses remain `Cache-Control: no-store`.
-- **No migration.** The schema already had join-code expiry/failure/lock columns.
-  Do not add a migration for this policy.
-- **No payer attribution.** `receipts` still has no payer column; do not infer
-  `paidCents` from the uploader, client, or total. Record an ADR before balance
-  endpoints.
-- **No receipt/claim/settlement writes.** The integrity checks remain read-only.
-  Claims must require a confirmed receipt; removed/merged-member policy remains
-  endpoint work.
-- **No new dependencies.** The join flow reuses Hono, Drizzle, Valibot, tRPC,
-  TanStack Query, and the existing D1 limiter. No EAS, deployment, or remote
-  migrations.
+- **Payment shares.** One or more positive EUR-cent rows in
+  `receipt_payment_shares`, with composite primary key
+  `(receipt_id, member_id)`. The service rejects a set that does not sum exactly
+  to `receipts.total_cents`, targets a removed member, or is submitted after
+  confirmation. Only the host and the receipt creator may replace the full set.
+  Replacing is a delete-and-insert D1 batch.
+- **Receipt creator.** `receipts.created_by_member_id` is nullable for legacy
+  rows, set in the future receipt creation flow, and immutable. A null creator
+  grants no creator authority. Creator resolution follows
+  `principal_merges` / `merged_into_member_id`; ambiguous merge data fails
+  closed to host-only.
+- **Moderation setting.** `trips.claim_moderation_mode` defaults to
+  `host_only`; `host_and_receipt_creator` enables creator removal. It is
+  host-only to update, visible in trip detail, and applies to future actions.
+  SQLite gets the column via `ALTER TABLE`, not a parent-table rebuild.
+- **Self-service claims.** `claim.setOwn { itemId, claimed }` derives the
+  member id from the caller's active membership. It is idempotent, requires a
+  confirmed receipt, and can only affect the caller's own `(item, member)` row.
+  Multiple members may claim one item.
+- **Moderation.** The host can always remove any claim. The creator can remove
+  claims only when the setting allows it. Moderation removes, never adds, and
+  is idempotent (`removed: false` when no active claim exists). Any active host
+  row has host powers; multiple hosts are allowed.
+- **Claim audit.** `item_claims` is the active-state table; removal is a hard
+  delete. `item_claim_events` is append-only with actions `claimed`,
+  `unclaimed`, and `moderated_removed`, plus the claimant and actor. A state
+  transition and its event are written in one batch; idempotent no-ops write no
+  event. No read endpoint yet.
+- **Settlement freeze.** Any settlement row in the trip blocks claim and
+  payment-share mutations with a conflict. The settlement write/lifecycle is
+  still open.
+- **Confirmed-receipt gate.** Claims require `receipts.confirmed_at`; payment
+  shares may only be written while unconfirmed. There is no receipt
+  creation/confirmation endpoint yet, so tests seed receipt rows directly.
+- **No balance/OCR work.** Do not add balance endpoints, infer `paidCents` in a
+  balance path, or implement OCR in this increment. `paidCents` can now be
+  derived from persisted payment shares later.
+- **No remote operations.** No remote D1 migration, R2 action, deployment, or
+  new dependency. Do not run `wrangler ... --remote`.
 
 ## Files
 
-- `docs/decisions/0011-join-code-policy.md` — join policy and trade-offs.
-- `docs/decisions/0012-payer-shares-and-claim-moderation.md` — Proposed payment-share, self-service claim, and moderation policy.
-- `packages/shared/src/schemas/common.ts` — `JOIN_CODE_REGEX`, alphabet comment.
-- `packages/shared/src/schemas/trip.ts` — normalized join input and host code
-  response schema.
-- `packages/shared/src/schemas/schemas.test.ts` — join contract tests.
-- `packages/db/src/queries/trips.ts` — join lookup/add/reactivate/rotate helpers
-  and create-time expiry.
-- `packages/trpc/src/context.ts` — join and join-code service ports/results.
-- `packages/trpc/src/routers/trips.ts` — join/getJoinCode/rotate procedures.
-- `packages/trpc/src/errors.ts`, `packages/trpc/src/trpc.ts` — retry metadata.
-- `packages/trpc/src/router.test.ts` — join mapping, forbidden, retry tests.
-- `apps/api/src/trpc/services.ts` — rate limits, redemption, reactivation,
-  rotation, host-only code.
-- `apps/api/src/trpc/mount.ts` — client IP/pepper in service options.
-- `apps/api/src/http/rate-limit.ts` — join IP/code limit configs.
-- `apps/api/test/trips-trpc.test.ts` — join/rotation/reactivation/rate-limit
-  integration tests.
-- `apps/mobile/src/app/trip/join.tsx` — join-by-code screen.
-- `apps/mobile/src/app/trip/[tripId].tsx` — host invite card, share, rotate.
-- `apps/mobile/src/app/(tabs)/trips.tsx` — Join/New actions.
-- `apps/mobile/src/app/_layout.tsx` — join route.
-- `apps/mobile/src/trips/join-code.ts` + test — input normalization.
-- `apps/mobile/src/trpc/errors.ts` + test — join-specific error copy.
-- `docs/architecture.md`, `README.md`, `apps/api/README.md`,
-  `apps/mobile/README.md`, `AGENTS.md` — status, counts, policy, next steps.
+- `docs/decisions/0012-payer-shares-and-claim-moderation.md` — accepted policy.
+- `docs/decisions/README.md`, `0004-debt-simplification.md` — ADR index and
+  attribution consequence.
+- `packages/db/src/schema.ts` — payment shares, claim events, receipt creator,
+  moderation setting.
+- `packages/db/drizzle/0004_receipt_payment_shares_and_claims.sql` and
+  `meta/0004_snapshot.json` — migration and snapshot. The SQL was corrected after
+  generation to use `ALTER TABLE` for `trips` and `receipts` (Drizzle initially
+  generated a broken `trips` table rebuild); `drizzle-kit check` passes.
+- `packages/db/src/queries/claims.ts` — active claims and audit transitions.
+- `packages/db/src/queries/receipts.ts` — payment-share read/replace.
+- `packages/db/src/queries/trips.ts` — active member ids and setting update.
+- `packages/db/src/queries/integrity.ts` — settlement freeze query.
+- `packages/shared/src/schemas/receipt.ts`, `trip.ts`, `schemas.test.ts` —
+  contracts and tests.
+- `packages/trpc/src/context.ts`, `routers/receipts.ts`, `routers/claims.ts`,
+  `routers/trips.ts`, `router.ts`, `router.test.ts` — pure procedure contracts.
+- `apps/api/src/trpc/services.ts` — authorization, validation, and service
+  orchestration.
+- `apps/api/test/receipt-claims-trpc.test.ts` — integration coverage.
+- `apps/api/test/trpc-helpers.ts` — shared tRPC test helpers.
+- `apps/api/README.md`, `apps/mobile/README.md`, `README.md`,
+  `docs/architecture.md`, `AGENTS.md` — status, counts, and policy.
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
 
 - Branch `main`; `origin/main` is at `cb0995f`.
-- Existing commits: `178e55d` (trip tRPC slice), `cb0995f` (trip docs).
-- This session's feature commit: `b2f4e87` — `feat: add join-code redemption and host invite flow`.
-- The final docs/handoff commit contains ADR-0011/ADR-0012, architecture, AGENTS,
-  READMEs, the manual-smoke update, the email-invitation future feature, and
-  this handoff. The working tree is clean after that commit; local `main` is
-  five commits ahead of `origin/main`.
-- No remote push, production migration, or deployment was performed.
-- `.dsh/` remains ignored. `.expo/` is generated and ignored.
+- This session's implementation/docs commit: `b005445` —
+  `feat: add payment shares and self-service claim moderation`.
+- The follow-up handoff commit contains this file. Local `main` is seven commits
+  ahead of `origin/main` after it.
+- No remote push, production migration, R2 action, or deployment was performed.
+- `.dsh/` remains ignored. `.expo/` and `.wrangler/` remain generated/ignored.
 
 ## Verification
 
-- `bun run lint` — passed, 179 files checked (Biome).
+- `bun run lint` — passed, 184 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 259 tests:
-  - 103 `bun:test` cases in `packages/shared` (6 files)
-  - 15 `bun:test` cases in `packages/trpc` (2 files)
-  - 99 Vitest cases in `apps/api` (9 files, including 16 trip tRPC cases)
+- `bun run test` — passed 300 tests:
+  - 109 `bun:test` cases in `packages/shared` (6 files)
+  - 34 `bun:test` cases in `packages/trpc` (2 files)
+  - 115 Vitest cases in `apps/api` (10 files)
   - 42 `bun:test` cases in `apps/mobile` (10 files)
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed; the export includes `/trip/join`, `/trip/new`, and `/trip/[tripId]`.
-- `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
-- `git diff --check` — passed before the commit.
-- This ADR update is docs-only; `bun run lint` passed (178 files). No code changed,
-  so the latest full typecheck/test/export results above remain the reference.
-- Manual web smoke test (2026-12-05) — passed:
-  - anonymous trip creation and Trips listing;
-  - guest→Google account merge, sign-out clearing the query list, re-login
-    restoring the trips;
-  - host trip detail with member list, invite code, expiry, Share, and New code;
-  - a second guest browser joining by code, with the host displayed correctly.
-- Not run: Android build, native-device flows (SecureStore/bearer/native browser
-  return), magic-link retry, CAPTCHA, remote migrations, or deployment. API tests
-  use local D1 through `@cloudflare/vitest-plugin`; no remote database was touched.
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed; no new routes were added.
+- `cd packages/db && bunx drizzle-kit check` — passed.
+- `cd apps/api && bunx wrangler d1 migrations apply fairshare-db --local -y` —
+  applied `0004` to local D1. Wrangler printed a log-file `EPERM` warning from
+  the sandbox; the migration itself executed successfully. No remote database
+  was touched.
+- `git diff --check` — passed before the implementation commit.
+- Not run: remote migrations/deployment, Android/iOS builds or device smoke
+  tests, concurrency stress tests, balance/OCR flows (not in scope).
 
 ## Open Issues / Assumptions
 
-- **Per-code limit can deny legitimate joins.** A targeted attack can consume
-  the 100-attempt window for a known code and make it return invalid for up to
-  ten minutes. The host must rotate after the window. The per-IP limit is the
-  main rate control.
-- **Merged guest history is not rewritten.** Joining as an account with only a
-  removed/merged guest history creates a new account membership. The guest row
-  remains, and same-item duplicate claims are still part of conflict resolution.
-- **Trip lock columns are mostly reserved.** `join_code_failed_attempts` and
-  `join_code_locked_until` are honored but not incremented by this flow. A
-  future host lock or failure-policy change can use them.
-- **Legacy null expiry.** Trips created before this session have
-  `joinCodeExpiresAt = null` and cannot be joined. Their host sees the code with
-  an "expired/rotate" message and can rotate it.
-- **No payer/receipt/claim/balance path.** Receipt entry/review, payment shares,
-  item claims, settlement writes, and balances are not built. ADR-0012 proposes
-  the payment/claim model but is not accepted; the integrity checks remain
-  read-only.
-- **ADR-0012 open questions.** Who may edit payment shares; receipt confirmation
-  order; unclaimed-item handling; moderation audit/hard vs soft delete; receipt
-  total changes after payment shares; creator edit authority; multiple hosts;
-  removed/merged creator fallback; and settlement interaction. Resolve these
-  before implementation.
-- **Native/device and remaining auth flows are unverified.** The web smoke test
-  covered guest, Google OAuth/merge, cookie sessions, sign-out/re-login, host
-  invite, and cross-browser join. Native SecureStore/bearer, native browser
-  return, magic-link retry, CAPTCHA, and other hosting topologies remain to be
-  tested on a device.
-- **Future feature, not the next step: email invitations with account-aware
-  notifications.** Recorded in `docs/architecture.md` §10. It needs a targeted
-  invitation table with hashed tokens, a verified-email lookup policy, an email
-  provider, push device tokens/credentials, universal links, and scanner-safe
-  acceptance. Email is a delivery channel, not an authorization key; prefer
-  email-only invitations before push/deep links.
-- **No trip-creation rate limit.** Creation is bounded by the `/trpc` body cap
-  and the authenticated session.
-- **No packages/db runner.** Query behavior is covered through API Vitest.
+- **No receipt creation/review/confirmation endpoint.** Payment shares and
+  claims operate on persisted receipt rows created by tests. The next slice must
+  create receipts with `createdByMemberId`, items/extras, and `totalCents`, and
+  add confirmation.
+- **Reconciliation versus payment total.** Shares are validated against
+  `receipts.total_cents`, while `splitReceipt` allocates `items + extras` and
+  reports a discrepancy. Confirmation should decide whether to require
+  `items + extras = total`; otherwise payment shares and allocated owed amounts
+  can diverge even though each rule passes on its own.
+- **Zero-total receipts.** The 1..N positive-share rule cannot represent a
+  zero-total receipt. Receipt creation should reject that case or the empty
+  share set needs an explicit exception.
+- **Settlement freeze is read-before-write.** `hasTripSettlements` is checked
+  before the claim/share write; D1 has no interactive transaction. The future
+  settlement write path must not race this guard.
+- **No read endpoints.** There is no `receipt.get`/claim-history endpoint and no
+  mobile receipt/claim/moderation UI. Claims, payment shares, and audit events
+  are only observed through tests and direct D1 reads.
+- **Claim audit coverage.** Events record successful state transitions, not
+  idempotent retries. There is no retention/export policy yet.
+- **Multiple hosts untested.** The implementation treats every active
+  `is_host = true` row as a host; tests currently cover a single host.
+- **Ambiguous merge fallback is silent.** `isReceiptCreator` catches merge
+  resolution errors and denies creator-only authority while hosts retain
+  authority. There is no telemetry for that fallback.
+- **`claimModerationMode` has no SQL check constraint.** The migration avoids
+  rebuilding `trips`; shared validation and the host-only service enforce the
+  two allowed values. A future safe migration can add a trigger or rebuilt
+  constraint.
+- **No `packages/db` runner.** DB behavior is covered through API Vitest.
 - **Remote deployment.** `database_id` is a placeholder; Wrangler is not
   authenticated; no remote D1/R2 migration or deployment.
-- **Pre-existing tooling notes.** `expo lint` is unusable under TypeScript 7;
-  use root Biome. Expo SDK patch drift and Bun duplicate-package warnings are
-  pre-existing.
 
 ## Next Steps
 
-1. Review and accept or revise ADR-0012; resolve the open questions (payment
-   editing, confirmation order, unclaimed items, audit, total changes, creator
-   authority, multiple hosts, removed/merged creator, settlement interaction).
-2. Implement the accepted payment-share and self-service claim model:
-   migration, shared contracts, queries, tRPC procedures, API authorization,
-   trip moderation setting, receipt creator field, and tests. Keep balances out
-   until the payer model is stable.
-3. Add settlement writes and balance endpoints on top of
-   `checkItemClaimIntegrity` / `checkSettlementIntegrity` and principal-keyed
-   mapping.
-4. Implement OCR → parser → quality gate → vision-LLM escalation and the
+1. Implement receipt creation/review/confirmation (server then mobile):
+   persist items/extras/total and `createdByMemberId`, reconcile
+   `items + extras = total`, require payment shares to sum exactly to the total
+   before confirmation, and lock confirmed financial data.
+2. Add a receipt read DTO with items, claims, payment shares, and (optionally)
+   claim events, plus the mobile claim/moderation UI. Keep the current
+   self-service and host/creator authorization rules.
+3. Add balance endpoints/UI on top of persisted payment shares and confirmed
+   claims, mapping member ids to principals with `listTripMemberPrincipals` +
+   `toPrincipalContributions`. Do not infer `paidCents` from the uploader.
+4. Design settlement writes and lifecycle, including how a recorded settlement
+   interacts with later claim/share changes.
+5. Implement OCR → parser → quality gate → vision-LLM escalation and the
    labeled-corpus evaluation harness.
-5. Add account deletion, guest/account lifecycle cleanup, and guest-merge
-   conflict-resolution UX, including same-item duplicate claims.
-6. After explicit authorization: configure remote D1/R2, replace the
-   `database_id` placeholder, apply migrations remotely, set
+6. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
+   resolution; then, only with explicit authorization, configure remote D1/R2,
+   replace the `database_id` placeholder, apply migrations remotely, set
    `RATE_LIMIT_PEPPER`, and deploy.
 
 ## New Session Startup Prompt
 
 Read `AGENTS.md` (and `apps/mobile/AGENTS.md` when touching the app), then this
-handoff. Inspect `git status`, `git log --oneline -8`, and verify the described
+handoff. Inspect `git status`, `git log --oneline -10`, and verify the described
 state against the repository. Load only the relevant `docs/architecture.md`
 sections and ADRs; do not preload the whole `docs/` tree. Preserve all existing
 changes. Use Bun 1.4.5 or newer and Node >= 22.13 (nvm default 26.14.0); a fresh
@@ -258,14 +226,16 @@ capabilities: use `trip.getJoinCode`/`trip.rotateJoinCode` as host only, and
 `trip.join` for redemption. Do not expose the code in trip DTOs or to non-hosts,
 and do not distinguish invalid/expired/locked codes. Join limits are 20/IP and
 100/code per 10 minutes. Removed members reactivate; merged guest history is not
-rewritten. ADR-0012 is Proposed for payment shares (1..N), self-service own-item claims,
-host moderation, and optional receipt-creator moderation via a host-only trip
-setting; read it and resolve its open questions before writing schema/API/UI
-code. There is no payer attribution, receipt flow, claim/settlement write,
-balance endpoint, or conflict-resolution UI yet. The merge-aware query layer is
-implemented: use `listTripMemberPrincipals` + `toPrincipalContributions` for
-balances, and call `checkItemClaimIntegrity` / `checkSettlementIntegrity`
-before any claim or settlement write. The manual web smoke test has verified
-guest creation, Google merge, sign-out/re-login, host invite, and cross-browser
-join; native/device, magic-link retry, CAPTCHA, and deployment remain
-unverified. Do not deploy or run remote migrations without authorization.
+rewritten. ADR-0012 is accepted: payment shares are positive EUR-cent rows that
+must sum exactly to the receipt total; only the host/receipt creator may replace
+them while the receipt is unconfirmed; claims are self-service for the caller's
+own active membership; the host can always moderate; the creator can moderate
+only with `host_and_receipt_creator`; the default is `host_only`; every accepted
+claim/removal appends to `item_claim_events`; and any settlement freezes
+claim/share mutations. Migration `0004` is applied to local D1 only. There is no
+receipt creation/review/confirmation endpoint, balance endpoint, settlement
+write, OCR, or mobile claim UI yet. The merge-aware query layer is implemented:
+use `listTripMemberPrincipals` + `toPrincipalContributions` for balances, and
+call `checkItemClaimIntegrity` / `checkSettlementIntegrity` before any claim or
+settlement write. Do not deploy or run remote migrations without explicit
+authorization.
