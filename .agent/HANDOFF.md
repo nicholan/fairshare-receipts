@@ -3,194 +3,180 @@
 ## Goal
 
 FairShare Receipts — Phase 1 domain logic and Phase 2 API/identity remain in
-place. This session added the first domain vertical slice: a pure tRPC contract
-package, authorized trip create/list/get procedures, and mobile trip
-list/create/detail screens using TanStack Query.
+place, and the trip shell now includes join-by-code. This session implemented
+the join-code policy, host-only code display/rotation, redemption with
+reactivation, rate limiting, and the mobile join/invite flows.
 
-The next development step is the join-by-code flow and its policy, followed by
-receipt payer attribution and the receipt/claim/balance path. Do not expose the
-stored join code or add balance endpoints before those decisions are recorded.
+The next development step is the receipt payer-attribution decision and the
+receipt/claim/balance path. Do not add balance endpoints or infer `paidCents`
+before that decision.
 
 ## Status
 
 - Completed this session:
-  - **Pure tRPC contract package.** Added `packages/trpc`
-    (`@fairshare/trpc`) with a transport-neutral context (`caller` +
-    `services`), `protectedProcedure`, trip procedures, and a shared-vocabulary
-    error formatter. The package root is type-only; the runtime router is the
-    `./router` subpath for `apps/api`. A purity test rejects imports of
-    `@fairshare/db`, Drizzle, Hono, Cloudflare, React, or Expo (ADR-0009).
-  - **Shared trip contracts.** Added `tripSummary`, `tripDetail`,
-    `tripMemberSummary`, `tripListResponse`, and `tripGetInput`; added
-    `apiErrorInfoSchema`; moved `isoTimestampSchema` to `common.ts`. The create
-    input is strict and no longer accepts `participantNames` (ADR-0010).
-  - **Atomic trip creation.** Added `createTripWithHost` using a D1 batch and a
-    shared unique-constraint helper. The API service generates ids and a join
-    code, retries code collisions, and never inserts a null-principal
-    membership. No migration was needed.
-  - **API mount and services.** Added `apps/api/src/trpc/services.ts` (trip
-    DTO mapping and authorization) and `mount.ts` (fetch handler). `/trpc` is
-    mounted after the global db/auth/origin middleware, with a 64 KiB body cap,
-    `Cache-Control: no-store`, and sanitized internal-error logging. `/auth`
-    remains REST.
-  - **Mobile transport and cache boundary.** Added the tRPC `httpLink` client,
-    an absolute-URL→same-origin-path adapter that delegates to the existing
-    `authorizedFetch`, tRPC error normalization, a retry policy, and a per-tree
-    TanStack Query client. `AuthProvider` clears the query cache synchronously
-    before a principal change, including guest→account upgrades and merges.
-  - **Mobile trip screens.** Added a Trips tab and list/create/detail screens.
-    The detail shows active, non-conflict members and `viewerMemberId`; no
-    receipt, claim, balance, settlement, or join UI was added.
-  - **Tests and docs.** Added 3 shared tests, 10 tRPC contract tests, 9 API
-    integration tests, and 17 mobile tests. Updated architecture, AGENTS,
-    README, subproject READMEs, the ADR index, and ADR-0009/0010.
+  - **Join policy (ADR-0011).** Codes expire after 30 days from creation or
+    rotation, are host-only, can be rotated, and are protected by 20 attempts
+    per IP per 10 minutes plus 100 attempts per submitted code per 10 minutes.
+    Invalid, expired, locked, and per-code-limited attempts share one generic
+    invalid-code response. Removed members reactivate their existing membership.
+  - **Shared contracts.** Added `tripJoinCodeResponseSchema`, a normalized strict
+    `tripJoinInputSchema` (trim + uppercase, unambiguous alphabet), exported
+    `JOIN_CODE_REGEX`, and corrected the alphabet comment to exclude 0/O and 1/I
+    (L remains in the 32-character alphabet for unbiased modulo generation).
+  - **DB helpers.** Added `findTripByJoinCode`, `findTripMemberByPrincipal`,
+    `addTripMember`, `reactivateTripMember`, and `updateTripJoinCode`.
+    `createTripWithHost` now stores a 30-day `joinCodeExpiresAt`. No migration
+    was needed.
+  - **tRPC procedures.** Added `trip.join`, host-only `trip.getJoinCode`, and
+    host-only `trip.rotateJoinCode`. Join rate limits return `TOO_MANY_REQUESTS`
+    with `retryAfterSeconds`; invalid codes return `NOT_FOUND` with generic copy.
+    The error formatter now carries retry metadata in `data.apiError`.
+  - **API services.** Join checks the IP limit, the per-code limit, code
+    existence/expiry/lock, then returns the existing active detail, reactivates
+    a removed row, or inserts a non-host membership. `trip.getJoinCode` returns
+    `not_found` to non-members and `forbidden` to active non-hosts. Rotation
+    resets the code, expiry, failure count, and lock. The mount supplies the
+    trusted client IP and `RATE_LIMIT_PEPPER` to the service.
+  - **Mobile.** Added the join-by-code screen and trips-list Join action.
+    Hosts see an Invite card with the code, expiry, Share, and a confirmed New
+    code action. Non-hosts never request the code. Join errors use
+    join-specific copy for the generic `not_found`.
+  - **Tests and docs.** Added 3 shared schema tests, 5 tRPC contract tests, 7
+    API tests, and 3 mobile tests. Updated architecture, README, subproject
+    READMEs, ADR index, ADR-0011, AGENTS context loading, and this handoff.
 - In progress:
-  - None in code. The docs/handoff commit contains the architecture, ADR, and
-    status updates for this session.
+  - None in code. The docs/handoff commit is being finalized.
 - Prior work still in place:
   - Auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS verification,
     local hashed sessions, guest upgrade/merge, CORS, D1 rate limits, hourly
     cleanup. Do not regress ADR-0008.
+  - Pure `packages/trpc` contract, `/trpc` mount, trip create/list/get, mobile
+    trip list/create/detail, TanStack Query cache clearing.
   - Twelve Drizzle tables; migrations `0000`–`0003` applied to local D1 only.
-  - Query layer: merge-aware principal attribution, chunked D1 reads, and
-    claim/settlement integrity checks.
+  - Merge-aware principal attribution, chunked reads, claim/settlement
+    integrity checks.
   - Currency EUR-only (ADR-0006); extraction contract only; no OCR/LLM.
 
 ## Decisions and Constraints
 
-- **tRPC lives in a pure package.** `packages/trpc` owns procedures, context
-  ports, and the error formatter. It must not import `packages/db`, Drizzle,
-  Hono, Cloudflare globals, React, React Native, Expo, or application code.
-  `apps/api` owns runtime services, D1, Hono, and Cloudflare wiring (ADR-0009).
-- **Mobile imports the router type only.** Use
-  `import type { AppRouter } from "@fairshare/trpc"`. Never import the runtime
-  `@fairshare/trpc/router` into mobile. The package root intentionally has no
-  runtime exports.
-- **`httpLink`, not `httpBatchLink`.** A mixed tRPC batch is not an HTTP 401, so
-  the existing single 401 refresh/retry would be skipped; replaying a batch
-  could re-execute mutations. Add batching only with a tRPC-aware auth link and
-  tests.
-- **The shared error vocabularies meet in `data.apiError`.** REST keeps
-  `{ error: { code, message, retryAfterSeconds? } }`. tRPC keeps its native
-  outer envelope and puts the same object in `error.data.apiError`. Internal and
-  input-validation messages are generic; stacks are stripped. Client
-  normalization lives in `apps/mobile/src/trpc/errors.ts`.
-- **Trip creation derives the host from the session.** `hostName` is display
-  only. The create input is strict; `participantNames` is rejected rather than
-  ignored. Invite placeholders need a separate claim/join design (ADR-0010).
-- **Join code is stored but never returned.** It is generated with
-  `createJoinCode`; collision retries are bounded at 5. Do not expose it until
-  the join endpoint's TTL, lockout, rotation, and visibility policy exists.
-- **Trip member responses exclude sensitive fields.** No `principalId`,
-  `joinCode`, `imageKey`, raw Drizzle rows, balances, or payer data. `trip.get`
-  returns active, non-conflict members and `viewerMemberId`; removed and
-  conflict/history members are deferred.
-- **`trip.list` is session-scoped.** It uses `listTripsForPrincipal`, never a
-  caller-supplied principal id, and filters removed memberships. `trip.get`
-  uses `findTripAccess`; non-members, removed members, and missing trips all
-  return `not_found`.
-- **Join codes and trip creation are not rate-limited yet.** The `/trpc` body
-  cap is 64 KiB. Add explicit abuse controls with the join/creation follow-up.
-- **Query cache is principal-scoped.** `AuthProvider` calls
-  `onSessionBoundary` before changing principal state; the root clears and
-  cancels queries. Do not persist receipt data. A same-principal token refresh
-  must not clear the cache.
-- **Do not enable tRPC method override.** The global cookie-origin guard covers
-  cookie-bearing tRPC mutations; a GET mutation must not bypass it.
+- **Join code lifetime and exposure.** A code is valid for 30 days from creation
+  or rotation. Only the host can fetch or rotate it; `trip.get`, `trip.list`,
+  `trip.create`, and `trip.join` never include it. Null `joinCodeExpiresAt`
+  (legacy rows) is invalid; rotate to issue a new code (ADR-0011).
+- **Rotation.** `trip.rotateJoinCode` generates a new code, resets expiry to 30
+  days, clears `join_code_failed_attempts`/`join_code_locked_until`, and
+  invalidates the old code immediately. There is no grace period.
+- **One invalid-code response.** Nonexistent, expired, locked, and per-code
+  limited attempts all map to the same `not_found` domain result. Do not add
+  distinct expired/invalid/rate-limited responses for unauthenticated code
+  guessing.
+- **Rate limits.** Per-IP 20/10 minutes returns `rate_limited` with retry
+  metadata. Per-code 100/10 minutes returns the generic invalid-code result; it
+  is attempt-based because a failed lookup cannot identify a trip row. The
+  `trips.join_code_failed_attempts`/`join_code_locked_until` columns are honored
+  when set but are not written by this flow.
+- **Reactivation.** Join looks up the caller's own `(trip_id, principal_id)` row.
+  An active row is idempotent; a removed row is reactivated, updates its display
+  name, and preserves `is_host`. A new membership is non-host. A merged guest's
+  removed/conflict row is not rewritten; a new account row may coexist with that
+  history until conflict resolution (ADR-0011).
+- **Code input.** The server strips whitespace and uppercases before validating
+  the six-character alphabet. The mobile input filters to the alphabet as the
+  user types. Do not reject a lowercase pasted code.
+- **Security.** Treat the code as a capability. Never log it, put it in a URL,
+  or return it to non-hosts. `/trpc` responses remain `Cache-Control: no-store`.
+- **No migration.** The schema already had join-code expiry/failure/lock columns.
+  Do not add a migration for this policy.
 - **No payer attribution.** `receipts` still has no payer column; do not infer
-  `paidCents` from the uploader, client, or total. Record an ADR before adding a
-  payer or balance endpoint.
-- **No new migration in this session.** The schema already supported the trip
-  slice. Remote migration/deployment remains unauthorized.
-- **No new UI beyond trips.** Receipts, claims, balances, settlements, and join
-  screens are next.
+  `paidCents` from the uploader, client, or total. Record an ADR before balance
+  endpoints.
+- **No receipt/claim/settlement writes.** The integrity checks remain read-only.
+  Claims must require a confirmed receipt; removed/merged-member policy remains
+  endpoint work.
+- **No new dependencies.** The join flow reuses Hono, Drizzle, Valibot, tRPC,
+  TanStack Query, and the existing D1 limiter. No EAS, deployment, or remote
+  migrations.
 
 ## Files
 
-- `packages/trpc/` — pure tRPC package: context ports, router, procedures,
-  error formatter, package-purity test, and fake-service contract tests.
-- `packages/shared/src/schemas/trip.ts` — strict create input and trip DTOs.
-- `packages/shared/src/schemas/api.ts` — shared error info and REST envelope.
-- `packages/shared/src/schemas/common.ts` — exported ISO timestamp schema.
-- `packages/db/src/queries/trips.ts` — `createTripWithHost` D1 batch.
-- `packages/db/src/queries/errors.ts` — unique-constraint helper.
-- `apps/api/src/trpc/services.ts` — trip services, DTO mapping, authorization.
-- `apps/api/src/trpc/mount.ts` — `/trpc` fetch handler and no-store wrapper.
-- `apps/api/src/app.ts` — mount, body limit, middleware order.
-- `apps/api/test/trips-trpc.test.ts` — trip tRPC integration tests.
-- `apps/mobile/src/trpc/` — client, URL adapter, errors, retry policy, query
-  client, provider, focus manager, and tests.
-- `apps/mobile/src/app/_layout.tsx` — Query/Auth/tRPC provider tree.
-- `apps/mobile/src/auth/auth-context.tsx` — session-boundary cache clearing.
-- `apps/mobile/src/app/(tabs)/trips.tsx` — trips list.
-- `apps/mobile/src/app/trip/new.tsx` — trip create form.
-- `apps/mobile/src/app/trip/[tripId].tsx` — trip detail.
-- `docs/decisions/0009-trpc-contract-package.md` — transport/boundary decision.
-- `docs/decisions/0010-trip-creation-host-and-placeholders.md` — trip creation.
-- `docs/architecture.md`, `AGENTS.md`, `README.md`, subproject READMEs — updated
-  boundaries, status, test counts, and open issues.
+- `docs/decisions/0011-join-code-policy.md` — join policy and trade-offs.
+- `packages/shared/src/schemas/common.ts` — `JOIN_CODE_REGEX`, alphabet comment.
+- `packages/shared/src/schemas/trip.ts` — normalized join input and host code
+  response schema.
+- `packages/shared/src/schemas/schemas.test.ts` — join contract tests.
+- `packages/db/src/queries/trips.ts` — join lookup/add/reactivate/rotate helpers
+  and create-time expiry.
+- `packages/trpc/src/context.ts` — join and join-code service ports/results.
+- `packages/trpc/src/routers/trips.ts` — join/getJoinCode/rotate procedures.
+- `packages/trpc/src/errors.ts`, `packages/trpc/src/trpc.ts` — retry metadata.
+- `packages/trpc/src/router.test.ts` — join mapping, forbidden, retry tests.
+- `apps/api/src/trpc/services.ts` — rate limits, redemption, reactivation,
+  rotation, host-only code.
+- `apps/api/src/trpc/mount.ts` — client IP/pepper in service options.
+- `apps/api/src/http/rate-limit.ts` — join IP/code limit configs.
+- `apps/api/test/trips-trpc.test.ts` — join/rotation/reactivation/rate-limit
+  integration tests.
+- `apps/mobile/src/app/trip/join.tsx` — join-by-code screen.
+- `apps/mobile/src/app/trip/[tripId].tsx` — host invite card, share, rotate.
+- `apps/mobile/src/app/(tabs)/trips.tsx` — Join/New actions.
+- `apps/mobile/src/app/_layout.tsx` — join route.
+- `apps/mobile/src/trips/join-code.ts` + test — input normalization.
+- `apps/mobile/src/trpc/errors.ts` + test — join-specific error copy.
+- `docs/architecture.md`, `README.md`, `apps/api/README.md`,
+  `apps/mobile/README.md`, `AGENTS.md` — status, counts, policy, next steps.
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `4a95c77`.
-- Commits this session:
-  - `178e55d` — `feat: add tRPC trip slice across API and mobile`
-  - the final `docs:` commit — ADR-0009/0010, architecture, AGENTS, READMEs,
-    and this handoff
-- Working tree is clean.
+- Branch `main`; `origin/main` is at `cb0995f`; local `main` is two commits ahead.
+- Existing commits: `178e55d` (trip tRPC slice), `cb0995f` (trip docs).
+- This session's feature commit: `b2f4e87` — `feat: add join-code redemption and host invite flow`.
+- The final docs/handoff commit contains ADR-0011, architecture, AGENTS, READMEs,
+  and this handoff. The working tree is clean after that commit.
 - No remote push, production migration, or deployment was performed.
-- `.dsh/` remains ignored. `.expo/` is generated and ignored; the local typed
-  routes needed one `expo start` to regenerate after adding trip routes.
+- `.dsh/` remains ignored. `.expo/` is generated and ignored.
 
 ## Verification
 
-- `bun run lint` — passed, 174 files checked (Biome).
+- `bun run lint` — passed, 178 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 241 tests:
-  - 100 `bun:test` cases in `packages/shared` (6 files)
-  - 10 `bun:test` cases in `packages/trpc` (2 files)
-  - 92 Vitest cases in `apps/api` (9 files, including 9 trip tRPC cases)
-  - 39 `bun:test` cases in `apps/mobile` (9 files, including 17 tRPC/query
-    cases)
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed; the bundle includes the trip routes.
-- `cd packages/db && bunx drizzle-kit check` — passed.
-- `git diff --check` — passed before the feature and docs commits.
-- Not run: manual web/native smoke test, Android build, live Supabase flows,
-  remote migrations, or deployment. The Vitest API suite used local D1 through
+- `bun run test` — passed 259 tests:
+  - 103 `bun:test` cases in `packages/shared` (6 files)
+  - 15 `bun:test` cases in `packages/trpc` (2 files)
+  - 99 Vitest cases in `apps/api` (9 files, including 16 trip tRPC cases)
+  - 42 `bun:test` cases in `apps/mobile` (10 files)
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed; the export includes `/trip/join`, `/trip/new`, and `/trip/[tripId]`.
+- `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
+- `git diff --check` — passed before the commit.
+- Not run: manual web/device smoke test, Android build, live Supabase flows,
+  remote migrations, or deployment. API tests use local D1 through
   `@cloudflare/vitest-plugin`; no remote database was touched.
 
 ## Open Issues / Assumptions
 
-- **Join policy.** The join code is stored but not exposed. TTL, failed-attempt
-  lockout, rotation, per-code/per-IP limits, and soft-removed-member
-  reactivation are still undecided and unimplemented.
-- **No receipt/claim/balance path.** Receipt entry/review, item claims,
+- **Per-code limit can deny legitimate joins.** A targeted attack can consume
+  the 100-attempt window for a known code and make it return invalid for up to
+  ten minutes. The host must rotate after the window. The per-IP limit is the
+  main rate control.
+- **Merged guest history is not rewritten.** Joining as an account with only a
+  removed/merged guest history creates a new account membership. The guest row
+  remains, and same-item duplicate claims are still part of conflict resolution.
+- **Trip lock columns are mostly reserved.** `join_code_failed_attempts` and
+  `join_code_locked_until` are honored but not incremented by this flow. A
+  future host lock or failure-policy change can use them.
+- **Legacy null expiry.** Trips created before this session have
+  `joinCodeExpiresAt = null` and cannot be joined. Their host sees the code with
+  an "expired/rotate" message and can rotate it.
+- **No payer/receipt/claim/balance path.** Receipt entry/review, item claims,
   settlement writes, and balances are not built. The integrity checks are
-  read-only and must be called by the future writes inside a stable
-  authorization/write sequence.
-- **No payer attribution.** `paidCents` cannot be derived from persisted
-  receipts. Record the payer model before balance endpoints.
-- **Conflict/history members.** `trip.get` hides removed and merged-conflict
-  members. Same-item duplicate claims across an unresolved merge conflict and a
-  history/conflict UI remain open.
-- **Trip creation abuse controls.** The `/trpc` body cap is the only bound;
-  there is no per-principal creation rate limit yet.
-- **`trip.list` edge.** It lists active preferred memberships but authorization
-  uses `findTripAccess`; a data-inconsistent merged/conflict row could appear
-  in the list and return 404 on open. The merge/conflict work should verify
-  list/detail consistency.
-- **No batching.** Revisit only with a tRPC-aware auth link and a mixed/401 test.
-- **Client error mapping is a helper, not a link.** `toApiClientError` and
-  `describeDomainError` normalize tRPC failures; there is no custom tRPC link.
-  Non-tRPC pre-handler failures (origin guard, body limit) can surface as a
-  generic invalid-response error.
-- **Manual UI verification.** Web export and typecheck passed, but no browser
-  or device smoke test was performed this session. The pre-existing local
-  `Secure` cookie caveat on `http://localhost` still applies.
-- **No package/db test runner.** `packages/db` query behavior is covered through
-  the API Vitest suite.
-- **Remote deployment.** `database_id` is still a placeholder; Wrangler is not
+  read-only.
+- **No manual client smoke test.** Web export and typecheck passed, but no
+  browser/device join/invite smoke test was performed. The local `Secure` cookie
+  caveat on `http://localhost` still applies.
+- **No trip-creation rate limit.** Creation is bounded by the `/trpc` body cap
+  and the authenticated session.
+- **No packages/db runner.** Query behavior is covered through API Vitest.
+- **Remote deployment.** `database_id` is a placeholder; Wrangler is not
   authenticated; no remote D1/R2 migration or deployment.
 - **Pre-existing tooling notes.** `expo lint` is unusable under TypeScript 7;
   use root Biome. Expo SDK patch drift and Bun duplicate-package warnings are
@@ -198,22 +184,18 @@ stored join code or add balance endpoints before those decisions are recorded.
 
 ## Next Steps
 
-1. Implement join-by-code with a written TTL/lockout/visibility policy,
-   per-code/per-IP limits, and soft-removed-member reactivation. Add the mobile
-   join screen and expose the host's code only after that policy is recorded.
-2. Record the receipt payer-attribution ADR, then add receipt entry/review and
-   item claims. Claims must require a confirmed receipt and reject removed or
-   merged members according to the recorded policy.
-3. Add settlement writes and balance endpoints using
-   `checkItemClaimIntegrity` / `checkSettlementIntegrity`, with tests proving a
-   failed check writes nothing.
-4. Implement OCR → parser → quality gate → vision-LLM escalation and the
-   evaluation harness against a labeled receipt corpus.
-5. Resolve guest-merge conflict claims, add member history/conflict UI, and
-   finish account deletion/lifecycle cleanup.
-6. After explicit authorization: configure remote D1/R2, replace the
-   `database_id` placeholder, apply migrations, set `RATE_LIMIT_PEPPER`, and
-   deploy.
+1. Record the receipt payer-attribution ADR, then add receipt entry/review and
+   item claims with server-side confirmation and member-policy checks.
+2. Add settlement writes and balance endpoints on top of the existing
+   `checkItemClaimIntegrity` / `checkSettlementIntegrity` checks and
+   principal-keyed mapping.
+3. Implement OCR → parser → quality gate → vision-LLM escalation and the
+   labeled-corpus evaluation harness.
+4. Add account deletion, guest/account lifecycle cleanup, and guest-merge
+   conflict-resolution UX, including same-item duplicate claims.
+5. After explicit authorization: configure remote D1/R2, replace the
+   `database_id` placeholder, apply migrations remotely, set
+   `RATE_LIMIT_PEPPER`, and deploy.
 
 ## New Session Startup Prompt
 
@@ -230,11 +212,12 @@ and domain requests use the local session only. tRPC procedures live in the pure
 `packages/trpc` package; `apps/api` owns runtime services and mounts `/trpc`
 after the auth/origin middleware. Mobile imports only the `AppRouter` type and
 uses `httpLink` + TanStack Query; `/auth` stays REST. Do not use
-`httpBatchLink` without a tRPC-aware auth link. Trip creation derives the host
-from the session, rejects `participantNames`, and does not expose the join code.
-`trip.get` returns active, non-conflict members and `viewerMemberId`; non-members
-and missing trips are both `not_found`. The query cache is cleared on principal
-changes. There is no payer attribution, receipt flow, claim/settlement write,
+`httpBatchLink` without a tRPC-aware auth link. Join codes are 30-day host-only
+capabilities: use `trip.getJoinCode`/`trip.rotateJoinCode` as host only, and
+`trip.join` for redemption. Do not expose the code in trip DTOs or to non-hosts,
+and do not distinguish invalid/expired/locked codes. Join limits are 20/IP and
+100/code per 10 minutes. Removed members reactivate; merged guest history is not
+rewritten. There is no payer attribution, receipt flow, claim/settlement write,
 balance endpoint, or conflict-resolution UI yet. The merge-aware query layer is
 implemented: use `listTripMemberPrincipals` + `toPrincipalContributions` for
 balances, and call `checkItemClaimIntegrity` / `checkSettlementIntegrity`

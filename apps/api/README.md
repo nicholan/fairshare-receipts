@@ -4,15 +4,18 @@ Hono API on Cloudflare Workers for FairShare Receipts. The Worker exposes the au
 
 ## Routes
 
-| Method | Path                | Auth                                   | Purpose                                            |
-| ------ | ------------------- | -------------------------------------- | -------------------------------------------------- |
-| `POST` | `/auth/exchange`    | Supabase access token in the JSON body | Exchange a Supabase token once for a local session |
-| `GET`  | `/auth/session`     | Local cookie or bearer token           | Return the resolved principal and session expiry   |
-| `POST` | `/auth/logout`      | Local cookie or bearer token           | Revoke the local session and clear the web cookie  |
-| `GET`  | `/`                 | None                                   | Placeholder root response                          |
-| `POST` | `/trpc/trip.create` | Local cookie or bearer token           | Create a trip and its host membership              |
-| `GET`  | `/trpc/trip.list`   | Local cookie or bearer token           | List the caller's active trips                     |
-| `GET`  | `/trpc/trip.get`    | Local cookie or bearer token           | Read one trip and its active members               |
+| Method | Path                        | Auth                                   | Purpose                                            |
+| ------ | --------------------------- | -------------------------------------- | -------------------------------------------------- |
+| `POST` | `/auth/exchange`            | Supabase access token in the JSON body | Exchange a Supabase token once for a local session |
+| `GET`  | `/auth/session`             | Local cookie or bearer token           | Return the resolved principal and session expiry   |
+| `POST` | `/auth/logout`              | Local cookie or bearer token           | Revoke the local session and clear the web cookie  |
+| `GET`  | `/`                         | None                                   | Placeholder root response                          |
+| `POST` | `/trpc/trip.create`         | Local cookie or bearer token           | Create a trip and its host membership              |
+| `GET`  | `/trpc/trip.list`           | Local cookie or bearer token           | List the caller's active trips                     |
+| `GET`  | `/trpc/trip.get`            | Local cookie or bearer token           | Read one trip and its active members               |
+| `POST` | `/trpc/trip.join`           | Local cookie or bearer token           | Redeem a join code and create/reactivate a member  |
+| `GET`  | `/trpc/trip.getJoinCode`    | Local cookie or bearer token (host)    | Read the current host-only join code and expiry    |
+| `POST` | `/trpc/trip.rotateJoinCode` | Local cookie or bearer token (host)    | Replace the join code and reset its 30-day expiry  |
 
 `/auth/exchange` requires explicit `transport: "cookie" | "bearer"`, `Content-Type: application/json`, and a body of at most 16 KiB. Cookie transport sets the `__Host-fairshare_session` cookie and omits the raw token from the response; bearer transport returns `token`. Any request carrying the session cookie — including bearer transport and tRPC mutations — must include an allowlisted `Origin`; a cookie session is not used as the exchange’s current session in bearer mode. Logout revokes both a bearer credential and a separately presented cookie session. REST errors use `{ "error": { "code", "message", "retryAfterSeconds"? } }`, including `payload_too_large` (413) and `unsupported_media_type` (415). tRPC keeps its native envelope and puts the same stable `{ code, message, retryAfterSeconds? }` in `error.data.apiError`.
 
@@ -29,7 +32,7 @@ bun run test        # Vitest in the Workers runtime; local D1 with migrations
 bun run typecheck   # tsc --noEmit
 ```
 
-The Vitest suite (9 files, 92 cases) uses `@cloudflare/vitest-plugin` and applies `packages/db/drizzle` migrations to an isolated local D1 database. It covers identity queries, JWT verification (including required role claims), exchange/session/logout, guest upgrade and merge, rate limits and identifier hashing, cleanup, CORS/origin checks, membership authorization, trip create/list/get, host-membership creation, join-code retry, sensitive-field exclusion, and tRPC error/body limits. The pure tRPC router contract is tested separately in `packages/trpc`; there is no API test runner for mobile or the db package separately.
+The Vitest suite (9 files, 99 cases) uses `@cloudflare/vitest-plugin` and applies `packages/db/drizzle` migrations to an isolated local D1 database. It covers identity queries, JWT verification (including required role claims), exchange/session/logout, guest upgrade and merge, rate limits and identifier hashing, cleanup, CORS/origin checks, membership authorization, trip create/list/get/join, host-membership creation, join-code retry/rotation/reactivation, join rate limits, host-only code access, sensitive-field exclusion, and tRPC error/body limits. The pure tRPC router contract is tested separately in `packages/trpc`; there is no API test runner for mobile or the db package separately.
 
 ## Configuration
 

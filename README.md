@@ -2,7 +2,7 @@
 
 Collaborative receipt splitting for groups: photograph a receipt, extract the line items, let everyone claim what they had, and simplify the trip's debts into fewer transfers.
 
-**Status:** ongoing hobby project · Phase 1 (money and splitting domain) complete · Phase 2 (database, API, identity) in progress · first trip slice (tRPC contract package, trip create/list/detail) implemented · last verified 2026-12-05
+**Status:** ongoing hobby project · Phase 1 (money and splitting domain) complete · Phase 2 (database, API, identity) in progress · trip slice (tRPC contract package, trip create/list/detail/join) implemented · last verified 2026-12-05
 
 ## Product goal
 
@@ -28,37 +28,37 @@ FairShare Receipts is a hobby project. I am building it to learn AI engineering 
 
 ## Status
 
-Verified on 2026-12-05 with Bun 1.4.5 and Node 26.14.0 by running `bun run lint` (174 files), `bun run typecheck` (5/5 workspaces), and `bun run test` (241 tests); CI runs the same checks plus a web bundle on pushes and pull requests.
+Verified on 2026-12-05 with Bun 1.4.5 and Node 26.14.0 by running `bun run lint`, `bun run typecheck` (5/5 workspaces), and `bun run test` (259 tests); CI runs the same checks plus a web bundle on pushes and pull requests.
 
-| Area                                     | State                      | Notes                                                                                                                                                                                                |
-| ---------------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Money, allocation, splitting, debt logic | Implemented                | `packages/shared/src/{money,allocate,split,debts}.ts`, covered by tests                                                                                                                              |
-| Shared Valibot contracts                 | Implemented                | Trip, claim, settlement, receipt-extraction, auth-session, and API-error schemas                                                                                                                     |
-| Test suite                               | Implemented                | 100 `bun:test` cases in `packages/shared`; 10 in `packages/trpc`; 92 Vitest cases in `apps/api` against local D1; 39 `bun:test` cases in `apps/mobile`                                               |
-| Database schema and migration            | Implemented (local)        | Twelve Drizzle tables; `0000`–`0003` migrations applied to local D1 only                                                                                                                             |
-| Domain query layer                       | Implemented                | Trip/member/receipt reads, atomic trip + host creation, merge-aware principal-keyed contribution mapping, D1-safe bound-parameter chunking, and query-layer cross-trip claim/settlement checks       |
-| Cloudflare bindings                      | Configured                 | D1 `DB` used by the auth layer; R2 `RECEIPTS` has no read/write code yet                                                                                                                             |
-| API                                      | Implemented (auth + trips) | Hono auth endpoints plus `/trpc` with `trip.create`, `trip.list`, and `trip.get`; JWKS verification, local sessions, CORS, CSRF/origin checks, rate limits, tRPC body cap, hourly cleanup            |
-| Mobile app                               | Implemented (auth + trips) | Expo Router auth and trip list/create/detail screens; Supabase PKCE sign-in/upgrade, exchange, local session bootstrap/refresh, SecureStore on native, HttpOnly cookie on web, tRPC + TanStack Query |
-| OCR, parser, quality gate, LLM adapters  | Not started                | Contract, strict amount parser, and reconciliation gate only                                                                                                                                         |
-| Identity and auth                        | Implemented (API+client)   | ADR-0007/0008; guest/account principals, hashed local sessions, exchange, guest upgrade/merge, hardened client flows; live Supabase/dashboard verification pending                                   |
-| Domain endpoints, deployment             | Partial                    | Auth and trip tRPC endpoints exist; receipts, claims, balances, settlements, and deployment are pending; D1 id is a placeholder; Wrangler not authenticated                                          |
+| Area                                     | State                      | Notes                                                                                                                                                                                                       |
+| ---------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Money, allocation, splitting, debt logic | Implemented                | `packages/shared/src/{money,allocate,split,debts}.ts`, covered by tests                                                                                                                                     |
+| Shared Valibot contracts                 | Implemented                | Trip, claim, settlement, receipt-extraction, auth-session, and API-error schemas                                                                                                                            |
+| Test suite                               | Implemented                | 103 `bun:test` cases in `packages/shared`; 15 in `packages/trpc`; 99 Vitest cases in `apps/api` against local D1; 42 `bun:test` cases in `apps/mobile`                                                      |
+| Database schema and migration            | Implemented (local)        | Twelve Drizzle tables; `0000`–`0003` migrations applied to local D1 only                                                                                                                                    |
+| Domain query layer                       | Implemented                | Trip/member/receipt reads, atomic trip + host creation, join-code lookup/reactivation/rotation, merge-aware principal-keyed contribution mapping, chunking, and query-layer integrity checks                |
+| Cloudflare bindings                      | Configured                 | D1 `DB` used by the auth layer; R2 `RECEIPTS` has no read/write code yet                                                                                                                                    |
+| API                                      | Implemented (auth + trips) | Hono auth endpoints plus `/trpc` with trip create/list/get/join and host-only join-code get/rotate; JWKS verification, local sessions, CORS, CSRF/origin checks, rate limits, tRPC body cap, hourly cleanup |
+| Mobile app                               | Implemented (auth + trips) | Expo Router auth, trip list/create/detail, join-by-code, and host invite/rotation surfaces; Supabase PKCE auth, SecureStore/HttpOnly sessions, tRPC + TanStack Query                                        |
+| OCR, parser, quality gate, LLM adapters  | Not started                | Contract, strict amount parser, and reconciliation gate only                                                                                                                                                |
+| Identity and auth                        | Implemented (API+client)   | ADR-0007/0008; guest/account principals, hashed local sessions, exchange, guest upgrade/merge, hardened client flows; live Supabase/dashboard verification pending                                          |
+| Domain endpoints, deployment             | Partial                    | Auth and trip tRPC endpoints exist; receipts, claims, balances, settlements, and deployment are pending; D1 id is a placeholder; Wrangler not authenticated                                                 |
 
 ## Tech stack
 
-| Layer          | Technology                                                                                              |
-| -------------- | ------------------------------------------------------------------------------------------------------- |
-| Language       | TypeScript with strict settings across all workspaces                                                   |
-| Monorepo       | Bun 1.4.5 workspaces (five workspaces) with root lint, format, test, typecheck                          |
-| Mobile         | Expo SDK 58, React Native 0.88, Expo Router                                                             |
-| API            | Hono 4 on Cloudflare Workers, Wrangler 4; tRPC v11 fetch adapter                                        |
-| Database       | Cloudflare D1 with Drizzle ORM and drizzle-kit migrations                                               |
-| Authentication | Supabase Auth (credential verification) + local D1 sessions (API and client implemented)                |
-| Object storage | Cloudflare R2 (binding only)                                                                            |
-| Validation     | Valibot contracts in `packages/shared`                                                                  |
-| Client state   | TanStack Query v5 with the tRPC v11 integration (`httpLink`)                                            |
-| Quality        | Biome 2 (lint and format), `bun:test`, Vitest with `@cloudflare/vitest-plugin`, `tsc --noEmit`          |
-| Planned        | Join-by-code, receipt capture/OCR, payer attribution, claims, balances, settlements, evaluation harness |
+| Layer          | Technology                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| Language       | TypeScript with strict settings across all workspaces                                          |
+| Monorepo       | Bun 1.4.5 workspaces (five workspaces) with root lint, format, test, typecheck                 |
+| Mobile         | Expo SDK 58, React Native 0.88, Expo Router                                                    |
+| API            | Hono 4 on Cloudflare Workers, Wrangler 4; tRPC v11 fetch adapter                               |
+| Database       | Cloudflare D1 with Drizzle ORM and drizzle-kit migrations                                      |
+| Authentication | Supabase Auth (credential verification) + local D1 sessions (API and client implemented)       |
+| Object storage | Cloudflare R2 (binding only)                                                                   |
+| Validation     | Valibot contracts in `packages/shared`                                                         |
+| Client state   | TanStack Query v5 with the tRPC v11 integration (`httpLink`)                                   |
+| Quality        | Biome 2 (lint and format), `bun:test`, Vitest with `@cloudflare/vitest-plugin`, `tsc --noEmit` |
+| Planned        | Receipt capture/OCR, payer attribution, claims, balances, settlements, evaluation harness      |
 
 ## Engineering decisions worth a look
 
@@ -142,8 +142,8 @@ Deployment is not set up: `apps/api/wrangler.jsonc` still contains a placeholder
 ## Next up
 
 1. Complete the manual Phase 0 items: add the mobile redirect URLs, re-enable CAPTCHA, and configure Google in Supabase (see [docs/auth-setup.md](docs/auth-setup.md)). Smoke-test anonymous, PKCE magic-link, and OAuth flows with the development project's publishable key; use `{{ .ConfirmationURL }}`, not `{{ .TokenHash }}`.
-2. Add join-by-code with an explicit TTL/lockout policy, per-code/per-IP limits, and reactivation of soft-removed memberships; surface the host's join code only after that policy exists.
-3. Design receipt payer attribution (ADR) before balance endpoints; then add receipt entry/review, item claims, balances, and settlement recording on top of the existing query-layer checks.
+2. Design receipt payer attribution (ADR) before balance endpoints; then add receipt entry/review and item claims with server-side confirmation and member-policy checks.
+3. Add settlement writes and balance endpoints on top of the existing integrity checks and principal-keyed mapping.
 4. Implement OCR → parser → quality gate → vision-LLM escalation with a labeled receipt corpus and an evaluation harness.
 5. Add account deletion, guest/account lifecycle cleanup, and guest-merge conflict-resolution UX, including same-item duplicate claims.
 6. Create remote D1 and R2 resources and set up deployment.
