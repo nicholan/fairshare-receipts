@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 
 import type { Trip, TripMember } from "../schema";
 import { principalMerges, tripMembers, trips } from "../schema";
@@ -77,6 +77,7 @@ export interface CreateTripWithHostInput {
 	readonly name: string;
 	readonly currency: Trip["currency"];
 	readonly joinCode: string;
+	readonly joinCodeExpiresAt: Date;
 	readonly hostMemberId: string;
 	readonly hostPrincipalId: string;
 	readonly hostDisplayName: string;
@@ -99,6 +100,7 @@ export async function createTripWithHost(
 			name: input.name,
 			currency: input.currency,
 			joinCode: input.joinCode,
+			joinCodeExpiresAt: input.joinCodeExpiresAt,
 			createdAt: input.now,
 		}),
 		db.insert(tripMembers).values({
@@ -110,6 +112,105 @@ export async function createTripWithHost(
 			joinedAt: input.now,
 		}),
 	]);
+}
+
+/**
+ * Resolves a trip by its current join code. The code is unique; a miss returns
+ * null without revealing whether the code was malformed, expired, or simply
+ * absent.
+ */
+export async function findTripByJoinCode(
+	db: Database,
+	joinCode: string,
+): Promise<Trip | null> {
+	const [trip] = await db
+		.select()
+		.from(trips)
+		.where(eq(trips.joinCode, joinCode))
+		.limit(1);
+	return trip ?? null;
+}
+
+/** Finds a principal's membership in a trip, including a removed row. */
+export async function findTripMemberByPrincipal(
+	db: Database,
+	input: { readonly tripId: string; readonly principalId: string },
+): Promise<TripMember | null> {
+	const [member] = await db
+		.select()
+		.from(tripMembers)
+		.where(
+			and(
+				eq(tripMembers.tripId, input.tripId),
+				eq(tripMembers.principalId, input.principalId),
+			),
+		)
+		.limit(1);
+	return member ?? null;
+}
+
+export interface AddTripMemberInput {
+	readonly id: string;
+	readonly tripId: string;
+	readonly principalId: string;
+	readonly displayName: string;
+	readonly isHost: boolean;
+	readonly joinedAt: Date;
+}
+
+/** Inserts one membership; the unique (trip, principal) index guards races. */
+export async function addTripMember(
+	db: Database,
+	input: AddTripMemberInput,
+): Promise<void> {
+	await db.insert(tripMembers).values({
+		id: input.id,
+		tripId: input.tripId,
+		principalId: input.principalId,
+		displayName: input.displayName,
+		isHost: input.isHost,
+		joinedAt: input.joinedAt,
+	});
+}
+
+/**
+ * Reverses a soft removal for the same membership row. Returns false when the
+ * row was already active or no longer exists, so the caller can re-read it.
+ */
+export async function reactivateTripMember(
+	db: Database,
+	input: { readonly memberId: string; readonly displayName: string },
+): Promise<boolean> {
+	const rows = await db
+		.update(tripMembers)
+		.set({ displayName: input.displayName, removedAt: null })
+		.where(
+			and(eq(tripMembers.id, input.memberId), isNotNull(tripMembers.removedAt)),
+		)
+		.returning({ id: tripMembers.id });
+	return rows.length > 0;
+}
+
+/** Replaces a trip's join code, resets expiry, and clears failure state. */
+export async function updateTripJoinCode(
+	db: Database,
+	input: {
+		readonly tripId: string;
+		readonly joinCode: string;
+		readonly expiresAt: Date;
+	},
+): Promise<boolean> {
+	const rows = await db
+		.update(trips)
+		.set({
+			joinCode: input.joinCode,
+			joinCodeExpiresAt: input.expiresAt,
+			joinCodeFailedAttempts: 0,
+			joinCodeLockedUntil: null,
+		})
+		.where(eq(trips.id, input.tripId))
+		.returning({ id: trips.id });
+	return rows.length > 0;
 }
 
 /**

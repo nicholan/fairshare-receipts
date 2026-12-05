@@ -7,6 +7,7 @@ import {
 	displayNameSchema,
 	idSchema,
 	isoTimestampSchema,
+	JOIN_CODE_REGEX,
 	joinCodeSchema,
 } from "./common";
 import {
@@ -71,9 +72,22 @@ export const tripListResponseSchema = v.strictObject({
 	trips: v.array(tripSummarySchema),
 });
 
-export const tripJoinInputSchema = v.object({
-	code: joinCodeSchema,
+export const tripJoinInputSchema = v.strictObject({
+	// People copy codes with spaces or lowercase; normalize before validating,
+	// but still reject ambiguous alphabet characters.
+	code: v.pipe(
+		v.string(),
+		v.trim(),
+		v.toUpperCase(),
+		v.regex(JOIN_CODE_REGEX, "Join code must be 6 unambiguous characters"),
+	),
 	displayName: displayNameSchema,
+});
+
+/** Host-only invite capability. `expiresAt` is null for pre-policy rows. */
+export const tripJoinCodeResponseSchema = v.strictObject({
+	code: joinCodeSchema,
+	expiresAt: v.nullable(isoTimestampSchema),
 });
 
 /** Replaces the full claim set of one item; an empty array unclaims it. */
@@ -130,6 +144,10 @@ export type TripDetail = v.InferOutput<typeof tripDetailSchema>;
 export type TripListResponse = v.InferOutput<typeof tripListResponseSchema>;
 
 export type TripJoinInput = v.InferOutput<typeof tripJoinInputSchema>;
+
+export type TripJoinCodeResponse = v.InferOutput<
+	typeof tripJoinCodeResponseSchema
+>;
 
 export type ClaimSetInput = v.InferOutput<typeof claimSetInputSchema>;
 

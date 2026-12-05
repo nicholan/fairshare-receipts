@@ -41,15 +41,17 @@ export const displayNameSchema = v.pipe(
 	v.maxLength(40, "Name is too long"),
 );
 
-/** Unambiguous alphabet for join codes: no 0/O, 1/I/L. */
+/** Unambiguous alphabet for join codes: no 0/O or 1/I. */
 export const JOIN_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export const JOIN_CODE_LENGTH = 6;
 
+export const JOIN_CODE_REGEX = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/;
+
 export const joinCodeSchema = v.pipe(
 	v.string(),
 	v.regex(
-		/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/,
+		JOIN_CODE_REGEX,
 		"Join code must be 6 unambiguous uppercase characters",
 	),
 );

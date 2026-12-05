@@ -24,6 +24,26 @@ export const DEFAULT_EXCHANGE_RATE_LIMIT: RateLimitConfig = {
 };
 
 /**
+ * Join redemption is an unauthenticated secret guess. Twenty attempts per IP
+ * per ten minutes is generous for a real joiner and bounds scripted guessing
+ * (ADR-0011).
+ */
+export const DEFAULT_JOIN_IP_RATE_LIMIT: RateLimitConfig = {
+	limit: 20,
+	windowMs: 10 * 60 * 1000,
+};
+
+/**
+ * A global per-code attempt limit prevents distributed guessing at one trip
+ * code. It is intentionally stricter than a failure-only counter because a
+ * failed lookup cannot identify the trip row (ADR-0011).
+ */
+export const DEFAULT_JOIN_CODE_RATE_LIMIT: RateLimitConfig = {
+	limit: 100,
+	windowMs: 10 * 60 * 1000,
+};
+
+/**
  * Uses Cloudflare's trusted client IP header only. `X-Forwarded-For` is
  * client-controlled and must not be used for security decisions.
  */

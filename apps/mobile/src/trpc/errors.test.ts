@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { TRPCClientError } from "@trpc/client";
 
 import { ApiClientError } from "../auth/errors";
-import { describeDomainError, toApiClientError } from "./errors";
+import {
+	describeDomainError,
+	describeJoinError,
+	toApiClientError,
+} from "./errors";
 
 function trpcError(data: {
 	readonly httpStatus: number;
@@ -73,6 +77,20 @@ describe("describeDomainError", () => {
 				}),
 			),
 		).toBe("You don't have access to that trip.");
+	});
+
+	test("uses join-specific copy for a generic not_found", () => {
+		expect(
+			describeJoinError(
+				trpcError({
+					httpStatus: 404,
+					apiError: {
+						code: "not_found",
+						message: "That join code is not valid or has expired",
+					},
+				}),
+			),
+		).toBe("That join code is not valid or has expired.");
 	});
 
 	test("falls back to the shared auth error copy", () => {

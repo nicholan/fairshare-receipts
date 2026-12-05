@@ -139,10 +139,17 @@ export default function TripsScreen() {
 						<View style={styles.header}>
 							<View style={styles.titleRow}>
 								<ThemedText type="subtitle">Trips</ThemedText>
-								<AuthButton
-									label="New trip"
-									onPress={() => router.push("/trip/new")}
-								/>
+								<View style={styles.actionRow}>
+									<AuthButton
+										label="Join"
+										onPress={() => router.push("/trip/join")}
+										variant="secondary"
+									/>
+									<AuthButton
+										label="New"
+										onPress={() => router.push("/trip/new")}
+									/>
+								</View>
 							</View>
 							<ThemedText type="small" themeColor="textSecondary">
 								Everyone you split receipts with, grouped by trip.
@@ -222,6 +229,11 @@ const styles = StyleSheet.create({
 		alignItems: "center",
 		justifyContent: "space-between",
 		gap: Spacing.three,
+	},
+	actionRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: Spacing.two,
 	},
 	card: {
 		gap: Spacing.two,

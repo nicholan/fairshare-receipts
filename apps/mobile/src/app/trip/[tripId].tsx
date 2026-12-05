@@ -1,9 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
+	Alert,
 	Pressable,
 	RefreshControl,
 	ScrollView,
+	Share,
 	StyleSheet,
 	View,
 } from "react-native";
@@ -23,6 +25,7 @@ export default function TripDetailScreen() {
 	const tripId = typeof params.tripId === "string" ? params.tripId : null;
 	const { status } = useAuth();
 	const trpc = useTRPC();
+	const queryClient = useQueryClient();
 	const router = useRouter();
 	const theme = useTheme();
 
@@ -33,8 +36,75 @@ export default function TripDetailScreen() {
 	});
 
 	const trip = tripQuery.data;
+	const viewerMember = trip?.members.find(
+		(member) => member.memberId === trip.viewerMemberId,
+	);
+	const isHost = viewerMember?.isHost === true;
+	const joinCodeQuery = useQuery({
+		...trpc.trip.getJoinCode.queryOptions({ tripId: tripId ?? "" }),
+		enabled: sessionReady && tripId !== null && isHost,
+	});
+	const rotateJoinCode = useMutation({
+		...trpc.trip.rotateJoinCode.mutationOptions(),
+		onSuccess: (joinCode) => {
+			if (tripId === null) {
+				return;
+			}
+			queryClient.setQueryData(
+				trpc.trip.getJoinCode.queryKey({ tripId }),
+				joinCode,
+			);
+		},
+	});
 	const queryError =
 		tripQuery.error === null ? null : describeDomainError(tripQuery.error);
+	const inviteError =
+		joinCodeQuery.error === null
+			? null
+			: describeDomainError(joinCodeQuery.error);
+	const rotateError =
+		rotateJoinCode.error === null
+			? null
+			: describeDomainError(rotateJoinCode.error);
+
+	async function shareInvite(): Promise<void> {
+		if (joinCodeQuery.data === undefined || trip === undefined) {
+			return;
+		}
+		try {
+			await Share.share({
+				message: `Join "${trip.name}" on FairShare with code ${joinCodeQuery.data.code}`,
+			});
+		} catch {
+			// Sharing can be cancelled or unsupported on web; the code stays visible.
+		}
+	}
+
+	function confirmRotate(): void {
+		Alert.alert(
+			"Create a new join code?",
+			"The current code stops working immediately.",
+			[
+				{ text: "Cancel", style: "cancel" },
+				{
+					text: "New code",
+					style: "destructive",
+					onPress: () => rotateJoinCode.mutate({ tripId: tripId ?? "" }),
+				},
+			],
+		);
+	}
+
+	function joinCodeExpiryLabel(expiresAt: string | null): string {
+		if (expiresAt === null) {
+			return "This code has no expiry in the record. Create a new one.";
+		}
+		const expires = new Date(expiresAt);
+		if (Number.isNaN(expires.getTime()) || expires.getTime() <= Date.now()) {
+			return "This code has expired. Create a new one.";
+		}
+		return `Expires ${expiresAt.slice(0, 10)}`;
+	}
 
 	return (
 		<ThemedView style={styles.container}>
@@ -150,6 +220,56 @@ export default function TripDetailScreen() {
 							</View>
 						</ThemedView>
 					)}
+
+					{isHost ? (
+						<ThemedView type="backgroundElement" style={styles.card}>
+							<ThemedText type="smallBold">Invite</ThemedText>
+							{joinCodeQuery.isPending ? (
+								<ThemedText type="small" themeColor="textSecondary">
+									Loading the join code…
+								</ThemedText>
+							) : null}
+							{inviteError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{inviteError}
+								</ThemedText>
+							)}
+							{joinCodeQuery.data === undefined ? null : (
+								<>
+									<ThemedText
+										selectable
+										type="subtitle"
+										style={styles.joinCode}
+									>
+										{joinCodeQuery.data.code}
+									</ThemedText>
+									<ThemedText type="small" themeColor="textSecondary">
+										{joinCodeExpiryLabel(joinCodeQuery.data.expiresAt)}
+									</ThemedText>
+									<View style={styles.inviteActions}>
+										<AuthButton
+											label="Share"
+											onPress={() => {
+												void shareInvite();
+											}}
+											variant="secondary"
+										/>
+										<AuthButton
+											label="New code"
+											onPress={confirmRotate}
+											variant="secondary"
+											busy={rotateJoinCode.isPending}
+										/>
+									</View>
+									{rotateError === null ? null : (
+										<ThemedText type="small" style={styles.errorText}>
+											{rotateError}
+										</ThemedText>
+									)}
+								</>
+							)}
+						</ThemedView>
+					) : null}
 				</ScrollView>
 			</SafeAreaView>
 		</ThemedView>
@@ -174,6 +294,16 @@ const styles = StyleSheet.create({
 		gap: Spacing.three,
 		padding: Spacing.four,
 		borderRadius: Spacing.four,
+	},
+	joinCode: {
+		fontSize: 32,
+		letterSpacing: 6,
+		fontWeight: "700",
+	},
+	inviteActions: {
+		flexDirection: "row",
+		flexWrap: "wrap",
+		gap: Spacing.two,
 	},
 	memberList: { gap: Spacing.two },
 	memberRow: {

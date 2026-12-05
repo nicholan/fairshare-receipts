@@ -38,6 +38,10 @@ export default function RootLayout() {
 								name="trip/new"
 								options={{ presentation: "modal" }}
 							/>
+							<Stack.Screen
+								name="trip/join"
+								options={{ presentation: "modal" }}
+							/>
 							<Stack.Screen name="trip/[tripId]" />
 							<Stack.Screen
 								name="auth/sign-in"

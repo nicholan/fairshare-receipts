@@ -9,6 +9,7 @@ import {
 import {
 	joinCodeSchema,
 	type TripDetail,
+	type TripJoinCodeResponse,
 	type TripListResponse,
 } from "@fairshare/shared";
 import { and, eq } from "drizzle-orm";
@@ -109,6 +110,7 @@ interface TrpcErrorResponse {
 			readonly apiError?: {
 				readonly code: string;
 				readonly message: string;
+				readonly retryAfterSeconds?: number;
 			};
 		};
 	};
@@ -116,6 +118,14 @@ interface TrpcErrorResponse {
 
 async function readTrpcError(response: Response): Promise<TrpcErrorResponse> {
 	return (await response.json()) as TrpcErrorResponse;
+}
+
+async function getJoinCode(
+	app: ReturnType<typeof createTestApp>,
+	token: string,
+	tripId: string,
+): Promise<Response> {
+	return trpcGet(app, token, "trip.getJoinCode", { tripId });
 }
 
 describe("tRPC trip API", () => {
@@ -377,5 +387,304 @@ describe("tRPC trip API", () => {
 			.where(eq(tripMembers.tripId, detail.id));
 		expect(members).toHaveLength(1);
 		expect(members[0]?.principalId).toBe("principal_retry");
+	});
+	test("joins a trip with a normalized code and creates one membership", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const bob = await createSession(app);
+		const trip = await readSuccess<TripDetail>(
+			await trpcPost(app, host.token, "trip.create", {
+				name: "Join trip",
+				currency: "EUR",
+				hostName: "Host",
+			}),
+		);
+		const codeResponse = await getJoinCode(app, host.token, trip.id);
+		expect(codeResponse.status).toBe(200);
+		const joinCode = await readSuccess<TripJoinCodeResponse>(codeResponse);
+		expect(joinCode.code).toMatch(/^[A-Z2-9]{6}$/);
+		expect(joinCode.expiresAt).not.toBeNull();
+
+		const joined = await trpcPost(
+			app,
+			bob.token,
+			"trip.join",
+			{ code: ` ${joinCode.code.toLowerCase()} `, displayName: "  Bob  " },
+			{ "CF-Connecting-IP": "203.0.113.31" },
+		);
+		expect(joined.status).toBe(200);
+		const detail = await readSuccess<TripDetail>(joined);
+		expect(detail.id).toBe(trip.id);
+		expect(detail.members.map((member) => member.displayName)).toEqual([
+			"Host",
+			"Bob",
+		]);
+		expect(detail.viewerMemberId).not.toBe(trip.viewerMemberId);
+
+		const db = makeDb();
+		const [bobMember] = await db
+			.select()
+			.from(tripMembers)
+			.where(
+				and(
+					eq(tripMembers.tripId, trip.id),
+					eq(tripMembers.principalId, bob.principalId),
+				),
+			);
+		expect(bobMember?.isHost).toBe(false);
+		expect(bobMember?.removedAt).toBeNull();
+
+		// Joining again is idempotent.
+		const again = await trpcPost(
+			app,
+			bob.token,
+			"trip.join",
+			{ code: joinCode.code, displayName: "Another name" },
+			{ "CF-Connecting-IP": "203.0.113.31" },
+		);
+		expect((await readSuccess<TripDetail>(again)).members).toHaveLength(2);
+	});
+
+	test("exposes the join code only to the host", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const bob = await createSession(app);
+		const outsider = await createSession(app);
+		const trip = await readSuccess<TripDetail>(
+			await trpcPost(app, host.token, "trip.create", {
+				name: "Private code",
+				currency: "EUR",
+				hostName: "Host",
+			}),
+		);
+		const joinCode = await readSuccess<TripJoinCodeResponse>(
+			await getJoinCode(app, host.token, trip.id),
+		);
+		await readSuccess<TripDetail>(
+			await trpcPost(
+				app,
+				bob.token,
+				"trip.join",
+				{ code: joinCode.code, displayName: "Bob" },
+				{ "CF-Connecting-IP": "203.0.113.32" },
+			),
+		);
+
+		expect((await getJoinCode(app, bob.token, trip.id)).status).toBe(403);
+		expect((await getJoinCode(app, outsider.token, trip.id)).status).toBe(404);
+		expect(JSON.stringify(trip)).not.toContain("joinCode");
+	});
+
+	test("rotates the code and invalidates the old one", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const bob = await createSession(app);
+		const trip = await readSuccess<TripDetail>(
+			await trpcPost(app, host.token, "trip.create", {
+				name: "Rotate trip",
+				currency: "EUR",
+				hostName: "Host",
+			}),
+		);
+		const oldCode = await readSuccess<TripJoinCodeResponse>(
+			await getJoinCode(app, host.token, trip.id),
+		);
+
+		const rotatedResponse = await trpcPost(
+			app,
+			host.token,
+			"trip.rotateJoinCode",
+			{ tripId: trip.id },
+		);
+		expect(rotatedResponse.status).toBe(200);
+		const rotated = await readSuccess<TripJoinCodeResponse>(rotatedResponse);
+		expect(rotated.code).not.toBe(oldCode.code);
+		expect(rotated.expiresAt).not.toBeNull();
+
+		const oldAttempt = await trpcPost(
+			app,
+			bob.token,
+			"trip.join",
+			{ code: oldCode.code, displayName: "Bob" },
+			{ "CF-Connecting-IP": "203.0.113.33" },
+		);
+		expect(oldAttempt.status).toBe(404);
+		const newAttempt = await trpcPost(
+			app,
+			bob.token,
+			"trip.join",
+			{ code: rotated.code, displayName: "Bob" },
+			{ "CF-Connecting-IP": "203.0.113.33" },
+		);
+		expect(newAttempt.status).toBe(200);
+		expect(
+			(
+				await trpcPost(app, bob.token, "trip.rotateJoinCode", {
+					tripId: trip.id,
+				})
+			).status,
+		).toBe(403);
+	});
+
+	test("reactivates a soft-removed membership", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const bob = await createSession(app);
+		const trip = await readSuccess<TripDetail>(
+			await trpcPost(app, host.token, "trip.create", {
+				name: "Rejoin trip",
+				currency: "EUR",
+				hostName: "Host",
+			}),
+		);
+		const joinCode = await readSuccess<TripJoinCodeResponse>(
+			await getJoinCode(app, host.token, trip.id),
+		);
+		const first = await readSuccess<TripDetail>(
+			await trpcPost(
+				app,
+				bob.token,
+				"trip.join",
+				{ code: joinCode.code, displayName: "Bob" },
+				{ "CF-Connecting-IP": "203.0.113.34" },
+			),
+		);
+		const bobMemberId = first.viewerMemberId;
+
+		const db = makeDb();
+		await db
+			.update(tripMembers)
+			.set({ removedAt: fixedNow })
+			.where(eq(tripMembers.id, bobMemberId));
+		expect(
+			(await trpcGet(app, bob.token, "trip.get", { tripId: trip.id })).status,
+		).toBe(404);
+
+		const rejoined = await readSuccess<TripDetail>(
+			await trpcPost(
+				app,
+				bob.token,
+				"trip.join",
+				{ code: joinCode.code, displayName: "Bobby" },
+				{ "CF-Connecting-IP": "203.0.113.34" },
+			),
+		);
+		expect(rejoined.viewerMemberId).toBe(bobMemberId);
+		expect(
+			rejoined.members.find((member) => member.memberId === bobMemberId)
+				?.displayName,
+		).toBe("Bobby");
+		const [reactivated] = await db
+			.select()
+			.from(tripMembers)
+			.where(eq(tripMembers.id, bobMemberId));
+		expect(reactivated?.removedAt).toBeNull();
+	});
+
+	test("returns the same invalid-code response for missing and expired codes", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const bob = await createSession(app);
+		const trip = await readSuccess<TripDetail>(
+			await trpcPost(app, host.token, "trip.create", {
+				name: "Expired trip",
+				currency: "EUR",
+				hostName: "Host",
+			}),
+		);
+		const joinCode = await readSuccess<TripJoinCodeResponse>(
+			await getJoinCode(app, host.token, trip.id),
+		);
+
+		const db = makeDb();
+		await db
+			.update(trips)
+			.set({ joinCodeExpiresAt: new Date(fixedNow.getTime() - 1) })
+			.where(eq(trips.id, trip.id));
+
+		const expired = await trpcPost(
+			app,
+			bob.token,
+			"trip.join",
+			{ code: joinCode.code, displayName: "Bob" },
+			{ "CF-Connecting-IP": "203.0.113.35" },
+		);
+		const missing = await trpcPost(
+			app,
+			bob.token,
+			"trip.join",
+			{ code: "ZZZZZZ", displayName: "Bob" },
+			{ "CF-Connecting-IP": "203.0.113.35" },
+		);
+		expect(expired.status).toBe(404);
+		expect(missing.status).toBe(404);
+		const expiredBody = await readTrpcError(expired);
+		const missingBody = await readTrpcError(missing);
+		expect(expiredBody.error.data.apiError).toEqual(
+			missingBody.error.data.apiError,
+		);
+		expect(expiredBody.error.data.apiError?.message).toBe(
+			"That join code is not valid or has expired",
+		);
+	});
+
+	test("rate-limits per client IP and reports retry metadata", async () => {
+		const db = makeDb();
+		const services = createAppServices({
+			db,
+			now: () => fixedNow,
+			joinAttempt: {
+				identifier: "198.51.100.77",
+				ipRateLimit: { limit: 2, windowMs: 60_000 },
+				codeRateLimit: { limit: 100, windowMs: 60_000 },
+			},
+		});
+		const caller = { id: "principal_join_limit", kind: "guest" } as const;
+
+		const first = await services.trips.join(
+			{ code: "ABCD23", displayName: "Bo" },
+			caller,
+		);
+		const second = await services.trips.join(
+			{ code: "ABCD23", displayName: "Bo" },
+			caller,
+		);
+		const third = await services.trips.join(
+			{ code: "ABCD23", displayName: "Bo" },
+			caller,
+		);
+		expect(first).toEqual({ ok: false, reason: "invalid_code" });
+		expect(second).toEqual({ ok: false, reason: "invalid_code" });
+		expect(third).toMatchObject({ ok: false, reason: "rate_limited" });
+		if (third.ok || third.reason !== "rate_limited") {
+			throw new Error("Expected a rate-limited join result");
+		}
+		expect(third.retryAfterSeconds).toBeGreaterThan(0);
+	});
+	test("returns 429 with retry metadata after too many attempts from one IP", async () => {
+		const app = createTestApp();
+		const session = await createSession(app);
+		const headers = { "CF-Connecting-IP": "203.0.113.40" };
+
+		let lastStatus = 0;
+		let lastBody: TrpcErrorResponse | null = null;
+		for (let attempt = 0; attempt < 21; attempt += 1) {
+			const response = await trpcPost(
+				app,
+				session.token,
+				"trip.join",
+				{ code: "ZZZZZZ", displayName: "Bo" },
+				headers,
+			);
+			lastStatus = response.status;
+			if (lastStatus !== 404) {
+				lastBody = await readTrpcError(response);
+				break;
+			}
+		}
+
+		expect(lastStatus).toBe(429);
+		expect(lastBody?.error.data.apiError?.code).toBe("rate_limited");
+		expect(lastBody?.error.data.apiError?.retryAfterSeconds).toBeGreaterThan(0);
 	});
 });

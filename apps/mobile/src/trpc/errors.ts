@@ -66,6 +66,19 @@ export function toApiClientError(error: unknown): ApiClientError | null {
  * User-facing copy for a domain failure. `forbidden` is intercepted because
  * the auth copy for that code refers to a deleted account, not trip access.
  */
+/**
+ * Join failures use a generic `not_found` so a client cannot distinguish a
+ * missing code from an expired or per-code-limited one. Give the joiner the
+ * code-specific copy for that case.
+ */
+export function describeJoinError(error: unknown): string {
+	const normalized = toApiClientError(error);
+	if (normalized?.code === "not_found") {
+		return "That join code is not valid or has expired.";
+	}
+	return describeDomainError(error);
+}
+
 export function describeDomainError(error: unknown): string {
 	const normalized = toApiClientError(error);
 	if (normalized === null) {

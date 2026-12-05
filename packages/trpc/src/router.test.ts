@@ -4,9 +4,14 @@ import type {
 	TripDetail,
 	TripSummary,
 } from "@fairshare/shared";
+import { TRPCError } from "@trpc/server";
 
 import type { AppServices, TripService } from "./context";
-import { toApiErrorCode, toPublicMessage } from "./errors";
+import {
+	getRetryAfterSeconds,
+	toApiErrorCode,
+	toPublicMessage,
+} from "./errors";
 import { appRouter } from "./router";
 
 const summary: TripSummary = {
@@ -43,6 +48,15 @@ function makeServices(overrides: Partial<TripService> = {}): AppServices {
 		create: async () => detail,
 		list: async () => ({ trips: [summary] }),
 		get: async ({ tripId }) => (tripId === "trip_1" ? detail : null),
+		join: async () => ({ ok: true, trip: detail }),
+		getJoinCode: async () => ({
+			ok: true,
+			joinCode: { code: "ABCD23", expiresAt: null },
+		}),
+		rotateJoinCode: async () => ({
+			ok: true,
+			joinCode: { code: "WXYZ45", expiresAt: "2027-01-04T10:00:00.000Z" },
+		}),
 		...overrides,
 	};
 	return { trips };
@@ -117,6 +131,67 @@ describe("trip procedures", () => {
 		);
 	});
 
+	test("joins with a normalized code and returns the detail", async () => {
+		const received: unknown[] = [];
+		const services = makeServices({
+			join: async (input) => {
+				received.push(input);
+				return { ok: true, trip: detail };
+			},
+		});
+
+		await expect(
+			makeCaller(caller, services).trip.join({
+				code: " abcd23 ",
+				displayName: "  Bo  ",
+			}),
+		).resolves.toEqual(detail);
+		expect(received).toEqual([{ code: "ABCD23", displayName: "Bo" }]);
+	});
+
+	test("maps a join rate limit to TOO_MANY_REQUESTS with retry metadata", async () => {
+		const services = makeServices({
+			join: async () => ({
+				ok: false,
+				reason: "rate_limited",
+				retryAfterSeconds: 42,
+			}),
+		});
+
+		await expect(
+			makeCaller(caller, services).trip.join({
+				code: "ABCD23",
+				displayName: "Bo",
+			}),
+		).rejects.toMatchObject({
+			code: "TOO_MANY_REQUESTS",
+			cause: { retryAfterSeconds: 42 },
+		});
+	});
+
+	test("maps a missing join code to NOT_FOUND", async () => {
+		const services = makeServices({
+			join: async () => ({ ok: false, reason: "invalid_code" }),
+		});
+
+		await expect(
+			makeCaller(caller, services).trip.join({
+				code: "ABCD23",
+				displayName: "Bo",
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+
+	test("maps host-only join-code access to FORBIDDEN", async () => {
+		const services = makeServices({
+			getJoinCode: async () => ({ ok: false, reason: "forbidden" }),
+		});
+
+		await expect(
+			makeCaller(caller, services).trip.getJoinCode({ tripId: "trip_1" }),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+	});
+
 	test("rejects a response that violates the shared DTO", async () => {
 		const services = makeServices({
 			get: async () =>
@@ -138,6 +213,22 @@ describe("tRPC error vocabulary", () => {
 		expect(toApiErrorCode("TOO_MANY_REQUESTS")).toBe("rate_limited");
 		expect(toApiErrorCode("INTERNAL_SERVER_ERROR")).toBe("internal_error");
 		expect(toApiErrorCode("GATEWAY_TIMEOUT")).toBe("internal_error");
+	});
+
+	test("reads retry metadata from a TRPCError cause", () => {
+		const error = new TRPCError({
+			code: "TOO_MANY_REQUESTS",
+			cause: { retryAfterSeconds: 30 },
+		});
+		expect(getRetryAfterSeconds(error)).toBe(30);
+		expect(
+			getRetryAfterSeconds(
+				new TRPCError({
+					code: "BAD_REQUEST",
+					cause: { retryAfterSeconds: 0 },
+				}),
+			),
+		).toBeUndefined();
 	});
 
 	test("never exposes internal or validation details", () => {

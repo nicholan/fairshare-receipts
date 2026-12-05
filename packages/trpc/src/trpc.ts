@@ -1,7 +1,11 @@
 import { initTRPC, TRPCError } from "@trpc/server";
 
 import type { Context } from "./context";
-import { toApiErrorCode, toPublicMessage } from "./errors";
+import {
+	getRetryAfterSeconds,
+	toApiErrorCode,
+	toPublicMessage,
+} from "./errors";
 
 /**
  * The transport contract for domain procedures. The router is mounted in
@@ -11,6 +15,7 @@ const t = initTRPC.context<Context>().create({
 	errorFormatter({ shape, error }) {
 		const apiCode = toApiErrorCode(error.code);
 		const message = toPublicMessage(apiCode, error.message);
+		const retryAfterSeconds = getRetryAfterSeconds(error);
 		// tRPC's default shape can include a stack for internal failures. Never
 		// put it on the wire; the server logs details instead.
 		const { stack: _stack, ...data } = shape.data;
@@ -19,7 +24,11 @@ const t = initTRPC.context<Context>().create({
 			message,
 			data: {
 				...data,
-				apiError: { code: apiCode, message },
+				apiError: {
+					code: apiCode,
+					message,
+					...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+				},
 			},
 		};
 	},

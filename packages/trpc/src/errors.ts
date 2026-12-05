@@ -27,6 +27,18 @@ export function toApiErrorCode(code: TRPCError["code"]): ApiErrorCode {
 	return API_CODE_BY_TRPC_CODE[code] ?? "internal_error";
 }
 
+export function getRetryAfterSeconds(error: TRPCError): number | undefined {
+	const cause = error.cause;
+	if (typeof cause !== "object" || cause === null) {
+		return undefined;
+	}
+	const value = (cause as { readonly retryAfterSeconds?: unknown })
+		.retryAfterSeconds;
+	return typeof value === "number" && Number.isInteger(value) && value > 0
+		? value
+		: undefined;
+}
+
 /**
  * Client-safe message for an error. Internal and input-validation failures are
  * deliberately generic: tRPC's defaults can include SQL details, variable

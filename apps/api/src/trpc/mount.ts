@@ -1,6 +1,7 @@
 import { appRouter } from "@fairshare/trpc/router";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 
+import { clientIdentifier } from "../http/rate-limit";
 import type { AppContext } from "../types";
 import { createAppServices } from "./services";
 
@@ -26,7 +27,14 @@ export function createTrpcHandler(options: TrpcHandlerOptions) {
 					auth === null
 						? null
 						: { id: auth.principal.id, kind: auth.principal.kind },
-				services: createAppServices({ db: c.get("db"), now: options.now }),
+				services: createAppServices({
+					db: c.get("db"),
+					now: options.now,
+					joinAttempt: {
+						identifier: clientIdentifier(c.req.raw),
+						pepper: c.env.RATE_LIMIT_PEPPER,
+					},
+				}),
 			}),
 			onError({ error, path }) {
 				// Never log procedure input or receipt data. Unexpected failures

@@ -17,6 +17,8 @@ import {
 	tripCreateInputSchema,
 	tripDetailSchema,
 	tripGetInputSchema,
+	tripJoinCodeResponseSchema,
+	tripJoinInputSchema,
 	tripListResponseSchema,
 	validateReceiptExtraction,
 } from "./index";
@@ -270,6 +272,51 @@ describe("tripCreateInputSchema", () => {
 	test("trims display names", () => {
 		expect(v.parse(displayNameSchema, "  Bo ")).toBe("Bo");
 		expect(v.safeParse(displayNameSchema, "   ").success).toBe(false);
+	});
+});
+
+describe("trip join contracts", () => {
+	test("normalizes whitespace and lowercase in a join code", () => {
+		expect(
+			v.parse(tripJoinInputSchema, {
+				code: "  abcd23  ",
+				displayName: "  Bo  ",
+			}),
+		).toEqual({ code: "ABCD23", displayName: "Bo" });
+	});
+
+	test("rejects ambiguous characters and unknown fields", () => {
+		expect(() =>
+			v.parse(tripJoinInputSchema, {
+				code: "ABC0O2",
+				displayName: "Bo",
+			}),
+		).toThrow();
+		expect(() =>
+			v.parse(tripJoinInputSchema, {
+				code: "ABCD23",
+				displayName: "Bo",
+				extra: true,
+			}),
+		).toThrow();
+	});
+
+	test("parses a host join-code response with a nullable expiry", () => {
+		expect(
+			v.parse(tripJoinCodeResponseSchema, {
+				code: "ABCD23",
+				expiresAt: "2027-01-04T10:00:00.000Z",
+			}),
+		).toEqual({
+			code: "ABCD23",
+			expiresAt: "2027-01-04T10:00:00.000Z",
+		});
+		expect(
+			v.parse(tripJoinCodeResponseSchema, {
+				code: "ABCD23",
+				expiresAt: null,
+			}),
+		).toEqual({ code: "ABCD23", expiresAt: null });
 	});
 });
 
