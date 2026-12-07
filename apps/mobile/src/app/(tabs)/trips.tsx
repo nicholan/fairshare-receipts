@@ -154,22 +154,6 @@ export default function TripsScreen() {
 							<ThemedText type="small" themeColor="textSecondary">
 								Everyone you split receipts with, grouped by trip.
 							</ThemedText>
-							<Pressable
-								accessibilityRole="button"
-								accessibilityLabel="Open quick split"
-								onPress={() => router.push("/quick-split")}
-								style={({ pressed }) => pressed && styles.pressed}
-							>
-								<ThemedView type="backgroundElement" style={styles.card}>
-									<View style={styles.cardHeader}>
-										<ThemedText type="smallBold">Quick split</ThemedText>
-										<ThemedText type="linkPrimary">Open</ThemedText>
-									</View>
-									<ThemedText type="small" themeColor="textSecondary">
-										Split one receipt without creating a trip.
-									</ThemedText>
-								</ThemedView>
-							</Pressable>
 							{queryError === null ? null : (
 								<ThemedView type="backgroundElement" style={styles.card}>
 									<ThemedText type="small" style={styles.errorText}>

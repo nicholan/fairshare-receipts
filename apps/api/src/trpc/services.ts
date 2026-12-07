@@ -22,10 +22,12 @@ import {
 	getReceiptItem,
 	getTripMember,
 	hasTripSettlements,
+	insertQuickSplit,
 	isUniqueConstraintError,
 	linkPlaceholderToPrincipal,
 	listActiveTripMemberIds,
 	listPendingMemberLinkRequests,
+	listQuickSplitsForPrincipal,
 	listReceiptItemClaims,
 	listReceiptItems,
 	listReceiptPaymentShares,
@@ -35,6 +37,7 @@ import {
 	listTripsForPrincipal,
 	markMemberInviteUsed,
 	mergeTripMembers,
+	type QuickSplit,
 	type Receipt,
 	reactivateTripMember,
 	removeItemClaim,
@@ -57,6 +60,10 @@ import {
 	MAX_TRIP_MEMBERS,
 	MAX_TRIP_RECEIPTS,
 	paymentSharesSumToTotal,
+	type QuickSplitListResponse,
+	type QuickSplitPayload,
+	type QuickSplitSaveInput,
+	type QuickSplitSummary,
 	type ReceiptCreateInput,
 	type ReceiptDetail,
 	type ReceiptGetInput,
@@ -66,6 +73,7 @@ import {
 	type ReceiptPaymentSharesSetInput,
 	type ReceiptUpdateInput,
 	reconcileReceiptAmounts,
+	splitReceipt,
 	sumCents,
 	type TripAddMemberInput,
 	type TripClaimModerationUpdateInput,
@@ -86,6 +94,7 @@ import type {
 	AppServices,
 	BalanceService,
 	ClaimService,
+	QuickSplitService,
 	ReceiptService,
 	TripJoinResult,
 	TripService,
@@ -1601,6 +1610,92 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		},
 	};
 
+	function toQuickSplitSummary(row: QuickSplit): QuickSplitSummary {
+		return {
+			id: row.id,
+			title: row.title,
+			currency: "EUR",
+			totalCents: toCents(row.totalCents),
+			participantCount: row.participantCount,
+			itemCount: row.itemCount,
+			createdAt: row.createdAt.toISOString(),
+		};
+	}
+
+	const quickSplits: QuickSplitService = {
+		async save(input: QuickSplitSaveInput, caller: AuthPrincipal) {
+			let computed: ReturnType<typeof splitReceipt>;
+			try {
+				computed = splitReceipt({
+					participants: input.members.map((member) => member.id),
+					items: input.items.map((item) => ({
+						id: item.id,
+						totalCents: item.totalCents,
+					})),
+					claims: Object.fromEntries(
+						input.items.map((item) => [item.id, item.claimantIds]),
+					),
+					taxCents: input.taxCents,
+					tipCents: input.tipCents,
+				});
+			} catch {
+				return { ok: false as const, reason: "invalid" as const };
+			}
+
+			if (computed.totalCents <= 0) {
+				return { ok: false as const, reason: "empty" as const };
+			}
+
+			const sharesByMember = new Map(
+				computed.participants.map((share) => [share.participantId, share]),
+			);
+			const members: Array<QuickSplitPayload["members"][number]> = [];
+			for (const member of input.members) {
+				const share = sharesByMember.get(member.id);
+				if (share === undefined) {
+					return { ok: false as const, reason: "invalid" as const };
+				}
+				members.push({
+					id: member.id,
+					name: member.name,
+					itemsCents: share.itemsCents,
+					extrasCents: share.extrasCents,
+					totalCents: share.totalCents,
+				});
+			}
+			const payload: QuickSplitPayload = {
+				members,
+				items: input.items,
+				taxCents: input.taxCents,
+				tipCents: input.tipCents,
+				unclaimedItemsCents: computed.unclaimedItemsCents,
+				unclaimedExtrasCents: computed.unclaimedExtrasCents,
+				totalCents: computed.totalCents,
+			};
+
+			const row = await insertQuickSplit(db, {
+				id: createId(),
+				ownerPrincipalId: caller.id,
+				title:
+					input.title !== undefined && input.title.length > 0
+						? input.title
+						: (input.items[0]?.description ?? "Quick split"),
+				currency: "EUR",
+				totalCents: computed.totalCents,
+				participantCount: input.members.length,
+				itemCount: input.items.length,
+				payload: JSON.stringify(payload),
+				now: now(),
+			});
+			return { ok: true as const, split: toQuickSplitSummary(row) };
+		},
+
+		async list(caller: AuthPrincipal): Promise<QuickSplitListResponse> {
+			const rows = await listQuickSplitsForPrincipal(db, caller.id);
+			return { splits: rows.map(toQuickSplitSummary) };
+		},
+	};
+
 	const balance: BalanceService = {
 		async getTrip(input, caller) {
 			const access = await findTripAccess(db, {
@@ -1614,5 +1709,5 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		},
 	};
 
-	return { trips, receipts, claims, balance };
+	return { trips, receipts, claims, balance, quickSplits };
 }

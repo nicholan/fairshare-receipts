@@ -19,6 +19,9 @@ import {
 	joinCodeSchema,
 	paymentShareSchema,
 	paymentSharesSumToTotal,
+	quickSplitListResponseSchema,
+	quickSplitSaveInputSchema,
+	quickSplitSummarySchema,
 	receiptCreateInputSchema,
 	receiptDetailSchema,
 	receiptExtractionSchema,
@@ -1047,5 +1050,79 @@ describe("trip member rename contract", () => {
 				principalId: "p_1",
 			}).success,
 		).toBe(false);
+	});
+});
+
+describe("quick split persistence contracts", () => {
+	const input = {
+		members: [
+			{ id: "member_a", name: "Alex" },
+			{ id: "member_b", name: "Bo" },
+		],
+		items: [
+			{
+				id: "item_1",
+				description: "Pizza",
+				totalCents: toCents(1200),
+				claimantIds: ["member_a", "member_b"],
+			},
+		],
+		taxCents: toCents(100),
+		tipCents: toCents(0),
+	};
+
+	test("parses a save request and trims the optional title", () => {
+		expect(
+			v.parse(quickSplitSaveInputSchema, { ...input, title: "  Dinner  " }),
+		).toMatchObject({ title: "Dinner" });
+		expect(v.parse(quickSplitSaveInputSchema, input)).toMatchObject({
+			members: input.members,
+		});
+	});
+
+	test("rejects unknown claimants and duplicate ids", () => {
+		expect(() =>
+			v.parse(quickSplitSaveInputSchema, {
+				...input,
+				items: [{ ...input.items[0], claimantIds: ["missing"] }],
+			}),
+		).toThrow();
+		expect(() =>
+			v.parse(quickSplitSaveInputSchema, {
+				...input,
+				members: [input.members[0], input.members[0]],
+			}),
+		).toThrow();
+		expect(() =>
+			v.parse(quickSplitSaveInputSchema, {
+				...input,
+				items: [input.items[0], input.items[0]],
+			}),
+		).toThrow();
+	});
+
+	test("requires a non-zero total and parses summaries", () => {
+		expect(() =>
+			v.parse(quickSplitSaveInputSchema, {
+				...input,
+				items: [{ ...input.items[0], totalCents: toCents(0) }],
+				taxCents: toCents(0),
+				tipCents: toCents(0),
+			}),
+		).toThrow();
+		expect(
+			v.parse(quickSplitSummarySchema, {
+				id: "split_1",
+				title: "Dinner",
+				currency: "EUR",
+				totalCents: toCents(1300),
+				participantCount: 2,
+				itemCount: 1,
+				createdAt: "2026-12-07T10:00:00.000Z",
+			}),
+		).toMatchObject({ id: "split_1" });
+		expect(v.parse(quickSplitListResponseSchema, { splits: [] })).toEqual({
+			splits: [],
+		});
 	});
 });

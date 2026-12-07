@@ -21,6 +21,7 @@ import {
 	type Principal,
 	principalMerges,
 	principals,
+	quickSplits,
 	type Session,
 	sessions,
 	tripMembers,
@@ -578,6 +579,10 @@ export async function mergeGuestIntoAccount(
 			accountPrincipalId: input.accountPrincipalId,
 			createdAt: input.now,
 		}),
+		db
+			.update(quickSplits)
+			.set({ ownerPrincipalId: input.accountPrincipalId })
+			.where(eq(quickSplits.ownerPrincipalId, input.guestPrincipalId)),
 		...moves.map((member) =>
 			db
 				.update(tripMembers)

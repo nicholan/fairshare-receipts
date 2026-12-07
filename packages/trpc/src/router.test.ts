@@ -18,6 +18,7 @@ import type {
 	AppServices,
 	BalanceService,
 	ClaimService,
+	QuickSplitService,
 	ReceiptService,
 	TripService,
 } from "./context";
@@ -173,6 +174,7 @@ function makeServices(
 		readonly receipts?: Partial<ReceiptService>;
 		readonly claims?: Partial<ClaimService>;
 		readonly balance?: Partial<BalanceService>;
+		readonly quickSplits?: Partial<QuickSplitService>;
 	} = {},
 ): AppServices {
 	const trips: TripService = {
@@ -239,7 +241,23 @@ function makeServices(
 		getTrip: async ({ tripId }) => (tripId === "trip_1" ? tripBalance : null),
 		...extra.balance,
 	};
-	return { trips, receipts, claims, balance };
+	const quickSplits: QuickSplitService = {
+		save: async (input) => ({
+			ok: true,
+			split: {
+				id: "split_1",
+				title: input.title ?? input.items[0]?.description ?? "Quick split",
+				currency: "EUR",
+				totalCents: toCents(0),
+				participantCount: input.members.length,
+				itemCount: input.items.length,
+				createdAt: "2026-12-07T10:00:00.000Z",
+			},
+		}),
+		list: async () => ({ splits: [] }),
+		...extra.quickSplits,
+	};
+	return { trips, receipts, claims, balance, quickSplits };
 }
 
 function makeCaller(
@@ -1146,5 +1164,82 @@ describe("member management procedures", () => {
 				claimed: true,
 			}),
 		).rejects.toMatchObject({ code: "CONFLICT" });
+	});
+});
+
+describe("quick split procedures", () => {
+	test("saves a validated split and lists history", async () => {
+		const saved = await makeCaller().quickSplit.save({
+			members: [{ id: "member_a", name: "Alex" }],
+			items: [
+				{
+					id: "item_1",
+					description: "Pizza",
+					totalCents: toCents(1200),
+					claimantIds: ["member_a"],
+				},
+			],
+			taxCents: toCents(0),
+			tipCents: toCents(0),
+		});
+		expect(saved).toMatchObject({
+			id: "split_1",
+			title: "Pizza",
+			participantCount: 1,
+			itemCount: 1,
+		});
+		await expect(makeCaller().quickSplit.list()).resolves.toEqual({
+			splits: [],
+		});
+	});
+
+	test("maps invalid and empty saves to bad requests", async () => {
+		const invalid = makeServices(
+			{},
+			{
+				quickSplits: {
+					save: async () => ({ ok: false, reason: "invalid" }),
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, invalid).quickSplit.save({
+				members: [{ id: "member_a", name: "Alex" }],
+				items: [
+					{
+						id: "item_1",
+						description: "Pizza",
+						totalCents: toCents(1200),
+						claimantIds: ["member_a"],
+					},
+				],
+				taxCents: toCents(0),
+				tipCents: toCents(0),
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+		const empty = makeServices(
+			{},
+			{
+				quickSplits: {
+					save: async () => ({ ok: false, reason: "empty" }),
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, empty).quickSplit.save({
+				members: [{ id: "member_a", name: "Alex" }],
+				items: [
+					{
+						id: "item_1",
+						description: "Pizza",
+						totalCents: toCents(0),
+						claimantIds: ["member_a"],
+					},
+				],
+				taxCents: toCents(0),
+				tipCents: toCents(0),
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
 	});
 });

@@ -501,6 +501,40 @@ export const memberLinkEvents = sqliteTable(
 );
 
 /**
+ * Account-scoped snapshots of the local quick-split calculator. `payload`
+ * stores the validated input and computed per-person shares so history stays
+ * stable even if the calculator's allocation rules change later.
+ */
+export const quickSplits = sqliteTable(
+	"quick_splits",
+	{
+		id: text("id").primaryKey(),
+		ownerPrincipalId: text("owner_principal_id")
+			.notNull()
+			.references(() => principals.id, { onDelete: "cascade" }),
+		title: text("title").notNull(),
+		currency: text("currency").notNull().default("EUR"),
+		totalCents: integer("total_cents").notNull(),
+		participantCount: integer("participant_count").notNull(),
+		itemCount: integer("item_count").notNull(),
+		payload: text("payload").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [
+		index("quick_splits_owner_created_idx").on(
+			table.ownerPrincipalId,
+			table.createdAt,
+		),
+		check("quick_splits_total_non_negative", sql`${table.totalCents} >= 0`),
+		check(
+			"quick_splits_counts_positive",
+			sql`${table.participantCount} > 0 AND ${table.itemCount} > 0`,
+		),
+		check("quick_splits_currency_eur", sql`${table.currency} = 'EUR'`),
+	],
+);
+
+/**
  * The API must verify that both members and `trip_id` refer to the same trip;
  * the foreign keys alone do not encode that composite relationship.
  */
@@ -581,6 +615,9 @@ export type NewMemberLinkRequest = typeof memberLinkRequests.$inferInsert;
 
 export type MemberLinkEvent = typeof memberLinkEvents.$inferSelect;
 export type NewMemberLinkEvent = typeof memberLinkEvents.$inferInsert;
+
+export type QuickSplit = typeof quickSplits.$inferSelect;
+export type NewQuickSplit = typeof quickSplits.$inferInsert;
 
 export type Settlement = typeof settlements.$inferSelect;
 export type NewSettlement = typeof settlements.$inferInsert;

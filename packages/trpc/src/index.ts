@@ -11,6 +11,7 @@ export type {
 	Caller,
 	ClaimService,
 	Context,
+	QuickSplitService,
 	ReceiptService,
 	TripJoinResult,
 	TripService,

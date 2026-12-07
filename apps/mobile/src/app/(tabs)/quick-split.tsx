@@ -6,8 +6,8 @@ import {
 	toCents,
 	ZERO_CENTS,
 } from "@fairshare/shared";
-import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import {
 	Pressable,
 	ScrollView,
@@ -20,9 +20,11 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { AuthButton } from "@/components/auth-button";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { MaxContentWidth, Spacing } from "@/constants/theme";
+import { BottomTabInset, MaxContentWidth, Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { computeQuickSplit } from "@/quick-split/calc";
+import { describeDomainError } from "@/trpc/errors";
+import { useTRPC } from "@/trpc/provider";
 
 interface DraftMember {
 	readonly id: string;
@@ -59,8 +61,9 @@ function parseCentsField(value: string): Cents {
 }
 
 export default function QuickSplitScreen() {
-	const router = useRouter();
 	const theme = useTheme();
+	const trpc = useTRPC();
+	const queryClient = useQueryClient();
 	const [members, setMembers] = useState<DraftMember[]>([
 		{ id: nextLocalId("member"), name: "" },
 		{ id: nextLocalId("member"), name: "" },
@@ -75,6 +78,28 @@ export default function QuickSplitScreen() {
 	]);
 	const [tax, setTax] = useState("");
 	const [tip, setTip] = useState("");
+	const [title, setTitle] = useState("");
+	const [savedTotal, setSavedTotal] = useState<Cents | null>(null);
+	const saveSplit = useMutation({
+		...trpc.quickSplit.save.mutationOptions(),
+		onSuccess: (split) => {
+			setSavedTotal(split.totalCents);
+			void queryClient.invalidateQueries({
+				queryKey: trpc.quickSplit.list.queryKey(),
+			});
+		},
+	});
+	const signature = JSON.stringify({ members, items, tax, tip, title });
+	const savedSignature = useRef(signature);
+	useEffect(() => {
+		const changed = savedSignature.current !== signature;
+		savedSignature.current = signature;
+		if (changed) {
+			setSavedTotal(null);
+		}
+	}, [signature]);
+	const saveError =
+		saveSplit.error === null ? null : describeDomainError(saveSplit.error);
 
 	function calculate(): Calculation {
 		if (members.length === 0) {
@@ -108,6 +133,28 @@ export default function QuickSplitScreen() {
 	}
 
 	const calculation = calculate();
+	const canSave = calculation.ok && calculation.result.totalCents > 0;
+
+	function saveToHistory(): void {
+		if (!canSave) {
+			return;
+		}
+		saveSplit.mutate({
+			...(title.trim().length === 0 ? {} : { title: title.trim() }),
+			members: members.map((member, index) => ({
+				id: member.id,
+				name: memberLabel(member, index),
+			})),
+			items: items.map((item, index) => ({
+				id: item.id,
+				description: item.description.trim() || `Item ${index + 1}`,
+				totalCents: parseCentsField(item.amount),
+				claimantIds: [...item.claimantIds],
+			})),
+			taxCents: parseCentsField(tax),
+			tipCents: parseCentsField(tip),
+		});
+	}
 
 	function addMember(): void {
 		setMembers((current) => [
@@ -202,19 +249,10 @@ export default function QuickSplitScreen() {
 					keyboardShouldPersistTaps="handled"
 				>
 					<View style={styles.header}>
-						<Pressable
-							accessibilityRole="button"
-							accessibilityLabel="Go back"
-							onPress={() => router.back()}
-							style={({ pressed }) => pressed && styles.pressed}
-						>
-							<ThemedText type="link" themeColor="textSecondary">
-								Back
-							</ThemedText>
-						</Pressable>
-						<ThemedText type="subtitle">Quick split</ThemedText>
+						<ThemedText type="subtitle">Quick receipt</ThemedText>
 						<ThemedText type="small" themeColor="textSecondary">
-							A local calculator for one receipt. Nothing is saved or shared.
+							Split one receipt between local names. You can save the result to
+							your account history.
 						</ThemedText>
 					</View>
 
@@ -495,6 +533,43 @@ export default function QuickSplitScreen() {
 								{calculation.message}
 							</ThemedText>
 						)}
+						<View style={styles.field}>
+							<ThemedText type="small" themeColor="textSecondary">
+								Name this split (optional)
+							</ThemedText>
+							<TextInput
+								accessibilityLabel="Quick split title"
+								maxLength={80}
+								onChangeText={setTitle}
+								placeholder="Dinner, groceries, …"
+								placeholderTextColor={theme.textSecondary}
+								style={[
+									styles.input,
+									{
+										backgroundColor: theme.background,
+										color: theme.text,
+										borderColor: theme.backgroundSelected,
+									},
+								]}
+								value={title}
+							/>
+						</View>
+						<AuthButton
+							label={savedTotal === null ? "Save to account history" : "Saved"}
+							onPress={saveToHistory}
+							busy={saveSplit.isPending}
+							disabled={!canSave || savedTotal !== null}
+						/>
+						{savedTotal === null ? null : (
+							<ThemedText type="small" themeColor="textSecondary">
+								Saved {formatCents(savedTotal)} to your account history.
+							</ThemedText>
+						)}
+						{saveError === null ? null : (
+							<ThemedText type="small" style={styles.errorText}>
+								{saveError}
+							</ThemedText>
+						)}
 					</ThemedView>
 				</ScrollView>
 			</SafeAreaView>
@@ -512,7 +587,7 @@ const styles = StyleSheet.create({
 		alignSelf: "center",
 		paddingHorizontal: Spacing.four,
 		paddingTop: Spacing.five,
-		paddingBottom: Spacing.six,
+		paddingBottom: BottomTabInset + Spacing.four,
 		gap: Spacing.three,
 	},
 	header: { gap: Spacing.two, marginBottom: Spacing.two },

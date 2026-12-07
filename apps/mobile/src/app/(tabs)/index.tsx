@@ -1,3 +1,5 @@
+import { formatCents } from "@fairshare/shared";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
@@ -10,6 +12,8 @@ import { CaptchaControl } from "@/components/captcha-control";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { BottomTabInset, MaxContentWidth, Spacing } from "@/constants/theme";
+import { describeDomainError } from "@/trpc/errors";
+import { useTRPC } from "@/trpc/provider";
 
 type BusyAction = "guest" | "sign-out" | null;
 
@@ -26,6 +30,15 @@ export default function HomeScreen() {
 		retry,
 	} = useAuth();
 	const router = useRouter();
+	const trpc = useTRPC();
+	const historyQuery = useQuery({
+		...trpc.quickSplit.list.queryOptions(),
+		enabled: status === "guest" || status === "account",
+	});
+	const historyError =
+		historyQuery.error === null
+			? null
+			: describeDomainError(historyQuery.error);
 
 	const [busy, setBusy] = useState<BusyAction>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
@@ -229,6 +242,50 @@ export default function HomeScreen() {
 							) : null}
 						</>
 					) : null}
+
+					{status === "guest" || status === "account" ? (
+						<ThemedView type="backgroundElement" style={styles.card}>
+							<ThemedText type="smallBold">Quick split history</ThemedText>
+							{historyQuery.isPending ? (
+								<ThemedText type="small" themeColor="textSecondary">
+									Loading saved splits…
+								</ThemedText>
+							) : null}
+							{historyError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{historyError}
+								</ThemedText>
+							)}
+							{historyQuery.data?.splits.length === 0 ? (
+								<ThemedText type="small" themeColor="textSecondary">
+									No saved quick splits yet. Use the Quick receipt tab and tap
+									“Save to account history.”
+								</ThemedText>
+							) : null}
+							{historyQuery.data?.splits.map((split) => (
+								<View key={split.id} style={styles.historyRow}>
+									<View style={styles.historyMain}>
+										<ThemedText type="smallBold">{split.title}</ThemedText>
+										<ThemedText type="small" themeColor="textSecondary">
+											{split.createdAt.slice(0, 10)} · {split.participantCount}{" "}
+											{split.participantCount === 1 ? "person" : "people"} ·{" "}
+											{split.itemCount}{" "}
+											{split.itemCount === 1 ? "item" : "items"}
+										</ThemedText>
+									</View>
+									<ThemedText type="smallBold">
+										{formatCents(split.totalCents)}
+									</ThemedText>
+								</View>
+							))}
+							{isGuest && historyQuery.data !== undefined ? (
+								<ThemedText type="small" themeColor="textSecondary">
+									Saved splits follow this guest session. Add an account to keep
+									them when you switch devices.
+								</ThemedText>
+							) : null}
+						</ThemedView>
+					) : null}
 				</ScrollView>
 			</SafeAreaView>
 		</ThemedView>
@@ -265,6 +322,16 @@ const styles = StyleSheet.create({
 		fontSize: 42,
 		lineHeight: 46,
 	},
+	historyRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		gap: Spacing.three,
+		paddingVertical: Spacing.two,
+		borderTopWidth: StyleSheet.hairlineWidth,
+		borderTopColor: "rgba(127,127,127,0.3)",
+	},
+	historyMain: { flex: 1, gap: Spacing.half },
 	card: {
 		gap: Spacing.three,
 		padding: Spacing.four,
