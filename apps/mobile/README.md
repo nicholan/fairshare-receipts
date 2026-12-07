@@ -9,16 +9,21 @@ join code from the trip detail; the host or a member can rename a membership. Re
 entry: the trip detail lists receipts, a create/edit form validates against the
 shared contract, and the review screen shows reconciliation, records one or
 more payer shares (with a single-payer shortcut), confirms, and toggles or
-moderates claims. Each trip has Receipts / Balances / Members bottom tabs; switching tabs replaces the
-current trip route, so the back gesture returns to the trips list instead of
-walking tab history. The Balances tab
+moderates claims. Each trip has Receipts / Balances / Members bottom tabs;
+switching tabs replaces the current trip route, so the back gesture returns to
+the trips list instead of walking tab history. The Balances tab
 (`/trip/[tripId]/balances`) shows net positions, suggested transfers, and the
 unclaimed bucket from confirmed receipts. Hosts manage members on a dedicated
-Members page reached from a Trip/Members bottom tab; they can add placeholder
-members, generate and share single-use six-character personal invites (10-minute
-expiry), approve generic-code link requests, and rename members. Join has two
-expanding cards: the six-character trip code (with a display name) and the
-personal invite code (no display name needed).
+Members page reached from the Receipts / Balances / Members tab bar; they can
+add placeholder members, generate and share single-use six-character personal
+invites (10-minute expiry), approve generic-code link requests, and rename
+members. Join has two expanding cards: the six-character trip code (with a
+display name) and the personal invite code (no display name needed).
+
+A signed-out visitor, with no guest or account session, stays on Home: the
+native tab bar is hidden and the route guard redirects any other app route to
+Home. The sign-in and auth callback/CAPTCHA routes remain reachable so the
+visitor can start a session.
 Item-assignment UI, generic-code placeholder selection, recovery UI, and the
 quick-split calculator are not built yet. Settlement writes are also pending.
 

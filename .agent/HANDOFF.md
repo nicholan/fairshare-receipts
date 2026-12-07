@@ -63,6 +63,11 @@ quick-split calculator, OCR, and deployment remain future work.
     `router.replace`, so back always returns to the trips list);
     the trip page keeps receipts. Tests:
     4 shared contract, 6 router, and 5 API integration cases.
+  - **Signed-out gate and home cleanup (2026-12-07).** Hiding the native
+    tab bar when no guest/account session exists; a root route guard redirects
+    protected deep links to Home while allowing `/auth/sign-in`,
+    `/auth/callback`, and `/auth/captcha`. Removed the "Trips are ready" card.
+    Added 2 mobile route-guard tests.
   - **Android debug build (2026-12-07).** `bun run build:android` now builds
     `arm64-v8a` only (`-PreactNativeArchitectures=arm64-v8a`) and runs Gradle
     with `--stacktrace`; the mobile README documents the ABI choice, Expo CLI
@@ -223,6 +228,11 @@ quick-split calculator, OCR, and deployment remain future work.
 - `apps/mobile/src/app/trip/[tripId]/members.tsx` — member list, add member,
   personal invites, link approvals, join-code invite, and rename.
 - `apps/mobile/src/components/trip-tab-bar.tsx` — Receipts/Balances/Members bottom navigation.
+- `apps/mobile/src/components/app-tabs.tsx` — hides the native tab bar while
+  signed out.
+- `apps/mobile/src/auth/route-guard.tsx`, `public-paths.ts`, `route-guard.test.ts`
+  — signed-out redirect guard and allowlist.
+- `apps/mobile/src/app/(tabs)/index.tsx` — removed the "Trips are ready" card.
 - `apps/mobile/src/app/trip/join.tsx` — two-card join (trip code with name;
   personal invite without).
 - `.agent/HANDOFF.md` — this file.
@@ -240,13 +250,13 @@ quick-split calculator, OCR, and deployment remain future work.
 
 ## Verification
 
-- `bun run lint` — passed, 200 files checked (Biome).
+- `bun run lint` — passed, 203 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 383 tests:
+- `bun run test` — passed 385 tests:
   - 124 `bun:test` cases in `packages/shared` (6 files)
   - 61 `bun:test` cases in `packages/trpc` (2 files)
   - 144 Vitest cases in `apps/api` (14 files)
-  - 54 `bun:test` cases in `apps/mobile` (11 files)
+  - 56 `bun:test` cases in `apps/mobile` (12 files)
 - `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/receipt/*`, `/trip/[tripId]/balances`, and `/trip/[tripId]/members` routes.
 - `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
 - `bunx wrangler d1 migrations apply fairshare-db --local` was not needed; `0004` is the latest migration and remains applied to local D1 only.
@@ -302,6 +312,10 @@ quick-split calculator, OCR, and deployment remain future work.
   synthetic guest principals and linking/merging is covered by API tests, but
   end-to-end balances after a recovery merge need a smoke test.
 - **No image upload/R2, settlement write, or OCR path.**
+- **Signed-out gate is not device-tested.** The tab bar is hidden via
+  `NativeTabs hidden`; verify on device that the bar does not flash during
+  session restore and that the back gesture from a protected deep link lands on
+  Home.
 - **Web content under the top navigation bar.** Reported on 2026-12-07: some web
   elements render beneath the top nav; needs a top inset. Deferred — layout
   only.
