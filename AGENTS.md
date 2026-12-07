@@ -10,11 +10,11 @@ FairShare Receipts is a Bun monorepo for collaborative receipt splitting: scan a
 
 ## Repository Layout
 
-- `apps/mobile` — Expo / React Native client and navigation; auth, trip, and receipt screens.
-- `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; auth REST routes and the tRPC fetch mount exist, with trip, receipt create/get/list/update/confirm, payment-share, and claim procedures wired to D1.
+- `apps/mobile` — Expo / React Native client and navigation; auth, trip, receipt, and balance screens.
+- `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; auth REST routes and the tRPC fetch mount exist, with trip, receipt create/get/list/update/confirm, payment-share, claim, and balance procedures wired to D1.
 - `packages/trpc` — Pure tRPC v11 router, context ports, and error formatter; type-only root export, runtime router subpath (`@fairshare/trpc`).
 - `packages/shared` — Pure TypeScript types, Valibot schemas, and domain/math helpers (money, split, debts, trip/receipt/claim DTOs).
-- `packages/db` — Drizzle schema, queries, and migrations (fourteen tables; identity, session, rate-limit, trip creation/read, receipt creation/confirmation, receipt list summaries, guarded draft replacement, payment-share, claim/audit, and cross-trip integrity query helpers implemented).
+- `packages/db` — Drizzle schema, queries, and migrations (fourteen tables; identity, session, rate-limit, trip creation/read, receipt creation/confirmation, receipt list summaries, guarded draft replacement, confirmed-receipt balance reads, payment-share, claim/audit, and cross-trip integrity query helpers implemented).
 - `docs/` — Architecture baseline and ADRs.
 - `.agent/` — Session handoff state (`HANDOFF.md`, committed at the end of each session) and its template.
 

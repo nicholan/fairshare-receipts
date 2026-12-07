@@ -21,12 +21,21 @@ Implemented in `packages/shared/src/debts.ts` (`buildBalances`, `simplifyDebts`,
 - Only EUR contributions may reach these helpers: ADR-0006 constrains persisted trips to EUR, and there is no conversion policy.
 - `listTripMemberPrincipals` also chunks `IN` lists below D1's 100-bound-parameter limit, so cross-trip balance reads are not capped at 100 trips or 100 claimants.
 
+### Trip balance endpoint (implemented 2026-12-07)
+
+- `balance.getTrip` is available to any active trip member and consumes only confirmed receipts: each receipt is split with `splitReceipt` (ADR-0003) and its payment shares supply `paidCents`; drafts are ignored.
+- Member-keyed paid/owed amounts are mapped to effective principals with `listTripMemberPrincipals` + `toPrincipalContributions`, then `buildBalances` and `simplifyDebts` produce net positions and suggested transfers.
+- `unclaimedCents` is reported separately; suggested transfers only cover claimed amounts, so `DebtSummary.unallocatedCents` equals the unclaimed bucket.
+- The response keys each principal by one representative per-trip member id (preferring the active row) instead of exposing principal ids. A guest→account merge or an unresolved conflict therefore appears once.
+- Recorded settlements are not applied yet; the endpoint reports `settlementsRecorded` so the client can warn that figures are receipt-derived only.
+- Stored confirmed data that no longer reconciles, or whose payment shares do not match the receipt total, fails closed instead of producing a balance.
+
 ## Consequences
 
 - Deterministic, cheap (`O(n log n)`), and easy to test against conservation invariants.
 - The principal mapping is implemented and tested, including one principal with different member ids across two trips, removed guest memberships, and unresolved conflict rows that point at an account member. Duplicate and unknown member links are rejected rather than silently mis-aggregated.
 - Guest→account merges are resolved at read time; the merge still leaves removed and conflicting rows on the guest principal, so `listTripsForPrincipal` follows the merge audit and returns one membership per trip. This keeps history visible without rewriting financial rows. If both rows of an unresolved conflict claim the same item, the person can still be allocated twice until the conflict is resolved.
-- Payer attribution is now persisted as receipt payment shares (ADR-0012), but `buildBalances` still accepts paid/owed amounts and no balance endpoint consumes the persisted shares yet.
+- Payer attribution is persisted as receipt payment shares (ADR-0012); `buildBalances` still accepts paid/owed amounts, and `balance.getTrip` now derives them from persisted shares and confirmed claims.
 - **Not** a minimal-transfer solution. Minimising the number of transfers is a combinatorial problem; the greedy result is a good, explainable approximation and must not be described as optimal.
 - Cross-trip aggregation can produce a transfer between two people who never shared a single trip. That is intended (it reduces total transfers) but the product must allow it.
 - **Currency is not part of the function signature.** Callers must not pass contributions from trips in different currencies. Resolved for the MVP by ADR-0006: only EUR trips can be persisted, so all contributions are EUR; this signature must gain an explicit currency before any other currency is introduced.

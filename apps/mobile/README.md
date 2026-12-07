@@ -9,7 +9,9 @@ join code from the trip detail. Receipts are implemented end to end for manual
 entry: the trip detail lists receipts, a create/edit form validates against the
 shared contract, and the review screen shows reconciliation, records one or
 more payer shares (with a single-payer shortcut), confirms, and toggles or
-moderates claims. Balances and settlements are not built yet.
+moderates claims. A trip balance screen shows net positions, suggested
+transfers, and the unclaimed bucket from confirmed receipts. Settlement writes
+are not built yet.
 
 ## Commands
 

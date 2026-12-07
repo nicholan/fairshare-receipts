@@ -1,6 +1,6 @@
 # API
 
-Hono API on Cloudflare Workers for FairShare Receipts. The Worker exposes the auth layer, a placeholder root route, and the tRPC `/trpc` mount with the trip, receipt, payment-share, and claim procedures. See [`docs/architecture.md`](../../docs/architecture.md), [ADR-0008](../../docs/decisions/0008-supabase-auth-local-sessions.md), [ADR-0009](../../docs/decisions/0009-trpc-contract-package.md), and [ADR-0012](../../docs/decisions/0012-payer-shares-and-claim-moderation.md) for the design.
+Hono API on Cloudflare Workers for FairShare Receipts. The Worker exposes the auth layer, a placeholder root route, and the tRPC `/trpc` mount with the trip, receipt, payment-share, claim, and balance procedures. See [`docs/architecture.md`](../../docs/architecture.md), [ADR-0008](../../docs/decisions/0008-supabase-auth-local-sessions.md), [ADR-0009](../../docs/decisions/0009-trpc-contract-package.md), and [ADR-0012](../../docs/decisions/0012-payer-shares-and-claim-moderation.md) for the design.
 
 ## Routes
 
@@ -23,6 +23,7 @@ Hono API on Cloudflare Workers for FairShare Receipts. The Worker exposes the au
 | `POST` | `/trpc/receipt.update`             | Local cookie or bearer token           | Replace an unconfirmed draft (host/creator)          |
 | `POST` | `/trpc/receipt.confirm`            | Local cookie or bearer token           | Confirm a reconciled receipt (host/creator)          |
 | `POST` | `/trpc/receipt.setPaymentShares`   | Local cookie or bearer token           | Replace a receipt's payment-share set (host/creator) |
+| `GET`  | `/trpc/balance.getTrip`            | Local cookie or bearer token           | Receipt-derived balances and suggested transfers     |
 | `POST` | `/trpc/claim.setOwn`               | Local cookie or bearer token           | Claim or unclaim the caller's own item claim         |
 | `POST` | `/trpc/claim.moderate`             | Local cookie or bearer token           | Remove another member's claim (host/enabled creator) |
 
@@ -41,7 +42,7 @@ bun run test        # Vitest in the Workers runtime; local D1 with migrations
 bun run typecheck   # tsc --noEmit
 ```
 
-The Vitest suite (11 files, 131 cases) uses `@cloudflare/vitest-plugin` and applies `packages/db/drizzle` migrations to an isolated local D1 database. It covers identity queries, JWT verification (including required role claims), exchange/session/logout, guest upgrade and merge, rate limits and identifier hashing, cleanup, CORS/origin checks, membership authorization, trip create/list/get/join, host-membership creation, join-code retry/rotation/reactivation, join rate limits, host-only code access, receipt create/get/list/update/confirm with creator and capability fields, listing order and aggregates, draft replacement with payment-share reset, the reconciliation and exact-sum confirmation gates, atomic confirmation against mismatched drafts and settlement state, payment-share replacement and exact-sum/active-member/confirmed-receipt/settlement guards, self-service claim and unclaim with audit events, host and creator moderation, merge-resolved creator authority, sensitive-field exclusion, and tRPC error/body limits. The pure tRPC router contract is tested separately in `packages/trpc`; there is no API test runner for mobile or the db package separately.
+The Vitest suite (12 files, 136 cases) uses `@cloudflare/vitest-plugin` and applies `packages/db/drizzle` migrations to an isolated local D1 database. It covers identity queries, JWT verification (including required role claims), exchange/session/logout, guest upgrade and merge, rate limits and identifier hashing, cleanup, CORS/origin checks, membership authorization, trip create/list/get/join, host-membership creation, join-code retry/rotation/reactivation, join rate limits, host-only code access, receipt create/get/list/update/confirm with creator and capability fields, listing order and aggregates, draft replacement with payment-share reset, trip balances (confirmed-only, split claims, proportional extras, unclaimed bucket, multi-payer aggregation, and settlement flag), the reconciliation and exact-sum confirmation gates, atomic confirmation against mismatched drafts and settlement state, payment-share replacement and exact-sum/active-member/confirmed-receipt/settlement guards, self-service claim and unclaim with audit events, host and creator moderation, merge-resolved creator authority, sensitive-field exclusion, and tRPC error/body limits. The pure tRPC router contract is tested separately in `packages/trpc`; there is no API test runner for mobile or the db package separately.
 
 ## Configuration
 
