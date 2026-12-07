@@ -9,8 +9,9 @@ join code from the trip detail; the host or a member can rename a membership. Re
 entry: the trip detail lists receipts, a create/edit form validates against the
 shared contract, and the review screen shows reconciliation, records one or
 more payer shares (with a single-payer shortcut), confirms, and toggles or
-moderates claims. A trip balance screen shows net positions, suggested
-transfers, and the unclaimed bucket from confirmed receipts. Hosts manage members on a dedicated
+moderates claims. Each trip has Trip / Balances / Members bottom tabs. The Balances tab
+(`/trip/[tripId]/balances`) shows net positions, suggested transfers, and the
+unclaimed bucket from confirmed receipts. Hosts manage members on a dedicated
 Members page reached from a Trip/Members bottom tab; they can add placeholder
 members, generate and share single-use six-character personal invites (10-minute
 expiry), approve generic-code link requests, and rename members. Join has two

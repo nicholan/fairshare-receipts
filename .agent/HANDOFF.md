@@ -58,8 +58,9 @@ quick-split calculator, OCR, and deployment remain future work.
     are now six-character unambiguous codes with a 10-minute expiry, the host
     invite card has a native Share action, and Join uses two expanding cards —
     trip code (with display name) and personal invite (no name). Member
-    management moved to a dedicated `/trip/[tripId]/members` page with a
-    Trip/Members bottom tab; the trip page keeps receipts and balances. Tests:
+    management moved to a dedicated `/trip/[tripId]/members` page, and balances
+    to `/trip/[tripId]/balances`, with Trip / Balances / Members bottom tabs;
+    the trip page keeps receipts. Tests:
     4 shared contract, 6 router, and 5 API integration cases.
   - **Android debug build (2026-12-07).** `bun run build:android` now builds
     `arm64-v8a` only (`-PreactNativeArchitectures=arm64-v8a`) and runs Gradle
@@ -195,8 +196,8 @@ quick-split calculator, OCR, and deployment remain future work.
   balance port, `balance.getTrip`, and router tests.
 - `apps/api/src/trpc/balance.ts`, `test/balances-trpc.test.ts` — confirmed-only
   balance computation, principal mapping, and integration tests.
-- `apps/mobile/src/app/balance.tsx`, `_layout.tsx`, `trip/[tripId].tsx` —
-  net positions, suggested transfers, unclaimed bucket, and trip entry point.
+- `apps/mobile/src/app/trip/[tripId]/balances.tsx`, `_layout.tsx`, `trip/[tripId].tsx` —
+  net positions, suggested transfers, unclaimed bucket, and the Balances tab.
 - `packages/shared/src/schemas/trip.ts`, `schemas.test.ts` — member rename
   contracts and tests.
 - `packages/db/src/queries/trips.ts` — `renameTripMember` (active/non-merged).
@@ -245,7 +246,7 @@ quick-split calculator, OCR, and deployment remain future work.
   - 61 `bun:test` cases in `packages/trpc` (2 files)
   - 144 Vitest cases in `apps/api` (14 files)
   - 54 `bun:test` cases in `apps/mobile` (11 files)
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/receipt/*` and `/balance` routes and the inline rename UI.
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/receipt/*`, `/trip/[tripId]/balances`, and `/trip/[tripId]/members` routes.
 - `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
 - `bunx wrangler d1 migrations apply fairshare-db --local` was not needed; `0004` is the latest migration and remains applied to local D1 only.
 - `git diff --check` — passed before the implementation commit.
