@@ -119,6 +119,22 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
   trip, principal, receipt, or server state, so it does not change this ADR's
   server model.
 
+## Implementation status (2026-12-07)
+
+- Migration `0005` adds `trip_members.placeholder`, `member_invites`,
+  `member_link_requests`, and `member_link_events`.
+- Backend implemented: host placeholder creation, per-member invite token
+  creation (hashed, single-use, 30-day expiry), invite-token join with
+  principal reassignment or row merge, generic-code link requests with host
+  approval/denial, host-only guest recovery linking, post-confirmation
+  `claim.assign`, `isPlaceholder` in the trip member DTO, and `member_link_events`
+  audit.
+- Mobile implemented: host add-member form, per-placeholder invite generation,
+  pending link-request approval/denial, and invite-code join.
+- Still to build: generic-code placeholder selection UI, recovery-link UI,
+  item-assignment UI, and the local-only quick-split calculator. Rename shipped
+  separately.
+
 ## Consequences
 
 - Migration `0005` adds `trip_members.placeholder`, `member_invites`,

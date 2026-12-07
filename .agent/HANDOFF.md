@@ -6,10 +6,11 @@ FairShare Receipts — the receipt loop is implemented: server-side
 `receipt.create`, `receipt.get`, `receipt.list`, `receipt.update`, and
 `receipt.confirm` on the accepted ADR-0012 payment-share and claim model, plus
 mobile receipt create/edit/review, split-payment shares, trip balances,
-member rename, self-claims, and moderation removal. ADR-0013 accepts
-placeholder members, host-approved/per-member invites, recovery linking, and
-post-confirmation assignment; settlement writes, the quick-split calculator,
-OCR, and deployment remain future work.
+member rename, self-claims, and moderation removal. ADR-0013's backend and
+host-side member management are implemented: placeholder members, per-member
+invite tokens, generic-code approval, guest recovery linking, and
+post-confirmation assignment. Settlement writes, the remaining member UI, the
+quick-split calculator, OCR, and deployment remain future work.
 
 ## Status
 
@@ -46,6 +47,15 @@ OCR, and deployment remain future work.
     invitation linking, guest-only recovery, post-confirmation item assignment,
     and the local quick-split calculator. Added 2 shared, 2 router, and 3 API
     integration tests.
+  - **Member management backend and host UI (2026-12-07).** Migration `0005`
+    adds `trip_members.placeholder`, `member_invites`, `member_link_requests`,
+    and `member_link_events`. Added host placeholder creation, hashed single-use
+    invite tokens, invite-token join with principal reassignment/row merge,
+    generic-code link requests with host approval/denial, host-only guest
+    recovery linking, `claim.assign`, `isPlaceholder` in trip DTOs, and the
+    member-link audit. Mobile has add-member, invite generation, link-request
+    approval, and invite-code join. Tests: 4 shared contract, 6 router, and 5
+    API integration cases.
   - **Android debug build (2026-12-07).** `bun run build:android` now builds
     `arm64-v8a` only (`-PreactNativeArchitectures=arm64-v8a`) and runs Gradle
     with `--stacktrace`; the mobile README documents the ABI choice, Expo CLI
@@ -192,6 +202,17 @@ OCR, and deployment remain future work.
 - `apps/mobile/src/app/trip/[tripId].tsx` — inline host/self rename UI.
 - `docs/decisions/0013-placeholder-members-linking-and-assignment.md` and its
   index entry — accepted member-management design.
+- `packages/db/drizzle/0005_member_management.sql`, `src/schema.ts`,
+  `src/queries/members.ts` — placeholder flag, invites, link requests/events,
+  link/merge queries.
+- `packages/shared/src/schemas/trip.ts`, `schemas.test.ts` — member-management
+  contracts and tests.
+- `packages/trpc/src/context.ts`, `routers/trips.ts`, `routers/claims.ts`,
+  `router.test.ts` — member-management ports, procedures, and tests.
+- `apps/api/src/trpc/services.ts`, `test/member-management-trpc.test.ts` —
+  placeholder/invite/link/assignment orchestration and integration tests.
+- `apps/mobile/src/app/trip/[tripId].tsx`, `trip/join.tsx` — host add/invite/
+  approve UI, `isPlaceholder` display, and invite-code join.
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
@@ -207,12 +228,12 @@ OCR, and deployment remain future work.
 
 ## Verification
 
-- `bun run lint` — passed, 196 files checked (Biome).
+- `bun run lint` — passed, 198 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 368 tests:
-  - 120 `bun:test` cases in `packages/shared` (6 files)
-  - 55 `bun:test` cases in `packages/trpc` (2 files)
-  - 139 Vitest cases in `apps/api` (13 files)
+- `bun run test` — passed 383 tests:
+  - 124 `bun:test` cases in `packages/shared` (6 files)
+  - 61 `bun:test` cases in `packages/trpc` (2 files)
+  - 144 Vitest cases in `apps/api` (14 files)
   - 54 `bun:test` cases in `apps/mobile` (11 files)
 - `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/receipt/*` and `/balance` routes and the inline rename UI.
 - `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
@@ -256,9 +277,14 @@ OCR, and deployment remain future work.
   loaded per confirmed receipt, roughly three D1 round trips per receipt.
 - **Balance UI is not device-tested.** The endpoint has API integration tests
   and the web export passes; the new screen needs a device smoke test.
-- **Placeholder members, invites, linking, recovery, and assignment (ADR-0013)
-  are accepted but not implemented.** The quick-split calculator is also
-  pending. Rename is implemented but not device-tested.
+- **ADR-0013 UI is partially implemented.** Backend (placeholders, invites,
+  approval, recovery, assignment) and host add/invite/approve plus invite-code
+  join are built. Still pending: generic-code placeholder selection UI,
+  recovery-link UI, item-assignment UI, and the local quick-split calculator.
+  The new member UI and rename are not device-tested.
+- **Placeholder balance attribution is not stress-tested.** Placeholders carry
+  synthetic guest principals and linking/merging is covered by API tests, but
+  end-to-end balances after a recovery merge need a smoke test.
 - **No image upload/R2, settlement write, or OCR path.**
 - **Web content under the top navigation bar.** Reported on 2026-12-07: some web
   elements render beneath the top nav; needs a top inset. Deferred — layout
@@ -270,11 +296,10 @@ OCR, and deployment remain future work.
 
 ## Next Steps
 
-1. Implement ADR-0013: migration `0005`, host placeholder members, generic-code
-   approval and per-member invite tokens, linking/recovery, post-confirmation
-   assignment, placeholder balance attribution, and tests. Then build the
-   local-only quick-split calculator.
-2. Device-smoke the rename, split-payment, and balance screens.
+1. Finish ADR-0013 UI: generic-code placeholder selection, recovery-link UI,
+   item-assignment UI, and the local-only quick-split calculator.
+2. Device-smoke the member-management, rename, split-payment, and balance
+   screens, including a placeholder link and a recovery merge.
 3. Design settlement writes and lifecycle, including how a recorded settlement
    interacts with receipt confirmation, balances, and later claim/share
    changes.

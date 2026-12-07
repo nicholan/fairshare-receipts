@@ -10,8 +10,11 @@ entry: the trip detail lists receipts, a create/edit form validates against the
 shared contract, and the review screen shows reconciliation, records one or
 more payer shares (with a single-payer shortcut), confirms, and toggles or
 moderates claims. A trip balance screen shows net positions, suggested
-transfers, and the unclaimed bucket from confirmed receipts. Settlement writes
-are not built yet.
+transfers, and the unclaimed bucket from confirmed receipts. Hosts can add
+placeholder members, generate single-use member invites, approve generic-code
+link requests, and rename members; joiners can enter a member invite code.
+Item-assignment UI, generic-code placeholder selection, recovery UI, and the
+quick-split calculator are not built yet. Settlement writes are also pending.
 
 ## Commands
 
