@@ -55,9 +55,11 @@ quick-split calculator, OCR, and deployment remain future work.
     recovery linking, `claim.assign`, `isPlaceholder` in trip DTOs, and the
     member-link audit. Mobile has add-member, invite generation, link-request
     approval, and invite-code join. Follow-up smoke feedback: personal invites
-    are now 12-character unambiguous codes (not 43-character base64url), the
-    host invite card has a native Share action, and Join uses two expanding
-    cards — trip code (with display name) and personal invite (no name). Tests:
+    are now six-character unambiguous codes with a 10-minute expiry, the host
+    invite card has a native Share action, and Join uses two expanding cards —
+    trip code (with display name) and personal invite (no name). Member
+    management moved to a dedicated `/trip/[tripId]/members` page with a
+    Trip/Members bottom tab; the trip page keeps receipts and balances. Tests:
     4 shared contract, 6 router, and 5 API integration cases.
   - **Android debug build (2026-12-07).** `bun run build:android` now builds
     `arm64-v8a` only (`-PreactNativeArchitectures=arm64-v8a`) and runs Gradle
@@ -214,8 +216,13 @@ quick-split calculator, OCR, and deployment remain future work.
   `router.test.ts` — member-management ports, procedures, and tests.
 - `apps/api/src/trpc/services.ts`, `test/member-management-trpc.test.ts` —
   placeholder/invite/link/assignment orchestration and integration tests.
-- `apps/mobile/src/app/trip/[tripId].tsx`, `trip/join.tsx` — host add/invite/
-  approve UI, `isPlaceholder` display, and invite-code join.
+- `apps/mobile/src/app/trip/[tripId].tsx` — trip overview (receipts and
+  balances) with the Trip/Members bottom tab.
+- `apps/mobile/src/app/trip/[tripId]/members.tsx` — member list, add member,
+  personal invites, link approvals, join-code invite, and rename.
+- `apps/mobile/src/components/trip-tab-bar.tsx` — Trip/Members bottom navigation.
+- `apps/mobile/src/app/trip/join.tsx` — two-card join (trip code with name;
+  personal invite without).
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
@@ -231,7 +238,7 @@ quick-split calculator, OCR, and deployment remain future work.
 
 ## Verification
 
-- `bun run lint` — passed, 198 files checked (Biome).
+- `bun run lint` — passed, 200 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
 - `bun run test` — passed 383 tests:
   - 124 `bun:test` cases in `packages/shared` (6 files)
@@ -281,10 +288,14 @@ quick-split calculator, OCR, and deployment remain future work.
 - **Balance UI is not device-tested.** The endpoint has API integration tests
   and the web export passes; the new screen needs a device smoke test.
 - **ADR-0013 UI is partially implemented.** Backend (placeholders, invites,
-  approval, recovery, assignment) and host add/invite/approve plus invite-code
-  join are built. Still pending: generic-code placeholder selection UI,
-  recovery-link UI, item-assignment UI, and the local quick-split calculator.
-  The new member UI and rename are not device-tested.
+  approval, recovery, assignment), the dedicated Members page/bottom tab, host
+  add/invite/approve, and invite-code join are built. Still pending: generic-code
+  placeholder selection UI, recovery-link UI, item-assignment UI, and the local
+  quick-split calculator. The new member/navigation UI is not device-tested for
+  this revision.
+- **Personal invites are now six characters with a 10-minute expiry.** Existing
+  12- or 43-character invites are invalid; generate fresh ones. The short window
+  plus the per-IP join limit is the mitigation for the smaller code space.
 - **Placeholder balance attribution is not stress-tested.** Placeholders carry
   synthetic guest principals and linking/merging is covered by API tests, but
   end-to-end balances after a recovery merge need a smoke test.

@@ -10,11 +10,12 @@ entry: the trip detail lists receipts, a create/edit form validates against the
 shared contract, and the review screen shows reconciliation, records one or
 more payer shares (with a single-payer shortcut), confirms, and toggles or
 moderates claims. A trip balance screen shows net positions, suggested
-transfers, and the unclaimed bucket from confirmed receipts. Hosts can add
-placeholder members, generate and share single-use 12-character member invites,
-approve generic-code link requests, and rename members. Join has two expanding
-cards: the six-character trip code (with a display name) and the personal invite
-code (no display name needed).
+transfers, and the unclaimed bucket from confirmed receipts. Hosts manage members on a dedicated
+Members page reached from a Trip/Members bottom tab; they can add placeholder
+members, generate and share single-use six-character personal invites (10-minute
+expiry), approve generic-code link requests, and rename members. Join has two
+expanding cards: the six-character trip code (with a display name) and the
+personal invite code (no display name needed).
 Item-assignment UI, generic-code placeholder selection, recovery UI, and the
 quick-split calculator are not built yet. Settlement writes are also pending.
 

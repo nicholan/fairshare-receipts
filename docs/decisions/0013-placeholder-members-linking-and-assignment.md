@@ -49,17 +49,16 @@ append-only `item_claim_events`, and confirmed-only balances.
   denies it. Approval performs the link/merge described below. Until then the
   joiner is an ordinary new member; the placeholder's financial history is not
   transferred.
-- **Per-member invite code.** The host creates a single-use, 12-character code
+- **Per-member invite code.** The host creates a single-use, six-character code
   for one placeholder, using the same 32-character unambiguous alphabet as join
-  codes. Only a SHA-256 hash is stored, with `expires_at` (30 days by default),
+  codes. Only a SHA-256 hash is stored, with `expires_at` (10 minutes),
   `used_at`, and revocation. Presenting the code to `trip.join` auto-links
   without host approval; this is the explicit delegation for that member. The
   raw code is returned once to the host.
-  - Twelve characters (32¹² ≈ 1.2 × 10¹⁸) are deliberately longer than the
-    six-character trip join code, because a personal invite carries one
-    member's financial history. The existing per-IP join rate limit also
-    applies before the invite branch, and a hash collision or guessed code
-    still has to name an unused placeholder.
+  - The six-character space (32⁶ ≈ 1.1 × 10⁹) is paired with a **10-minute
+    expiry** and the existing per-IP join rate limit. A host-shared invite is
+    used within minutes, so a short window is a better trade-off than asking
+    people to paste a 43-character token. The code is never reusable.
   - The host UI shows the code and a native Share action; the joiner's invite
     card needs no display name because the placeholder is already named.
 - `trip.join` accepts exactly one credential: the six-character `code`, or a
@@ -132,16 +131,16 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
 
 - Migration `0005` adds `trip_members.placeholder`, `member_invites`,
   `member_link_requests`, and `member_link_events`.
-- Backend implemented: host placeholder creation, per-member invite token
-  creation (hashed, single-use, 30-day expiry), invite-token join with
+- Backend implemented: host placeholder creation, per-member invite code
+  creation (hashed, single-use, 10-minute expiry), invite-code join with
   principal reassignment or row merge, generic-code link requests with host
   approval/denial, host-only guest recovery linking, post-confirmation
   `claim.assign`, `isPlaceholder` in the trip member DTO, and `member_link_events`
   audit.
-- Mobile implemented: host add-member form, per-placeholder invite generation
-  with a native Share action, pending link-request approval/denial, and a
-  two-card join screen (trip code with display name; personal invite without a
-  name).
+- Mobile implemented: a dedicated Members page with a Trip/Members bottom tab,
+  host add-member form, per-placeholder invite generation with a native Share
+  action, pending link-request approval/denial, and a two-card join screen
+  (trip code with display name; personal invite without a name).
 - Still to build: generic-code placeholder selection UI, recovery-link UI,
   item-assignment UI, and the local-only quick-split calculator. Rename shipped
   separately.
@@ -151,8 +150,9 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
 - Migration `0005` adds `trip_members.placeholder`, `member_invites`,
   `member_link_requests`, and `member_link_events`; claim event actions are
   unchanged. Existing members backfill `placeholder = false`.
-- `member_invites` stores a 12-character personal code's hash; the generic trip
-  join code remains six characters.
+- `member_invites` stores a six-character personal code's hash; the generic
+  trip join code also remains six characters, but personal codes expire after
+  10 minutes and are single-use.
 - New procedures: `trip.addMember`, `trip.renameMember`,
   `trip.createMemberInvite`, `trip.listMemberLinkRequests`,
   `trip.resolveMemberLinkRequest`, `claim.assign`; `trip.join` gains
