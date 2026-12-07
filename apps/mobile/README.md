@@ -5,7 +5,7 @@ client authentication (Supabase anonymous sign-in, email magic links,
 Google/GitHub OAuth, guest-to-account upgrade, local-session bootstrap and
 refresh, and sign-out) plus the trip screens: list, create, detail, and
 join-by-code using tRPC and TanStack Query. Hosts can display and rotate the
-join code from the trip detail. Receipts are implemented end to end for manual
+join code from the trip detail; the host or a member can rename a membership. Receipts are implemented end to end for manual
 entry: the trip detail lists receipts, a create/edit form validates against the
 shared contract, and the review screen shows reconciliation, records one or
 more payer shares (with a single-payer shortcut), confirms, and toggles or

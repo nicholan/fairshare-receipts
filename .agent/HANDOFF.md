@@ -6,8 +6,10 @@ FairShare Receipts — the receipt loop is implemented: server-side
 `receipt.create`, `receipt.get`, `receipt.list`, `receipt.update`, and
 `receipt.confirm` on the accepted ADR-0012 payment-share and claim model, plus
 mobile receipt create/edit/review, split-payment shares, trip balances,
-self-claims, and moderation removal. Settlement writes, OCR, and deployment
-remain future work.
+member rename, self-claims, and moderation removal. ADR-0013 accepts
+placeholder members, host-approved/per-member invites, recovery linking, and
+post-confirmation assignment; settlement writes, the quick-split calculator,
+OCR, and deployment remain future work.
 
 ## Status
 
@@ -37,6 +39,13 @@ remain future work.
     reports the unclaimed bucket separately, and flags recorded settlements
     without applying them. Added 2 shared contract tests, 2 router tests, and 5
     API integration tests.
+  - **Member rename and member-management design (2026-12-07).** Added
+    `trip.renameMember` (host can rename any active member; a member can rename
+    themself) with shared contracts, DB query, API tests, and inline trip UI.
+    Wrote ADR-0013 for placeholder members, host-approved and per-member
+    invitation linking, guest-only recovery, post-confirmation item assignment,
+    and the local quick-split calculator. Added 2 shared, 2 router, and 3 API
+    integration tests.
   - **Android debug build (2026-12-07).** `bun run build:android` now builds
     `arm64-v8a` only (`-PreactNativeArchitectures=arm64-v8a`) and runs Gradle
     with `--stacktrace`; the mobile README documents the ABI choice, Expo CLI
@@ -173,31 +182,39 @@ remain future work.
   balance computation, principal mapping, and integration tests.
 - `apps/mobile/src/app/balance.tsx`, `_layout.tsx`, `trip/[tripId].tsx` —
   net positions, suggested transfers, unclaimed bucket, and trip entry point.
+- `packages/shared/src/schemas/trip.ts`, `schemas.test.ts` — member rename
+  contracts and tests.
+- `packages/db/src/queries/trips.ts` — `renameTripMember` (active/non-merged).
+- `packages/trpc/src/context.ts`, `routers/trips.ts`, `router.test.ts` —
+  rename port, procedure, and router tests.
+- `apps/api/src/trpc/services.ts`, `test/member-rename-trpc.test.ts` — rename
+  authorization and integration tests.
+- `apps/mobile/src/app/trip/[tripId].tsx` — inline host/self rename UI.
+- `docs/decisions/0013-placeholder-members-linking-and-assignment.md` and its
+  index entry — accepted member-management design.
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `cb0995f`.
-- This session's implementation/docs commit: `7a67257` —
-  `feat: add receipt creation and confirmation`.
-- The follow-up handoff commit contains this file. Local `main` is nine commits
-  ahead of `origin/main` after it.
+- Branch `main`; `origin/main` is at `be2c7e3` (Android build hardening and the
+  first receipt slice were pushed during the session).
+- This session shipped, in order: Android arm64 build hardening, receipt
+  list/update + mobile review, modal width fix, split-payment entry, trip
+  balances, member rename, and ADR-0013. Local `main` is 7 commits ahead of
+  `origin/main`; the final docs/ADR commit contains this handoff.
 - No remote push, production migration, R2 action, or deployment was performed.
-- The 2026-12-07 receipt loop and Android build changes are uncommitted across
-  `packages/shared`, `packages/db`, `packages/trpc`, `apps/api`, `apps/mobile`,
-  the READMEs, `docs/architecture.md`, ADR-0012, AGENTS, and this handoff.
 - `.dsh/` remains ignored. `.expo/` and `.wrangler/` remain generated/ignored.
 
 ## Verification
 
-- `bun run lint` — passed, 189 files checked (Biome).
+- `bun run lint` — passed, 196 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 361 tests:
-  - 118 `bun:test` cases in `packages/shared` (6 files)
-  - 53 `bun:test` cases in `packages/trpc` (2 files)
-  - 136 Vitest cases in `apps/api` (12 files)
+- `bun run test` — passed 368 tests:
+  - 120 `bun:test` cases in `packages/shared` (6 files)
+  - 55 `bun:test` cases in `packages/trpc` (2 files)
+  - 139 Vitest cases in `apps/api` (13 files)
   - 54 `bun:test` cases in `apps/mobile` (11 files)
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the new `/receipt/new` and `/receipt/[receiptId]` routes.
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/receipt/*` and `/balance` routes and the inline rename UI.
 - `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
 - `bunx wrangler d1 migrations apply fairshare-db --local` was not needed; `0004` is the latest migration and remains applied to local D1 only.
 - `git diff --check` — passed before the implementation commit.
@@ -239,6 +256,9 @@ remain future work.
   loaded per confirmed receipt, roughly three D1 round trips per receipt.
 - **Balance UI is not device-tested.** The endpoint has API integration tests
   and the web export passes; the new screen needs a device smoke test.
+- **Placeholder members, invites, linking, recovery, and assignment (ADR-0013)
+  are accepted but not implemented.** The quick-split calculator is also
+  pending. Rename is implemented but not device-tested.
 - **No image upload/R2, settlement write, or OCR path.**
 - **Web content under the top navigation bar.** Reported on 2026-12-07: some web
   elements render beneath the top nav; needs a top inset. Deferred — layout
@@ -250,13 +270,17 @@ remain future work.
 
 ## Next Steps
 
-1. Device-smoke the split-payment and balance screens.
-2. Design settlement writes and lifecycle, including how a recorded settlement
+1. Implement ADR-0013: migration `0005`, host placeholder members, generic-code
+   approval and per-member invite tokens, linking/recovery, post-confirmation
+   assignment, placeholder balance attribution, and tests. Then build the
+   local-only quick-split calculator.
+2. Device-smoke the rename, split-payment, and balance screens.
+3. Design settlement writes and lifecycle, including how a recorded settlement
    interacts with receipt confirmation, balances, and later claim/share
    changes.
-3. Implement OCR → parser → quality gate → vision-LLM escalation and the
+4. Implement OCR → parser → quality gate → vision-LLM escalation and the
    labeled-corpus evaluation harness.
-4. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
+5. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
    resolution; then, only with explicit authorization, configure remote D1/R2,
    replace the `database_id` placeholder, apply migrations remotely, set
    `RATE_LIMIT_PEPPER`, and deploy.
