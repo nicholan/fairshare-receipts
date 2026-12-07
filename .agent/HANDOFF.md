@@ -59,7 +59,7 @@ quick-split calculator, OCR, and deployment remain future work.
     invite card has a native Share action, and Join uses two expanding cards —
     trip code (with display name) and personal invite (no name). Member
     management moved to a dedicated `/trip/[tripId]/members` page, and balances
-    to `/trip/[tripId]/balances`, with Trip / Balances / Members bottom tabs;
+    to `/trip/[tripId]/balances`, with Receipts / Balances / Members bottom tabs;
     the trip page keeps receipts. Tests:
     4 shared contract, 6 router, and 5 API integration cases.
   - **Android debug build (2026-12-07).** `bun run build:android` now builds
@@ -218,10 +218,10 @@ quick-split calculator, OCR, and deployment remain future work.
 - `apps/api/src/trpc/services.ts`, `test/member-management-trpc.test.ts` —
   placeholder/invite/link/assignment orchestration and integration tests.
 - `apps/mobile/src/app/trip/[tripId].tsx` — trip overview (receipts and
-  balances) with the Trip/Members bottom tab.
+  balances) with the Receipts/Balances/Members bottom tab.
 - `apps/mobile/src/app/trip/[tripId]/members.tsx` — member list, add member,
   personal invites, link approvals, join-code invite, and rename.
-- `apps/mobile/src/components/trip-tab-bar.tsx` — Trip/Members bottom navigation.
+- `apps/mobile/src/components/trip-tab-bar.tsx` — Receipts/Balances/Members bottom navigation.
 - `apps/mobile/src/app/trip/join.tsx` — two-card join (trip code with name;
   personal invite without).
 - `.agent/HANDOFF.md` — this file.
