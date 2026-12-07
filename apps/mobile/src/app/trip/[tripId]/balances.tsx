@@ -14,6 +14,7 @@ import { useAuth } from "@/auth/auth-context";
 import { AuthButton } from "@/components/auth-button";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
+import { TripTabBar } from "@/components/trip-tab-bar";
 import { MaxContentWidth, Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { describeDomainError } from "@/trpc/errors";
@@ -68,7 +69,7 @@ export default function BalanceScreen() {
 
 	return (
 		<ThemedView style={styles.container}>
-			<SafeAreaView style={styles.safeArea}>
+			<SafeAreaView edges={["top", "left", "right"]} style={styles.safeArea}>
 				<ScrollView
 					style={styles.scrollView}
 					contentContainerStyle={styles.scrollContent}
@@ -300,6 +301,7 @@ export default function BalanceScreen() {
 						</>
 					)}
 				</ScrollView>
+				<TripTabBar tripId={tripId ?? ""} active="balances" />
 			</SafeAreaView>
 		</ThemedView>
 	);

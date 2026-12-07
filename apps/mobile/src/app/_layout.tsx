@@ -43,13 +43,13 @@ export default function RootLayout() {
 								options={{ presentation: "modal" }}
 							/>
 							<Stack.Screen name="trip/[tripId]" />
+							<Stack.Screen name="trip/[tripId]/balances" />
 							<Stack.Screen name="trip/[tripId]/members" />
 							<Stack.Screen
 								name="receipt/new"
 								options={{ presentation: "modal" }}
 							/>
 							<Stack.Screen name="receipt/[receiptId]" />
-							<Stack.Screen name="balance" />
 							<Stack.Screen
 								name="auth/sign-in"
 								options={{ presentation: "modal" }}

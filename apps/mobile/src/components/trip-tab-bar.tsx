@@ -7,14 +7,14 @@ import { ThemedView } from "@/components/themed-view";
 import { Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 
-export type TripTab = "trip" | "members";
+export type TripTab = "trip" | "balances" | "members";
 
 interface TripTabBarProps {
 	readonly tripId: string;
 	readonly active: TripTab;
 }
 
-/** Bottom navigation shared by a trip's overview and member-management pages. */
+/** Bottom navigation shared by a trip's overview, balances, and members pages. */
 export function TripTabBar({ tripId, active }: TripTabBarProps) {
 	const router = useRouter();
 	const theme = useTheme();
@@ -25,7 +25,11 @@ export function TripTabBar({ tripId, active }: TripTabBarProps) {
 			return;
 		}
 		const pathname =
-			tab === "trip" ? "/trip/[tripId]" : "/trip/[tripId]/members";
+			tab === "trip"
+				? "/trip/[tripId]"
+				: tab === "balances"
+					? "/trip/[tripId]/balances"
+					: "/trip/[tripId]/members";
 		router.navigate({ pathname, params: { tripId } });
 	}
 
@@ -40,14 +44,20 @@ export function TripTabBar({ tripId, active }: TripTabBarProps) {
 				},
 			]}
 		>
-			{(["trip", "members"] as const).map((tab) => {
+			{(["trip", "balances", "members"] as const).map((tab) => {
 				const selected = tab === active;
 				return (
 					<Pressable
 						key={tab}
 						accessibilityRole="tab"
 						accessibilityState={{ selected }}
-						accessibilityLabel={tab === "trip" ? "Trip" : "Members"}
+						accessibilityLabel={
+							tab === "trip"
+								? "Trip"
+								: tab === "balances"
+									? "Balances"
+									: "Members"
+						}
 						onPress={() => open(tab)}
 						style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
 					>
@@ -61,7 +71,11 @@ export function TripTabBar({ tripId, active }: TripTabBarProps) {
 							type={selected ? "smallBold" : "small"}
 							themeColor={selected ? "text" : "textSecondary"}
 						>
-							{tab === "trip" ? "Trip" : "Members"}
+							{tab === "trip"
+								? "Trip"
+								: tab === "balances"
+									? "Balances"
+									: "Members"}
 						</ThemedText>
 					</Pressable>
 				);
