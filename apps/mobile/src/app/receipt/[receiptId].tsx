@@ -41,6 +41,7 @@ export default function ReceiptDetailScreen() {
 	const sessionReady = status === "guest" || status === "account";
 	const [shareDraft, setShareDraft] = useState<Record<string, string>>({});
 	const [shareError, setShareError] = useState<string | null>(null);
+	const [assignItemId, setAssignItemId] = useState<string | null>(null);
 	const initializedShareReceipt = useRef<string | null>(null);
 
 	const receiptQuery = useQuery({
@@ -117,6 +118,18 @@ export default function ReceiptDetailScreen() {
 		},
 	});
 
+	const assignClaim = useMutation({
+		...trpc.claim.assign.mutationOptions(),
+		onSuccess: () => {
+			refreshDetail();
+			if (receipt !== undefined) {
+				void queryClient.invalidateQueries({
+					queryKey: trpc.balance.getTrip.queryKey({ tripId: receipt.tripId }),
+				});
+			}
+		},
+	});
+
 	const queryError =
 		receiptQuery.error === null
 			? null
@@ -130,7 +143,9 @@ export default function ReceiptDetailScreen() {
 					? describeDomainError(setOwnClaim.error)
 					: moderateClaim.error !== null
 						? describeDomainError(moderateClaim.error)
-						: null;
+						: assignClaim.error !== null
+							? describeDomainError(assignClaim.error)
+							: null;
 
 	function confirm(): void {
 		if (receiptId === null) {
@@ -223,7 +238,8 @@ export default function ReceiptDetailScreen() {
 		receipt.items.length > 0 &&
 		receipt.reconciles &&
 		receipt.paymentSharesReconcile;
-	const claimDisabled = setOwnClaim.isPending || moderateClaim.isPending;
+	const claimDisabled =
+		setOwnClaim.isPending || moderateClaim.isPending || assignClaim.isPending;
 
 	return (
 		<ThemedView style={styles.container}>
@@ -367,22 +383,86 @@ export default function ReceiptDetailScreen() {
 											</ThemedText>
 											{renderClaims(item.id)}
 											{receipt.confirmedAt === null ? null : (
-												<Pressable
-													accessibilityRole="button"
-													disabled={claimDisabled}
-													onPress={() =>
-														setOwnClaim.mutate({
-															itemId: item.id,
-															claimed: !claimedByViewer,
-														})
-													}
-													style={({ pressed }) => pressed && styles.pressed}
-												>
-													<ThemedText type="linkPrimary">
-														{claimedByViewer ? "Unclaim" : "Claim"}
-													</ThemedText>
-												</Pressable>
+												<View style={styles.itemActions}>
+													<Pressable
+														accessibilityRole="button"
+														disabled={claimDisabled}
+														onPress={() =>
+															setOwnClaim.mutate({
+																itemId: item.id,
+																claimed: !claimedByViewer,
+															})
+														}
+														style={({ pressed }) => pressed && styles.pressed}
+													>
+														<ThemedText type="linkPrimary">
+															{claimedByViewer ? "Unclaim" : "Claim"}
+														</ThemedText>
+													</Pressable>
+													{receipt.canModerateClaims && trip !== undefined ? (
+														<Pressable
+															accessibilityRole="button"
+															accessibilityLabel={`Assign ${item.description}`}
+															onPress={() =>
+																setAssignItemId((current) =>
+																	current === item.id ? null : item.id,
+																)
+															}
+															style={({ pressed }) => pressed && styles.pressed}
+														>
+															<ThemedText type="link">
+																{assignItemId === item.id
+																	? "Close assign"
+																	: "Assign"}
+															</ThemedText>
+														</Pressable>
+													) : null}
+												</View>
 											)}
+											{assignItemId === item.id && trip !== undefined ? (
+												<View style={styles.assignPanel}>
+													<ThemedText type="small" themeColor="textSecondary">
+														Tap a member to add or remove their claim.
+													</ThemedText>
+													{trip.members.map((member) => {
+														const memberClaimed = receipt.claims.some(
+															(claim) =>
+																claim.itemId === item.id &&
+																claim.memberId === member.memberId,
+														);
+														return (
+															<Pressable
+																key={member.memberId}
+																accessibilityRole="button"
+																disabled={claimDisabled}
+																onPress={() =>
+																	assignClaim.mutate({
+																		itemId: item.id,
+																		memberId: member.memberId,
+																		claimed: !memberClaimed,
+																	})
+																}
+																style={({ pressed }) =>
+																	pressed && styles.pressed
+																}
+															>
+																<View style={styles.assignRow}>
+																	<ThemedText type="small">
+																		{member.displayName}
+																		{member.isPlaceholder ? " (unclaimed)" : ""}
+																		{member.memberId === receipt.viewerMemberId
+																			? " (you)"
+																			: ""}
+																	</ThemedText>
+																	<ThemedText type="linkPrimary">
+																		{memberClaimed ? "Remove" : "Assign"}
+																	</ThemedText>
+																</View>
+															</Pressable>
+														);
+													})}
+												</View>
+											) : null}
 										</View>
 									);
 								})}
@@ -582,6 +662,26 @@ const styles = StyleSheet.create({
 		gap: Spacing.three,
 	},
 	claimList: { gap: Spacing.one },
+	itemActions: {
+		flexDirection: "row",
+		flexWrap: "wrap",
+		gap: Spacing.three,
+		marginTop: Spacing.one,
+	},
+	assignPanel: {
+		gap: Spacing.two,
+		marginTop: Spacing.two,
+		padding: Spacing.three,
+		borderRadius: Spacing.three,
+		backgroundColor: "rgba(127,127,127,0.08)",
+	},
+	assignRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		gap: Spacing.three,
+		paddingVertical: Spacing.one,
+	},
 	claimRow: {
 		flexDirection: "row",
 		alignItems: "center",
