@@ -7,6 +7,7 @@
 
 export type {
 	AppServices,
+	BalanceService,
 	Caller,
 	ClaimService,
 	Context,

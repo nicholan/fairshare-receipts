@@ -12,6 +12,8 @@ import type {
 	ReceiptPaymentSharesResponse,
 	ReceiptPaymentSharesSetInput,
 	ReceiptUpdateInput,
+	TripBalance,
+	TripBalanceGetInput,
 	TripClaimModerationResponse,
 	TripClaimModerationUpdateInput,
 	TripCreateInput,
@@ -163,6 +165,14 @@ export interface ReceiptService {
 	): Promise<ReceiptPaymentSharesResult>;
 }
 
+export interface BalanceService {
+	/** Any active trip member may read receipt-derived trip balances. */
+	getTrip(
+		input: TripBalanceGetInput,
+		caller: Caller,
+	): Promise<TripBalance | null>;
+}
+
 export interface ClaimService {
 	/** Self-service toggle for the caller's own active membership. */
 	setOwn(input: ItemClaimSetInput, caller: Caller): Promise<ItemClaimSetResult>;
@@ -177,6 +187,7 @@ export interface AppServices {
 	readonly trips: TripService;
 	readonly receipts: ReceiptService;
 	readonly claims: ClaimService;
+	readonly balance: BalanceService;
 }
 
 export interface Context {

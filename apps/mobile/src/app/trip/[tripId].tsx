@@ -313,6 +313,29 @@ export default function TripDetailScreen() {
 						</ThemedView>
 					)}
 
+					{trip === undefined ? null : (
+						<ThemedView type="backgroundElement" style={styles.card}>
+							<View style={styles.sectionHeader}>
+								<ThemedText type="smallBold">Balances</ThemedText>
+								<Pressable
+									accessibilityRole="button"
+									onPress={() =>
+										router.push({
+											pathname: "/balance",
+											params: { tripId: trip.id },
+										})
+									}
+									style={({ pressed }) => pressed && styles.pressed}
+								>
+									<ThemedText type="linkPrimary">Open balances</ThemedText>
+								</Pressable>
+							</View>
+							<ThemedText type="small" themeColor="textSecondary">
+								Who owes whom across confirmed receipts.
+							</ThemedText>
+						</ThemedView>
+					)}
+
 					{isHost ? (
 						<ThemedView type="backgroundElement" style={styles.card}>
 							<ThemedText type="smallBold">Invite</ThemedText>

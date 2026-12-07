@@ -30,6 +30,8 @@ import {
 	reconcileExtraction,
 	reconcileReceiptAmounts,
 	signedCentsSchema,
+	tripBalanceGetInputSchema,
+	tripBalanceSchema,
 	tripClaimModerationResponseSchema,
 	tripClaimModerationUpdateInputSchema,
 	tripCreateInputSchema,
@@ -580,6 +582,71 @@ describe("receipt update and list contracts", () => {
 		).toBe(false);
 		expect(
 			v.safeParse(receiptSummarySchema, { ...summary, items: [] }).success,
+		).toBe(false);
+	});
+});
+
+describe("trip balance contracts", () => {
+	const member = {
+		memberId: "member_1",
+		displayName: "Ana",
+		paidCents: toCents(2200),
+		owedCents: toCents(1100),
+		netCents: toCents(1100),
+	};
+	const balance = {
+		tripId: "trip_1",
+		currency: "EUR" as const,
+		members: [member],
+		transfers: [
+			{
+				fromMemberId: "member_2",
+				toMemberId: "member_1",
+				amountCents: toCents(1100),
+			},
+		],
+		unclaimedCents: toCents(0),
+		totalPaidCents: toCents(2200),
+		totalOwedCents: toCents(1100),
+		confirmedReceiptCount: 1,
+		settlementsRecorded: false,
+	};
+
+	test("parses a balance and an input trip id", () => {
+		expect(v.parse(tripBalanceSchema, balance)).toEqual(balance);
+		expect(v.parse(tripBalanceGetInputSchema, { tripId: "trip_1" })).toEqual({
+			tripId: "trip_1",
+		});
+	});
+
+	test("rejects malformed amounts and leaked fields", () => {
+		expect(
+			v.safeParse(tripBalanceSchema, {
+				...balance,
+				members: [{ ...member, paidCents: -1 }],
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(tripBalanceSchema, {
+				...balance,
+				transfers: [
+					{
+						fromMemberId: "member_2",
+						toMemberId: "member_1",
+						amountCents: 0,
+					},
+				],
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(tripBalanceSchema, { ...balance, principalId: "p_1" })
+				.success,
+		).toBe(false);
+		expect(
+			v.safeParse(tripBalanceGetInputSchema, {
+				tripId: "trip_1",
+				extra: true,
+			}).success,
 		).toBe(false);
 	});
 });

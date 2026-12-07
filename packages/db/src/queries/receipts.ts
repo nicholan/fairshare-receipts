@@ -1,4 +1,14 @@
-import { and, asc, desc, eq, gt, isNull, type SQL, sql } from "drizzle-orm";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	gt,
+	isNotNull,
+	isNull,
+	type SQL,
+	sql,
+} from "drizzle-orm";
 
 import type { Receipt, ReceiptItem, ReceiptPaymentShare } from "../schema";
 import {
@@ -34,6 +44,18 @@ export async function listReceiptsForTrip(
 		.select()
 		.from(receipts)
 		.where(eq(receipts.tripId, tripId))
+		.orderBy(asc(receipts.createdAt), asc(receipts.id));
+}
+
+/** Lists only confirmed receipts; drafts never contribute to balances. */
+export async function listConfirmedReceiptsForTrip(
+	db: Database,
+	tripId: string,
+): Promise<Receipt[]> {
+	return db
+		.select()
+		.from(receipts)
+		.where(and(eq(receipts.tripId, tripId), isNotNull(receipts.confirmedAt)))
 		.orderBy(asc(receipts.createdAt), asc(receipts.id));
 }
 

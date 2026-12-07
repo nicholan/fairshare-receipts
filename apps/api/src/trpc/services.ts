@@ -61,17 +61,18 @@ import {
 } from "@fairshare/shared";
 import type {
 	AppServices,
+	BalanceService,
 	ClaimService,
 	ReceiptService,
 	TripService,
 } from "@fairshare/trpc";
-
 import {
 	checkRateLimit,
 	DEFAULT_JOIN_CODE_RATE_LIMIT,
 	DEFAULT_JOIN_IP_RATE_LIMIT,
 	type RateLimitConfig,
 } from "../http/rate-limit";
+import { loadTripBalance } from "./balance";
 
 /** ADR-0007 / ADR-0011: join codes expire after 30 days. */
 export const JOIN_CODE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -1064,5 +1065,18 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		},
 	};
 
-	return { trips, receipts, claims };
+	const balance: BalanceService = {
+		async getTrip(input, caller) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return null;
+			}
+			return loadTripBalance(db, access.trip);
+		},
+	};
+
+	return { trips, receipts, claims, balance };
 }

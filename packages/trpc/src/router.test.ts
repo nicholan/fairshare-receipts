@@ -6,6 +6,7 @@ import type {
 	ReceiptListResponse,
 	ReceiptPaymentSharesResponse,
 	ReceiptSummary,
+	TripBalance,
 	TripCreateInput,
 	TripDetail,
 	TripSummary,
@@ -15,6 +16,7 @@ import { TRPCError } from "@trpc/server";
 
 import type {
 	AppServices,
+	BalanceService,
 	ClaimService,
 	ReceiptService,
 	TripService,
@@ -143,11 +145,32 @@ const receiptList: ReceiptListResponse = {
 	truncated: false,
 };
 
+const tripBalance: TripBalance = {
+	tripId: "trip_1",
+	currency: "EUR",
+	members: [
+		{
+			memberId: "member_1",
+			displayName: "Ana",
+			paidCents: toCents(2000),
+			owedCents: toCents(2000),
+			netCents: toCents(0),
+		},
+	],
+	transfers: [],
+	unclaimedCents: toCents(0),
+	totalPaidCents: toCents(2000),
+	totalOwedCents: toCents(2000),
+	confirmedReceiptCount: 1,
+	settlementsRecorded: false,
+};
+
 function makeServices(
 	overrides: Partial<TripService> = {},
 	extra: {
 		readonly receipts?: Partial<ReceiptService>;
 		readonly claims?: Partial<ClaimService>;
+		readonly balance?: Partial<BalanceService>;
 	} = {},
 ): AppServices {
 	const trips: TripService = {
@@ -183,7 +206,11 @@ function makeServices(
 		moderate: async () => ({ ok: true, moderation }),
 		...extra.claims,
 	};
-	return { trips, receipts, claims };
+	const balance: BalanceService = {
+		getTrip: async ({ tripId }) => (tripId === "trip_1" ? tripBalance : null),
+		...extra.balance,
+	};
+	return { trips, receipts, claims, balance };
 }
 
 function makeCaller(
@@ -837,3 +864,17 @@ function compileTimeChecks(testCaller: TestCaller): void {
 }
 
 void compileTimeChecks;
+
+describe("balance procedure", () => {
+	test("returns a trip's balances", async () => {
+		await expect(
+			makeCaller().balance.getTrip({ tripId: "trip_1" }),
+		).resolves.toEqual(tripBalance);
+	});
+
+	test("maps a missing trip to NOT_FOUND", async () => {
+		await expect(
+			makeCaller().balance.getTrip({ tripId: "missing_trip" }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+});
