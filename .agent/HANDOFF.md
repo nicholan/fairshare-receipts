@@ -59,7 +59,8 @@ quick-split calculator, OCR, and deployment remain future work.
     invite card has a native Share action, and Join uses two expanding cards —
     trip code (with display name) and personal invite (no name). Member
     management moved to a dedicated `/trip/[tripId]/members` page, and balances
-    to `/trip/[tripId]/balances`, with Receipts / Balances / Members bottom tabs;
+    to `/trip/[tripId]/balances`, with Receipts / Balances / Members bottom tabs (tab switches use
+    `router.replace`, so back always returns to the trips list);
     the trip page keeps receipts. Tests:
     4 shared contract, 6 router, and 5 API integration cases.
   - **Android debug build (2026-12-07).** `bun run build:android` now builds

@@ -9,7 +9,9 @@ join code from the trip detail; the host or a member can rename a membership. Re
 entry: the trip detail lists receipts, a create/edit form validates against the
 shared contract, and the review screen shows reconciliation, records one or
 more payer shares (with a single-payer shortcut), confirms, and toggles or
-moderates claims. Each trip has Receipts / Balances / Members bottom tabs. The Balances tab
+moderates claims. Each trip has Receipts / Balances / Members bottom tabs; switching tabs replaces the
+current trip route, so the back gesture returns to the trips list instead of
+walking tab history. The Balances tab
 (`/trip/[tripId]/balances`) shows net positions, suggested transfers, and the
 unclaimed bucket from confirmed receipts. Hosts manage members on a dedicated
 Members page reached from a Trip/Members bottom tab; they can add placeholder
