@@ -19,6 +19,10 @@ OCR, and deployment remain future work.
     toggles/moderates claims. `receipt.update` is one guarded D1 batch; a total
     change clears payment shares. Added 3 shared contract tests, 9 router tests,
     6 API integration tests, and 7 mobile draft tests (25 new tests total).
+    Web and Android smoke tests on 2026-12-07 passed: receipt creation,
+    add/remove items, payer selection, claims and host/member claim removal,
+    claimant display, multiple receipts per trip, input validation, and the
+    modal width fix.
   - **Android debug build (2026-12-07).** `bun run build:android` now builds
     `arm64-v8a` only (`-PreactNativeArchitectures=arm64-v8a`) and runs Gradle
     with `--stacktrace`; the mobile README documents the ABI choice, Expo CLI
@@ -181,8 +185,10 @@ OCR, and deployment remain future work.
   `output-metadata.json` written.
 - Android device smoke test on 2026-12-07 — passed: local and Google sign-in,
   trip create/join with both account types, and local-to-social account merge.
-  The receipt screens were added after that smoke test and are not device-tested;
-  iOS was not run.
+- Web and Android receipt smoke test on 2026-12-07 — passed: receipt creation,
+  adding/removing items, payer selection, claiming items, removing claims as a
+  member and as host, correct claimant display, multiple receipts in one trip,
+  input validation, and the constrained modal form width. iOS was not run.
 - Not run: remote migrations/deployment, iOS builds, concurrency stress tests,
   balance/OCR flows (not in scope).
 
@@ -200,17 +206,10 @@ OCR, and deployment remain future work.
   the total; split payments are supported by the API but not the UI.
 - **Receipt list is capped.** `receipt.list` returns at most 200 newest receipts
   and reports `truncated`; real pagination is future work.
-- **Receipt screens are not device-tested.** Web export and typecheck pass, but
-  the new create/edit/review/claim flows have not run on a device.
 - **Draft edit races are guarded, not stress-tested.** The update batch checks
   confirmation and settlement atomically; parallel editors are last-write-wins.
 - **No claim-history read endpoint.** `item_claim_events` is write-only for now.
 - **No image upload/R2, balance, settlement write, or OCR path.**
-- **Mobile trip-creation layout.** Reported on 2026-12-07: the new-trip screen
-  appears to use full viewport width and is clipped on both phone edges with no
-  way to scroll, so it does not scale to the screen. Needs width/safe-area
-  constraints and a scroll container. Deferred — layout only; functionality was
-  verified.
 - **Web content under the top navigation bar.** Reported on 2026-12-07: some web
   elements render beneath the top nav; needs a top inset. Deferred — layout
   only.
@@ -221,8 +220,7 @@ OCR, and deployment remain future work.
 
 ## Next Steps
 
-1. Device-smoke the new receipt create/edit/review/claim screens, then add
-   split-payment entry to the review screen.
+1. Add split-payment entry to the receipt review screen.
 2. Add balance endpoints/UI on top of persisted payment shares and confirmed
    claims, mapping member ids to principals with `listTripMemberPrincipals` +
    `toPrincipalContributions`.

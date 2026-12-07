@@ -187,7 +187,7 @@ export default function ReceiptEditorScreen() {
 			<SafeAreaView style={styles.safeArea}>
 				<KeyboardAvoidingView
 					behavior={Platform.OS === "ios" ? "padding" : undefined}
-					style={styles.container}
+					style={styles.keyboardView}
 				>
 					<ScrollView
 						style={styles.scrollView}
@@ -652,7 +652,8 @@ export default function ReceiptEditorScreen() {
 
 const styles = StyleSheet.create({
 	container: { flex: 1 },
-	safeArea: { flex: 1, width: "100%", alignItems: "center" },
+	safeArea: { flex: 1, width: "100%" },
+	keyboardView: { flex: 1 },
 	scrollView: { flex: 1, width: "100%" },
 	scrollContent: {
 		width: "100%",
