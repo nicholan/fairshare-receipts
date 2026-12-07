@@ -1,6 +1,7 @@
 import { formatCents } from "@fairshare/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useState } from "react";
 import {
 	Alert,
 	Pressable,
@@ -8,6 +9,7 @@ import {
 	ScrollView,
 	Share,
 	StyleSheet,
+	TextInput,
 	View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -29,6 +31,8 @@ export default function TripDetailScreen() {
 	const queryClient = useQueryClient();
 	const router = useRouter();
 	const theme = useTheme();
+	const [renamingMemberId, setRenamingMemberId] = useState<string | null>(null);
+	const [renameValue, setRenameValue] = useState("");
 
 	const sessionReady = status === "guest" || status === "account";
 	const tripQuery = useQuery({
@@ -48,6 +52,21 @@ export default function TripDetailScreen() {
 	const receiptsQuery = useQuery({
 		...trpc.receipt.list.queryOptions({ tripId: tripId ?? "" }),
 		enabled: sessionReady && tripId !== null,
+	});
+	const renameMember = useMutation({
+		...trpc.trip.renameMember.mutationOptions(),
+		onSuccess: () => {
+			setRenamingMemberId(null);
+			if (tripId === null) {
+				return;
+			}
+			void queryClient.invalidateQueries({
+				queryKey: trpc.trip.get.queryKey({ tripId }),
+			});
+			void queryClient.invalidateQueries({
+				queryKey: trpc.balance.getTrip.queryKey({ tripId }),
+			});
+		},
 	});
 	const rotateJoinCode = useMutation({
 		...trpc.trip.rotateJoinCode.mutationOptions(),
@@ -76,6 +95,31 @@ export default function TripDetailScreen() {
 		rotateJoinCode.error === null
 			? null
 			: describeDomainError(rotateJoinCode.error);
+	const renameError =
+		renameMember.error === null
+			? null
+			: describeDomainError(renameMember.error);
+
+	function startRename(memberId: string, displayName: string): void {
+		setRenamingMemberId(memberId);
+		setRenameValue(displayName);
+	}
+
+	function submitRename(): void {
+		const displayName = renameValue.trim();
+		if (
+			tripId === null ||
+			renamingMemberId === null ||
+			displayName.length === 0
+		) {
+			return;
+		}
+		renameMember.mutate({
+			tripId,
+			memberId: renamingMemberId,
+			displayName,
+		});
+	}
 
 	async function shareInvite(): Promise<void> {
 		if (joinCodeQuery.data === undefined || trip === undefined) {
@@ -212,23 +256,95 @@ export default function TripDetailScreen() {
 						<ThemedView type="backgroundElement" style={styles.card}>
 							<ThemedText type="smallBold">Members</ThemedText>
 							<View style={styles.memberList}>
-								{trip.members.map((member) => (
-									<View key={member.memberId} style={styles.memberRow}>
-										<ThemedText type="small">
-											{member.displayName}
-											{member.memberId === trip.viewerMemberId ? " (you)" : ""}
-										</ThemedText>
-										{member.isHost ? (
-											<ThemedText
-												type="smallBold"
-												style={{ color: theme.accent }}
-											>
-												Host
-											</ThemedText>
-										) : null}
-									</View>
-								))}
+								{trip.members.map((member) => {
+									const canRename =
+										isHost || member.memberId === trip.viewerMemberId;
+									return (
+										<View key={member.memberId} style={styles.memberRow}>
+											{renamingMemberId === member.memberId ? (
+												<View style={styles.renameRow}>
+													<TextInput
+														accessibilityLabel={`Rename ${member.displayName}`}
+														autoFocus
+														autoCapitalize="words"
+														maxLength={40}
+														onChangeText={setRenameValue}
+														onSubmitEditing={submitRename}
+														style={[
+															styles.renameInput,
+															{
+																backgroundColor: theme.background,
+																color: theme.text,
+																borderColor: theme.backgroundSelected,
+															},
+														]}
+														value={renameValue}
+													/>
+													<Pressable
+														accessibilityRole="button"
+														disabled={renameMember.isPending}
+														onPress={submitRename}
+														style={({ pressed }) => pressed && styles.pressed}
+													>
+														<ThemedText type="linkPrimary">Save</ThemedText>
+													</Pressable>
+													<Pressable
+														accessibilityRole="button"
+														onPress={() => setRenamingMemberId(null)}
+														style={({ pressed }) => pressed && styles.pressed}
+													>
+														<ThemedText type="link" themeColor="textSecondary">
+															Cancel
+														</ThemedText>
+													</Pressable>
+												</View>
+											) : (
+												<>
+													<View style={styles.memberMain}>
+														<View style={styles.memberNameRow}>
+															<ThemedText type="small">
+																{member.displayName}
+																{member.memberId === trip.viewerMemberId
+																	? " (you)"
+																	: ""}
+															</ThemedText>
+															{member.isHost ? (
+																<ThemedText
+																	type="smallBold"
+																	style={{ color: theme.accent }}
+																>
+																	Host
+																</ThemedText>
+															) : null}
+														</View>
+													</View>
+													{canRename ? (
+														<Pressable
+															accessibilityRole="button"
+															onPress={() =>
+																startRename(member.memberId, member.displayName)
+															}
+															style={({ pressed }) => pressed && styles.pressed}
+														>
+															<ThemedText
+																type="link"
+																themeColor="textSecondary"
+															>
+																Rename
+															</ThemedText>
+														</Pressable>
+													) : null}
+												</>
+											)}
+										</View>
+									);
+								})}
 							</View>
+							{renameError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{renameError}
+								</ThemedText>
+							)}
 						</ThemedView>
 					)}
 
@@ -421,6 +537,27 @@ const styles = StyleSheet.create({
 		gap: Spacing.two,
 	},
 	memberList: { gap: Spacing.two },
+	memberMain: { flex: 1 },
+	memberNameRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: Spacing.two,
+	},
+	renameRow: {
+		flex: 1,
+		flexDirection: "row",
+		alignItems: "center",
+		gap: Spacing.two,
+	},
+	renameInput: {
+		flex: 1,
+		minHeight: 40,
+		borderWidth: 1,
+		borderRadius: Spacing.two,
+		paddingHorizontal: Spacing.two,
+		paddingVertical: Spacing.one,
+		fontSize: 14,
+	},
 	sectionHeader: {
 		flexDirection: "row",
 		alignItems: "center",

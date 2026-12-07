@@ -46,6 +46,18 @@ export const tripMemberSummarySchema = v.strictObject({
 	isHost: v.boolean(),
 });
 
+/** Host can rename any active member; a member can rename themself. */
+export const tripMemberRenameInputSchema = v.strictObject({
+	tripId: idSchema,
+	memberId: idSchema,
+	displayName: displayNameSchema,
+});
+
+export const tripMemberRenameResponseSchema = v.strictObject({
+	memberId: idSchema,
+	displayName: displayNameSchema,
+});
+
 /** A trip as seen by one caller's own membership. */
 export const tripSummarySchema = v.strictObject({
 	id: idSchema,
@@ -173,6 +185,14 @@ export type TripCreateInput = v.InferOutput<typeof tripCreateInputSchema>;
 export type TripGetInput = v.InferOutput<typeof tripGetInputSchema>;
 
 export type TripMemberSummary = v.InferOutput<typeof tripMemberSummarySchema>;
+
+export type TripMemberRenameInput = v.InferOutput<
+	typeof tripMemberRenameInputSchema
+>;
+
+export type TripMemberRenameResponse = v.InferOutput<
+	typeof tripMemberRenameResponseSchema
+>;
 
 export type TripSummary = v.InferOutput<typeof tripSummarySchema>;
 

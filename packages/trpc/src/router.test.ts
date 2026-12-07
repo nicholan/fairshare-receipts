@@ -190,6 +190,10 @@ function makeServices(
 			ok: true,
 			setting: { tripId, mode },
 		}),
+		renameMember: async ({ memberId, displayName }) => ({
+			ok: true,
+			member: { memberId, displayName },
+		}),
 		...overrides,
 	};
 	const receipts: ReceiptService = {
@@ -875,6 +879,63 @@ describe("balance procedure", () => {
 	test("maps a missing trip to NOT_FOUND", async () => {
 		await expect(
 			makeCaller().balance.getTrip({ tripId: "missing_trip" }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+});
+
+describe("trip member rename procedure", () => {
+	test("returns the renamed member", async () => {
+		const received: unknown[] = [];
+		const services = makeServices({
+			renameMember: async (input) => {
+				received.push(input);
+				return {
+					ok: true,
+					member: {
+						memberId: input.memberId,
+						displayName: input.displayName,
+					},
+				};
+			},
+		});
+
+		await expect(
+			makeCaller(caller, services).trip.renameMember({
+				tripId: "trip_1",
+				memberId: "member_1",
+				displayName: "  Ana  ",
+			}),
+		).resolves.toEqual({ memberId: "member_1", displayName: "Ana" });
+		expect(received).toEqual([
+			{
+				tripId: "trip_1",
+				memberId: "member_1",
+				displayName: "Ana",
+			},
+		]);
+	});
+
+	test("maps forbidden and not-found failures", async () => {
+		const forbidden = makeServices({
+			renameMember: async () => ({ ok: false, reason: "forbidden" }),
+		});
+		const missing = makeServices({
+			renameMember: async () => ({ ok: false, reason: "not_found" }),
+		});
+
+		await expect(
+			makeCaller(caller, forbidden).trip.renameMember({
+				tripId: "trip_1",
+				memberId: "member_2",
+				displayName: "Guest",
+			}),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		await expect(
+			makeCaller(caller, missing).trip.renameMember({
+				tripId: "trip_1",
+				memberId: "missing",
+				displayName: "Guest",
+			}),
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
 	});
 });

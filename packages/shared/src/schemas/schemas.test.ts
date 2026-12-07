@@ -40,6 +40,8 @@ import {
 	tripJoinCodeResponseSchema,
 	tripJoinInputSchema,
 	tripListResponseSchema,
+	tripMemberRenameInputSchema,
+	tripMemberRenameResponseSchema,
 	validateReceiptExtraction,
 } from "./index";
 
@@ -867,6 +869,53 @@ describe("trip read contracts", () => {
 				viewerMemberId: "member_1",
 				claimModerationMode: "creator_only",
 				members: [member],
+			}).success,
+		).toBe(false);
+	});
+});
+
+describe("trip member rename contract", () => {
+	test("trims the display name", () => {
+		expect(
+			v.parse(tripMemberRenameInputSchema, {
+				tripId: "trip_1",
+				memberId: "member_1",
+				displayName: "  Ana  ",
+			}),
+		).toEqual({
+			tripId: "trip_1",
+			memberId: "member_1",
+			displayName: "Ana",
+		});
+		expect(
+			v.parse(tripMemberRenameResponseSchema, {
+				memberId: "member_1",
+				displayName: "Ana",
+			}),
+		).toEqual({ memberId: "member_1", displayName: "Ana" });
+	});
+
+	test("rejects empty names and leaked fields", () => {
+		expect(
+			v.safeParse(tripMemberRenameInputSchema, {
+				tripId: "trip_1",
+				memberId: "member_1",
+				displayName: "   ",
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(tripMemberRenameInputSchema, {
+				tripId: "trip_1",
+				memberId: "member_1",
+				displayName: "Ana",
+				isHost: true,
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(tripMemberRenameResponseSchema, {
+				memberId: "member_1",
+				displayName: "Ana",
+				principalId: "p_1",
 			}).success,
 		).toBe(false);
 	});

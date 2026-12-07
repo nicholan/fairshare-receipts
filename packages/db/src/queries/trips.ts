@@ -246,6 +246,30 @@ export async function listTripMembers(
 		.orderBy(asc(tripMembers.joinedAt), asc(tripMembers.id));
 }
 
+/** Renames an active, non-merged member; returns null when no row matched. */
+export async function renameTripMember(
+	db: Database,
+	input: {
+		readonly tripId: string;
+		readonly memberId: string;
+		readonly displayName: string;
+	},
+): Promise<TripMember | null> {
+	const [row] = await db
+		.update(tripMembers)
+		.set({ displayName: input.displayName })
+		.where(
+			and(
+				eq(tripMembers.id, input.memberId),
+				eq(tripMembers.tripId, input.tripId),
+				isNull(tripMembers.removedAt),
+				isNull(tripMembers.mergedIntoMemberId),
+			),
+		)
+		.returning();
+	return row ?? null;
+}
+
 /**
  * Lists active member ids for authorization checks that must not include a
  * removed member (for example adding a payment share or a moderator target).

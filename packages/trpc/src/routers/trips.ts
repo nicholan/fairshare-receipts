@@ -7,6 +7,8 @@ import {
 	tripJoinCodeResponseSchema,
 	tripJoinInputSchema,
 	tripListResponseSchema,
+	tripMemberRenameInputSchema,
+	tripMemberRenameResponseSchema,
 } from "@fairshare/shared";
 import { TRPCError } from "@trpc/server";
 
@@ -93,6 +95,26 @@ export const tripRouter = router({
 				});
 			}
 			throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
+		}),
+
+	renameMember: protectedProcedure
+		.input(tripMemberRenameInputSchema)
+		.output(tripMemberRenameResponseSchema)
+		.mutation(async ({ ctx, input }) => {
+			const result = await ctx.services.trips.renameMember(input, ctx.caller);
+			if (result.ok) {
+				return result.member;
+			}
+			if (result.reason === "forbidden") {
+				throw new TRPCError({
+					code: "FORBIDDEN",
+					message: "Only the host or the member can rename this member",
+				});
+			}
+			throw new TRPCError({
+				code: "NOT_FOUND",
+				message: "Trip member not found",
+			});
 		}),
 
 	updateClaimModeration: protectedProcedure

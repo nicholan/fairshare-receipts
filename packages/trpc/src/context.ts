@@ -22,6 +22,8 @@ import type {
 	TripJoinCodeResponse,
 	TripJoinInput,
 	TripListResponse,
+	TripMemberRenameInput,
+	TripMemberRenameResponse,
 } from "@fairshare/shared";
 
 /** The authenticated caller, reduced to the shared principal shape. */
@@ -43,6 +45,10 @@ export type TripJoinResult =
 
 export type TripJoinCodeResult =
 	| { readonly ok: true; readonly joinCode: TripJoinCodeResponse }
+	| { readonly ok: false; readonly reason: "not_found" | "forbidden" };
+
+export type TripMemberRenameResult =
+	| { readonly ok: true; readonly member: TripMemberRenameResponse }
 	| { readonly ok: false; readonly reason: "not_found" | "forbidden" };
 
 export type TripClaimModerationResult =
@@ -128,6 +134,11 @@ export interface TripService {
 		input: TripGetInput,
 		caller: Caller,
 	): Promise<TripJoinCodeResult>;
+	/** Host can rename any active member; a member can rename themself. */
+	renameMember(
+		input: TripMemberRenameInput,
+		caller: Caller,
+	): Promise<TripMemberRenameResult>;
 	/** Host-only; changes the claim moderation policy for future actions. */
 	updateClaimModeration(
 		input: TripClaimModerationUpdateInput,

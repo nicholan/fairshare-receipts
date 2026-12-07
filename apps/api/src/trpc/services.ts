@@ -25,6 +25,7 @@ import {
 	type Receipt,
 	reactivateTripMember,
 	removeItemClaim,
+	renameTripMember,
 	replaceReceiptPaymentShares,
 	type Trip,
 	type TripMember,
@@ -56,6 +57,7 @@ import {
 	type TripJoinCodeResponse,
 	type TripJoinInput,
 	type TripListResponse,
+	type TripMemberRenameInput,
 	type TripMemberSummary,
 	toCents,
 } from "@fairshare/shared";
@@ -578,6 +580,32 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			}
 
 			throw new Error("Unable to allocate a unique join code");
+		},
+
+		async renameMember(input: TripMemberRenameInput, caller: AuthPrincipal) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (!access.member.isHost && access.member.id !== input.memberId) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			const member = await renameTripMember(db, {
+				tripId: input.tripId,
+				memberId: input.memberId,
+				displayName: input.displayName,
+			});
+			if (member === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			return {
+				ok: true as const,
+				member: { memberId: member.id, displayName: member.displayName },
+			};
 		},
 
 		async updateClaimModeration(
