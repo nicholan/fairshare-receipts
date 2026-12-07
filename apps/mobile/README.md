@@ -24,8 +24,12 @@ A signed-out visitor, with no guest or account session, stays on Home: the
 native tab bar is hidden and the route guard redirects any other app route to
 Home. The sign-in and auth callback/CAPTCHA routes remain reachable so the
 visitor can start a session.
-Item-assignment UI, generic-code placeholder selection, recovery UI, and the
-quick-split calculator are not built yet. Settlement writes are also pending.
+Confirmed receipts have a host/enabled-creator assignment panel for adding or
+removing another member's item claim, including placeholders. A local-only
+Quick split calculator (reachable from Trips) splits a single receipt between
+local names, with per-item assignments, tax/tip, per-person totals, and an
+unclaimed bucket; nothing is saved. Generic-code placeholder selection and
+recovery UI are not built yet. Settlement writes are also pending.
 
 ## Commands
 

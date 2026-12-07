@@ -63,6 +63,12 @@ quick-split calculator, OCR, and deployment remain future work.
     `router.replace`, so back always returns to the trips list);
     the trip page keeps receipts. Tests:
     4 shared contract, 6 router, and 5 API integration cases.
+  - **Item assignment and quick split (2026-12-07).** Confirmed receipts now
+    expose a host/enabled-creator assignment panel backed by `claim.assign`,
+    including placeholders. Added a local-only Quick split screen (people,
+    items, per-item assignments, tax/tip, unclaimed bucket, per-person totals)
+    with 4 mobile calculation tests. Remaining ADR-0013 UI: generic-code
+    placeholder selection and recovery linking.
   - **Signed-out gate and home cleanup (2026-12-07).** Hiding the native
     tab bar when no guest/account session exists; a root route guard redirects
     protected deep links to Home while allowing `/auth/sign-in`,
@@ -233,6 +239,12 @@ quick-split calculator, OCR, and deployment remain future work.
 - `apps/mobile/src/auth/route-guard.tsx`, `public-paths.ts`, `route-guard.test.ts`
   — signed-out redirect guard and allowlist.
 - `apps/mobile/src/app/(tabs)/index.tsx` — removed the "Trips are ready" card.
+- `apps/mobile/src/app/receipt/[receiptId].tsx` — host/enabled-creator item
+  assignment panel.
+- `apps/mobile/src/app/quick-split.tsx`, `src/quick-split/calc.ts` and test —
+  local-only single-receipt calculator.
+- `apps/mobile/src/app/(tabs)/trips.tsx`, `src/app/_layout.tsx` — Quick split
+  entry point and route.
 - `apps/mobile/src/app/trip/join.tsx` — two-card join (trip code with name;
   personal invite without).
 - `.agent/HANDOFF.md` — this file.
@@ -250,13 +262,13 @@ quick-split calculator, OCR, and deployment remain future work.
 
 ## Verification
 
-- `bun run lint` — passed, 203 files checked (Biome).
+- `bun run lint` — passed, 206 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 385 tests:
+- `bun run test` — passed 389 tests:
   - 124 `bun:test` cases in `packages/shared` (6 files)
   - 61 `bun:test` cases in `packages/trpc` (2 files)
   - 144 Vitest cases in `apps/api` (14 files)
-  - 56 `bun:test` cases in `apps/mobile` (12 files)
+  - 60 `bun:test` cases in `apps/mobile` (13 files)
 - `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/receipt/*`, `/trip/[tripId]/balances`, and `/trip/[tripId]/members` routes.
 - `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
 - `bunx wrangler d1 migrations apply fairshare-db --local` was not needed; `0004` is the latest migration and remains applied to local D1 only.
@@ -301,10 +313,10 @@ quick-split calculator, OCR, and deployment remain future work.
   and the web export passes; the new screen needs a device smoke test.
 - **ADR-0013 UI is partially implemented.** Backend (placeholders, invites,
   approval, recovery, assignment), the dedicated Members page/bottom tab, host
-  add/invite/approve, and invite-code join are built. Still pending: generic-code
-  placeholder selection UI, recovery-link UI, item-assignment UI, and the local
-  quick-split calculator. The new member/navigation UI is not device-tested for
-  this revision.
+  add/invite/approve, invite-code join, item assignment, and local quick split
+  are built. Still pending: generic-code placeholder selection UI and
+  recovery-link UI. The new member/navigation/assignment/quick-split UI is not
+  device-tested for this revision.
 - **Personal invites are now six characters with a 10-minute expiry.** Existing
   12- or 43-character invites are invalid; generate fresh ones. The short window
   plus the per-IP join limit is the mitigation for the smaller code space.
@@ -326,10 +338,11 @@ quick-split calculator, OCR, and deployment remain future work.
 
 ## Next Steps
 
-1. Finish ADR-0013 UI: generic-code placeholder selection, recovery-link UI,
-   item-assignment UI, and the local-only quick-split calculator.
-2. Device-smoke the member-management, rename, split-payment, and balance
-   screens, including a placeholder link and a recovery merge.
+1. Finish ADR-0013 UI: generic-code placeholder selection and recovery-link
+   UI.
+2. Device-smoke item assignment, quick split, member management, rename,
+   split-payment, and balance screens, including a placeholder link and a
+   recovery merge.
 3. Design settlement writes and lifecycle, including how a recorded settlement
    interacts with receipt confirmation, balances, and later claim/share
    changes.

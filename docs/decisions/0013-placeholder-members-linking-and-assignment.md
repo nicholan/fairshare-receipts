@@ -137,13 +137,17 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
   approval/denial, host-only guest recovery linking, post-confirmation
   `claim.assign`, `isPlaceholder` in the trip member DTO, and `member_link_events`
   audit.
-- Mobile implemented: a dedicated Members page with a Trip/Members bottom tab,
-  host add-member form, per-placeholder invite generation with a native Share
-  action, pending link-request approval/denial, and a two-card join screen
-  (trip code with display name; personal invite without a name).
-- Still to build: generic-code placeholder selection UI, recovery-link UI,
-  item-assignment UI, and the local-only quick-split calculator. Rename shipped
-  separately.
+- Mobile implemented: a dedicated Members page with Receipts / Balances /
+  Members bottom tabs, host add-member form, per-placeholder invite generation
+  with a native Share action, pending link-request approval/denial, and a
+  two-card join screen (trip code with display name; personal invite without a
+  name). The receipt review screen now has a host/enabled-creator item
+  assignment panel backed by `claim.assign`.
+- The single-receipt quick-split calculator is implemented as a local-only
+  screen: local people, items, per-item assignments, tax/tip, per-person totals,
+  and the unclaimed bucket, all via `splitReceipt`. It persists nothing.
+- Still to build: generic-code placeholder selection UI and recovery-link UI.
+  Rename shipped separately.
 
 ## Consequences
 
