@@ -52,7 +52,7 @@
 		"lint": "expo lint",
 		"typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
 		"test": "bun test src",
-		"build:android": "expo prebuild --platform android && cd android && ./gradlew assembleDebug",
+		"build:android": "expo prebuild --platform android && cd android && ./gradlew --stacktrace assembleDebug -PreactNativeArchitectures=arm64-v8a",
 		"install:android": "adb install -r android/app/build/outputs/apk/debug/app-debug.apk",
 		"start:web": "expo start --web --host lan",
 		"start:mobile": "expo start --dev-client --host lan"
