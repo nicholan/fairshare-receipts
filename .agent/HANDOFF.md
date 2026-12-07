@@ -5,9 +5,9 @@
 FairShare Receipts — the receipt loop is implemented: server-side
 `receipt.create`, `receipt.get`, `receipt.list`, `receipt.update`, and
 `receipt.confirm` on the accepted ADR-0012 payment-share and claim model, plus
-mobile receipt create/edit/review, single-payer shares, self-claims, and
-moderation removal. Split-payment entry, balance endpoints, settlement writes,
-OCR, and deployment remain future work.
+mobile receipt create/edit/review, split-payment shares, self-claims, and
+moderation removal. Balance endpoints, settlement writes, OCR, and deployment
+remain future work.
 
 ## Status
 
@@ -23,6 +23,11 @@ OCR, and deployment remain future work.
     add/remove items, payer selection, claims and host/member claim removal,
     claimant display, multiple receipts per trip, input validation, and the
     modal width fix.
+  - **Split-payment entry (2026-12-07).** The receipt review screen now has a
+    per-member amount field, a “Full” single-payer shortcut, a live allocated
+    total, and client-side exact-sum validation before calling
+    `receipt.setPaymentShares`. Added 5 mobile helper tests for share draft
+    parsing/allocation. Balances and settlements are next.
   - **Android debug build (2026-12-07).** `bun run build:android` now builds
     `arm64-v8a` only (`-PreactNativeArchitectures=arm64-v8a`) and runs Gradle
     with `--stacktrace`; the mobile README documents the ABI choice, Expo CLI
@@ -103,8 +108,8 @@ OCR, and deployment remain future work.
   represent a zero-total receipt; creation rejects it. Revisit if free/fully
   discounted receipts become a real case.
 - **Later scope.** The 2026-12-05 slice excluded mobile receipt/claim screens;
-  those now exist (2026-12-07) with single-payer shares. Do not add split-payment
-  entry, balance endpoints, settlement writes, OCR, or deployment without a new
+  those now exist (2026-12-07) with split-payment share entry. Do not add
+  balance endpoints, settlement writes, OCR, or deployment without a new
   decision.
 - **No remote operations.** No remote D1 migration, R2 action, deployment, or
   new dependency. Do not run `wrangler ... --remote`.
@@ -148,7 +153,7 @@ OCR, and deployment remain future work.
   validation, money parsing, and live-total helpers.
 - `apps/mobile/src/app/receipt/new.tsx`, `receipt/[receiptId].tsx`,
   `_layout.tsx`, `trip/[tripId].tsx` — create/edit, review, confirm,
-  single-payer shares, claims/moderation, and trip receipt summaries.
+  split-payment share entry, claims/moderation, and trip receipt summaries.
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
@@ -168,11 +173,11 @@ OCR, and deployment remain future work.
 
 - `bun run lint` — passed, 189 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 347 tests:
+- `bun run test` — passed 352 tests:
   - 116 `bun:test` cases in `packages/shared` (6 files)
   - 51 `bun:test` cases in `packages/trpc` (2 files)
   - 131 Vitest cases in `apps/api` (11 files)
-  - 49 `bun:test` cases in `apps/mobile` (11 files)
+  - 54 `bun:test` cases in `apps/mobile` (11 files)
 - `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the new `/receipt/new` and `/receipt/[receiptId]` routes.
 - `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
 - `bunx wrangler d1 migrations apply fairshare-db --local` was not needed; `0004` is the latest migration and remains applied to local D1 only.
@@ -186,9 +191,10 @@ OCR, and deployment remain future work.
 - Android device smoke test on 2026-12-07 — passed: local and Google sign-in,
   trip create/join with both account types, and local-to-social account merge.
 - Web and Android receipt smoke test on 2026-12-07 — passed: receipt creation,
-  adding/removing items, payer selection, claiming items, removing claims as a
-  member and as host, correct claimant display, multiple receipts in one trip,
-  input validation, and the constrained modal form width. iOS was not run.
+  adding/removing items, payer selection, claiming items, removing claims
+  as a member and as host, correct claimant display, multiple receipts in one
+  trip, input validation, and the constrained modal form width. The later
+  split-payment entry has not been device-tested. iOS was not run.
 - Not run: remote migrations/deployment, iOS builds, concurrency stress tests,
   balance/OCR flows (not in scope).
 
@@ -202,8 +208,6 @@ OCR, and deployment remain future work.
 - **Receipt detail loads items, claims, and shares sequentially.** That is four
   or more D1 queries per get/confirm (including creator resolution). Optimize
   only if latency matters.
-- **Single-payer mobile share entry.** The review screen sets one share equal to
-  the total; split payments are supported by the API but not the UI.
 - **Receipt list is capped.** `receipt.list` returns at most 200 newest receipts
   and reports `truncated`; real pagination is future work.
 - **Draft edit races are guarded, not stress-tested.** The update batch checks
@@ -220,15 +224,14 @@ OCR, and deployment remain future work.
 
 ## Next Steps
 
-1. Add split-payment entry to the receipt review screen.
-2. Add balance endpoints/UI on top of persisted payment shares and confirmed
-   claims, mapping member ids to principals with `listTripMemberPrincipals` +
-   `toPrincipalContributions`.
-3. Design settlement writes and lifecycle, including how a recorded settlement
+1. Device-smoke the split-payment entry, then add balance endpoints/UI on top
+   of persisted payment shares and confirmed claims, mapping member ids to
+   principals with `listTripMemberPrincipals` + `toPrincipalContributions`.
+2. Design settlement writes and lifecycle, including how a recorded settlement
    interacts with receipt confirmation and later claim/share changes.
-4. Implement OCR → parser → quality gate → vision-LLM escalation and the
+3. Implement OCR → parser → quality gate → vision-LLM escalation and the
    labeled-corpus evaluation harness.
-5. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
+4. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
    resolution; then, only with explicit authorization, configure remote D1/R2,
    replace the `database_id` placeholder, apply migrations remotely, set
    `RATE_LIMIT_PEPPER`, and deploy.
@@ -267,8 +270,8 @@ claim/removal appends to `item_claim_events`. `receipt.list` returns
 newest-first summaries (capped at 200 with `truncated`); `receipt.update`
 replaces an unconfirmed draft for the host/creator, rejects a settled trip, and
 clears payment shares when the total changes. The mobile receipt create/edit/
-review/claim screens and trip receipt list are built with single-payer share
-selection. Split-payment entry, balance endpoints, settlement writes, and OCR
+review/claim screens and trip receipt list are built with split-payment share
+entry. Split-payment entry, balance endpoints, settlement writes, and OCR
 remain. Migration `0004` is the latest and is applied to local D1 only. The merge-aware query layer is implemented: use
 `listTripMemberPrincipals` + `toPrincipalContributions` for balances, and call
 `checkItemClaimIntegrity` / `checkSettlementIntegrity` before any claim or

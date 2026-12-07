@@ -7,9 +7,9 @@ refresh, and sign-out) plus the trip screens: list, create, detail, and
 join-by-code using tRPC and TanStack Query. Hosts can display and rotate the
 join code from the trip detail. Receipts are implemented end to end for manual
 entry: the trip detail lists receipts, a create/edit form validates against the
-shared contract, and the review screen shows reconciliation, records a single
-payer, confirms, and toggles or moderates claims. Split-payment entry, balances,
-and settlements are not built yet.
+shared contract, and the review screen shows reconciliation, records one or
+more payer shares (with a single-payer shortcut), confirms, and toggles or
+moderates claims. Balances and settlements are not built yet.
 
 ## Commands
 

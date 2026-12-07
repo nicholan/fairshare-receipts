@@ -209,6 +209,10 @@ scope.
 - `receipt.update` does not add optimistic concurrency between two authorized
   editors; D1 serializes the batches and the last accepted edit wins.
   Confirmation and settlement remain the hard concurrency gates.
+- The payment section records one or more positive shares per active member
+  with a “Full” single-payer shortcut; the client rejects unparseable,
+  non-positive, partial, or overallocated sets before calling
+  `receipt.setPaymentShares`. The server revalidates the same rules.
 
 ## Consequences
 
@@ -217,14 +221,16 @@ scope.
   fourteen tables.
 - The API adds trip moderation-setting, receipt create/get/confirm/list/update,
   payment-share, self-claim, and moderation procedures. The mobile receipt
-  create/edit/review screens, single-payer share selection, self-claims, and
-  claim-moderation removal are implemented; split-payment entry, balances, and
-  settlement writes remain future work.
+  create/edit/review screens, split-payment share entry, self-claims, and
+  claim-moderation removal are implemented; balances and settlement writes
+  remain future work.
 - The claim contract becomes per-caller. That is a security improvement over
   full-set replacement, not only a UX change.
-- The single-payer UI can remain simple: select one member, auto-fill the
-  total, and hide the amount field. “Split payment” exposes multiple shares
-  later.
+- The mobile review screen records one or more positive shares: each active
+  member gets an amount field, a “Full” shortcut makes one member the sole
+  payer, and the client enforces the exact-total rule before submitting
+  (implemented 2026-12-07). The server still revalidates the exact sum and
+  active-member rule.
 - Tests must cover receipt creation, listing, draft replacement (including the
   total-change share reset), the positive-total and reconciliation gates, the
   atomic confirmation condition, idempotent confirmation, the settlement
