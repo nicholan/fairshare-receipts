@@ -9,6 +9,7 @@ import {
 } from "@fairshare/db";
 import type {
 	ReceiptDetail,
+	ReceiptListResponse,
 	TripDetail,
 	TripJoinCodeResponse,
 } from "@fairshare/shared";
@@ -526,5 +527,315 @@ describe("receipt confirm", () => {
 		expect(
 			(await readTrpcError(response)).error.data.apiError?.message,
 		).toContain("add up");
+	});
+});
+
+function listReceipts(
+	app: ReturnType<typeof createTestApp>,
+	token: string,
+	tripId: string,
+): Promise<Response> {
+	return trpcGet(app, token, "receipt.list", { tripId });
+}
+
+function updateReceipt(
+	app: ReturnType<typeof createTestApp>,
+	token: string,
+	receiptId: string,
+	overrides: Record<string, unknown> = {},
+): Promise<Response> {
+	return trpcPost(app, token, "receipt.update", {
+		receiptId,
+		items: [dinnerItem],
+		totalCents: 2000,
+		...overrides,
+	});
+}
+
+describe("receipt list", () => {
+	test("lists newest-first summaries to active members", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const guest = await createSession(app);
+		const outsider = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		await joinTrip(app, guest.token, host.token, trip.id);
+
+		const first = await readSuccess<ReceiptDetail>(
+			await createReceipt(app, host.token, trip.id),
+		);
+		const second = await readSuccess<ReceiptDetail>(
+			await createReceipt(app, guest.token, trip.id, {
+				items: [
+					{
+						description: "Croissant",
+						quantity: 2,
+						unitPriceCents: 350,
+						totalCents: 700,
+					},
+				],
+				merchant: "Cafe",
+				totalCents: 700,
+			}),
+		);
+
+		const response = await listReceipts(app, guest.token, trip.id);
+		expect(response.status).toBe(200);
+		const list = await readSuccess<ReceiptListResponse>(response);
+		expect(list.tripId).toBe(trip.id);
+		expect(list.truncated).toBe(false);
+		expect(list.receipts).toHaveLength(2);
+		expect(list.receipts.map((entry) => entry.id).sort()).toEqual(
+			[first.id, second.id].sort(),
+		);
+
+		const cafe = list.receipts.find((entry) => entry.id === second.id);
+		expect(cafe).toMatchObject({
+			merchant: "Cafe",
+			itemCount: 1,
+			totalCents: 700,
+			itemsCents: 700,
+			reconciles: true,
+			confirmedAt: null,
+		});
+		expect(cafe).not.toHaveProperty("items");
+		expect(cafe).not.toHaveProperty("claims");
+		expect(cafe).not.toHaveProperty("paymentShares");
+
+		for (let index = 1; index < list.receipts.length; index += 1) {
+			const previous = list.receipts[index - 1];
+			const current = list.receipts[index];
+			if (previous === undefined || current === undefined) {
+				continue;
+			}
+			expect(Date.parse(previous.createdAt)).toBeGreaterThanOrEqual(
+				Date.parse(current.createdAt),
+			);
+		}
+
+		expect((await listReceipts(app, outsider.token, trip.id)).status).toBe(404);
+	});
+
+	test("returns an empty list and flags unreconciled drafts", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const trip = await createTrip(app, host.token);
+
+		const empty = await readSuccess<ReceiptListResponse>(
+			await listReceipts(app, host.token, trip.id),
+		);
+		expect(empty.receipts).toEqual([]);
+
+		await createReceipt(app, host.token, trip.id, { totalCents: 2200 });
+		const list = await readSuccess<ReceiptListResponse>(
+			await listReceipts(app, host.token, trip.id),
+		);
+		expect(list.receipts[0]).toMatchObject({
+			totalCents: 2200,
+			itemsCents: 2000,
+			reconciles: false,
+		});
+	});
+});
+
+describe("receipt update", () => {
+	test("replaces the draft for its creator and keeps server ids stable", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const guest = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		const guestDetail = await joinTrip(app, guest.token, host.token, trip.id);
+
+		const created = await readSuccess<ReceiptDetail>(
+			await createReceipt(app, guest.token, trip.id),
+		);
+		const originalItemId = firstItemId(created);
+
+		const response = await updateReceipt(app, guest.token, created.id, {
+			merchant: "  Bistro  ",
+			purchasedAt: "2026-12-06",
+			items: [
+				{
+					description: "Soup",
+					quantity: 1,
+					unitPriceCents: 900,
+					totalCents: 900,
+				},
+				{
+					description: "Bread",
+					quantity: 2,
+					unitPriceCents: 300,
+					totalCents: 600,
+				},
+			],
+			taxCents: 150,
+			totalCents: 1650,
+		});
+		expect(response.status).toBe(200);
+		const updated = await readSuccess<ReceiptDetail>(response);
+
+		expect(updated).toMatchObject({
+			id: created.id,
+			tripId: trip.id,
+			merchant: "Bistro",
+			purchasedAt: "2026-12-06",
+			createdByMemberId: guestDetail.viewerMemberId,
+			confirmedAt: null,
+			canEdit: true,
+			taxCents: 150,
+			totalCents: 1650,
+			itemsCents: 1500,
+			extrasCents: 150,
+			computedTotalCents: 1650,
+			discrepancyCents: 0,
+			reconciles: true,
+			paymentShares: [],
+		});
+		expect(updated.items.map((item) => item.description)).toEqual([
+			"Soup",
+			"Bread",
+		]);
+		expect(updated.items.map((item) => item.sortOrder)).toEqual([0, 1]);
+		expect(updated.items.map((item) => item.id)).not.toContain(originalItemId);
+	});
+
+	test("clears payment shares only when the total changes", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		const receipt = await readSuccess<ReceiptDetail>(
+			await createReceipt(app, host.token, trip.id),
+		);
+
+		expect(
+			(
+				await setShares(app, host.token, receipt.id, [
+					{ memberId: trip.viewerMemberId, amountCents: 2000 },
+				])
+			).status,
+		).toBe(200);
+
+		const sameTotal = await readSuccess<ReceiptDetail>(
+			await updateReceipt(app, host.token, receipt.id, {
+				items: [
+					{
+						description: "Dinner for two",
+						quantity: 2,
+						unitPriceCents: 1000,
+						totalCents: 2000,
+					},
+				],
+				totalCents: 2000,
+			}),
+		);
+		expect(sameTotal.paymentShares).toEqual([
+			{ memberId: trip.viewerMemberId, amountCents: 2000 },
+		]);
+		expect(sameTotal.paymentSharesReconcile).toBe(true);
+
+		const changedTotal = await readSuccess<ReceiptDetail>(
+			await updateReceipt(app, host.token, receipt.id, {
+				items: [
+					{
+						description: "Dinner for two",
+						quantity: 2,
+						unitPriceCents: 1000,
+						totalCents: 2000,
+					},
+				],
+				tipCents: 500,
+				totalCents: 2500,
+			}),
+		);
+		expect(changedTotal.paymentShares).toEqual([]);
+		expect(changedTotal.paymentSharesReconcile).toBe(false);
+
+		expect(
+			(
+				await setShares(app, host.token, receipt.id, [
+					{ memberId: trip.viewerMemberId, amountCents: 2500 },
+				])
+			).status,
+		).toBe(200);
+		const confirmed = await confirmReceipt(app, host.token, receipt.id);
+		expect(confirmed.status).toBe(200);
+	});
+
+	test("rejects non-creators, outsiders, confirmed receipts, and settlements", async () => {
+		const app = createTestApp();
+		const db = makeDb();
+		const host = await createSession(app);
+		const creator = await createSession(app);
+		const member = await createSession(app);
+		const outsider = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		await joinTrip(app, creator.token, host.token, trip.id);
+		await joinTrip(app, member.token, host.token, trip.id);
+
+		const created = await readSuccess<ReceiptDetail>(
+			await createReceipt(app, creator.token, trip.id),
+		);
+		expect((await updateReceipt(app, member.token, created.id)).status).toBe(
+			403,
+		);
+		expect((await updateReceipt(app, outsider.token, created.id)).status).toBe(
+			404,
+		);
+
+		await setShares(app, host.token, created.id, [
+			{ memberId: trip.viewerMemberId, amountCents: 2000 },
+		]);
+		expect((await confirmReceipt(app, host.token, created.id)).status).toBe(
+			200,
+		);
+		const confirmedEdit = await updateReceipt(app, creator.token, created.id);
+		expect(confirmedEdit.status).toBe(409);
+		expect(
+			(await readTrpcError(confirmedEdit)).error.data.apiError?.message,
+		).toContain("confirmed");
+
+		const settled = await readSuccess<ReceiptDetail>(
+			await createReceipt(app, host.token, trip.id),
+		);
+		await seedSettlement(db, {
+			tripId: trip.id,
+			fromMemberId: trip.viewerMemberId,
+			toMemberId: created.viewerMemberId,
+		});
+		const settledEdit = await updateReceipt(app, host.token, settled.id);
+		expect(settledEdit.status).toBe(409);
+		expect(
+			(await readTrpcError(settledEdit)).error.data.apiError?.message,
+		).toContain("settlement");
+	});
+
+	test("validates amounts and the update payload", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		const receipt = await readSuccess<ReceiptDetail>(
+			await createReceipt(app, host.token, trip.id),
+		);
+
+		const negative = await updateReceipt(app, host.token, receipt.id, {
+			items: [{ ...dinnerItem, totalCents: 1000 }],
+			discountCents: 1500,
+			totalCents: 1000,
+		});
+		expect(negative.status).toBe(400);
+
+		expect(
+			(await updateReceipt(app, host.token, receipt.id, { items: [] })).status,
+		).toBe(400);
+		expect(
+			(
+				await updateReceipt(app, host.token, receipt.id, {
+					tripId: trip.id,
+				})
+			).status,
+		).toBe(400);
+		expect(
+			(await updateReceipt(app, host.token, "missing_receipt")).status,
+		).toBe(404);
 	});
 });

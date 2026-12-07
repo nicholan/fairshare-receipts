@@ -1,3 +1,4 @@
+import { formatCents } from "@fairshare/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
@@ -44,6 +45,10 @@ export default function TripDetailScreen() {
 		...trpc.trip.getJoinCode.queryOptions({ tripId: tripId ?? "" }),
 		enabled: sessionReady && tripId !== null && isHost,
 	});
+	const receiptsQuery = useQuery({
+		...trpc.receipt.list.queryOptions({ tripId: tripId ?? "" }),
+		enabled: sessionReady && tripId !== null,
+	});
 	const rotateJoinCode = useMutation({
 		...trpc.trip.rotateJoinCode.mutationOptions(),
 		onSuccess: (joinCode) => {
@@ -62,6 +67,11 @@ export default function TripDetailScreen() {
 		joinCodeQuery.error === null
 			? null
 			: describeDomainError(joinCodeQuery.error);
+	const receiptsError =
+		receiptsQuery.error === null
+			? null
+			: describeDomainError(receiptsQuery.error);
+	const receipts = receiptsQuery.data?.receipts ?? [];
 	const rotateError =
 		rotateJoinCode.error === null
 			? null
@@ -115,9 +125,10 @@ export default function TripDetailScreen() {
 					refreshControl={
 						<RefreshControl
 							enabled={sessionReady}
-							refreshing={tripQuery.isRefetching}
+							refreshing={tripQuery.isRefetching || receiptsQuery.isRefetching}
 							onRefresh={() => {
 								void tripQuery.refetch();
+								void receiptsQuery.refetch();
 							}}
 						/>
 					}
@@ -221,6 +232,87 @@ export default function TripDetailScreen() {
 						</ThemedView>
 					)}
 
+					{trip === undefined ? null : (
+						<ThemedView type="backgroundElement" style={styles.card}>
+							<View style={styles.sectionHeader}>
+								<ThemedText type="smallBold">Receipts</ThemedText>
+								<Pressable
+									accessibilityRole="button"
+									onPress={() =>
+										router.push({
+											pathname: "/receipt/new",
+											params: { tripId: trip.id },
+										})
+									}
+									style={({ pressed }) => pressed && styles.pressed}
+								>
+									<ThemedText type="linkPrimary">Add receipt</ThemedText>
+								</Pressable>
+							</View>
+
+							{receiptsQuery.isPending ? (
+								<ThemedText type="small" themeColor="textSecondary">
+									Loading receipts…
+								</ThemedText>
+							) : null}
+							{receiptsError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{receiptsError}
+								</ThemedText>
+							)}
+							{receiptsQuery.isSuccess && receipts.length === 0 ? (
+								<ThemedText type="small" themeColor="textSecondary">
+									No receipts yet. Add one after a shared meal.
+								</ThemedText>
+							) : null}
+							{receiptsQuery.data?.truncated === true ? (
+								<ThemedText type="small" themeColor="textSecondary">
+									Showing the newest {receipts.length} receipts.
+								</ThemedText>
+							) : null}
+							{receipts.map((receipt) => (
+								<Pressable
+									key={receipt.id}
+									accessibilityRole="button"
+									accessibilityLabel={`Open ${receipt.merchant ?? "receipt"}`}
+									onPress={() =>
+										router.push({
+											pathname: "/receipt/[receiptId]",
+											params: { receiptId: receipt.id },
+										})
+									}
+									style={({ pressed }) => pressed && styles.pressed}
+								>
+									<View style={styles.receiptRow}>
+										<View style={styles.receiptMain}>
+											<ThemedText type="smallBold">
+												{receipt.merchant ?? "Untitled receipt"}
+											</ThemedText>
+											<ThemedText type="small" themeColor="textSecondary">
+												{receipt.purchasedAt ?? receipt.createdAt.slice(0, 10)}
+												{" · "}
+												{receipt.itemCount} item
+												{receipt.itemCount === 1 ? "" : "s"}
+											</ThemedText>
+										</View>
+										<View style={styles.receiptAmount}>
+											<ThemedText type="smallBold">
+												{formatCents(receipt.totalCents)}
+											</ThemedText>
+											<ThemedText type="small" themeColor="textSecondary">
+												{receipt.confirmedAt !== null
+													? "Confirmed"
+													: receipt.reconciles
+														? "Draft"
+														: "Needs review"}
+											</ThemedText>
+										</View>
+									</View>
+								</Pressable>
+							))}
+						</ThemedView>
+					)}
+
 					{isHost ? (
 						<ThemedView type="backgroundElement" style={styles.card}>
 							<ThemedText type="smallBold">Invite</ThemedText>
@@ -306,6 +398,23 @@ const styles = StyleSheet.create({
 		gap: Spacing.two,
 	},
 	memberList: { gap: Spacing.two },
+	sectionHeader: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		gap: Spacing.three,
+	},
+	receiptRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		gap: Spacing.three,
+		paddingVertical: Spacing.two,
+		borderTopWidth: StyleSheet.hairlineWidth,
+		borderTopColor: "rgba(127,127,127,0.3)",
+	},
+	receiptMain: { flex: 1, gap: Spacing.half },
+	receiptAmount: { alignItems: "flex-end", gap: Spacing.half },
 	memberRow: {
 		flexDirection: "row",
 		alignItems: "center",

@@ -244,9 +244,8 @@ export type ReceiptPaymentSharesResponse = v.InferOutput<
 	typeof receiptPaymentSharesResponseSchema
 >;
 
-/** Manual receipt entry; the server assigns receipt/item ids and sort order. */
-export const receiptCreateInputSchema = v.strictObject({
-	tripId: idSchema,
+/** The editable draft fields shared by create and update. */
+const receiptDraftFields = {
 	merchant: v.optional(v.nullable(receiptMerchantSchema)),
 	purchasedAt: v.optional(v.nullable(purchasedAtSchema)),
 	items: v.pipe(
@@ -260,11 +259,71 @@ export const receiptCreateInputSchema = v.strictObject({
 	discountCents: v.optional(centsSchema, ZERO_CENTS),
 	/** Zero-total receipts are outside the 1..N payment-share model for now. */
 	totalCents: positiveCentsSchema,
+};
+
+/**
+ * The editable draft payload without an identifier. Mobile validation reuses
+ * this; the server validates the create/update variants below again.
+ */
+export const receiptDraftSchema = v.strictObject(receiptDraftFields);
+
+/** Manual receipt entry; the server assigns receipt/item ids and sort order. */
+export const receiptCreateInputSchema = v.strictObject({
+	tripId: idSchema,
+	...receiptDraftFields,
+});
+
+/**
+ * Replaces a draft receipt's editable fields and full item list. The server
+ * keeps ids, creator, and confirmation state; a total change invalidates the
+ * existing payment shares (ADR-0012).
+ */
+export const receiptUpdateInputSchema = v.strictObject({
+	receiptId: idSchema,
+	...receiptDraftFields,
 });
 
 /** Shared input for reading or confirming one receipt. */
 export const receiptGetInputSchema = v.strictObject({
 	receiptId: idSchema,
+});
+
+/** Any active trip member may list a trip's receipt summaries. */
+export const receiptListInputSchema = v.strictObject({
+	tripId: idSchema,
+});
+
+/** Hard cap on one trip's receipt list until real pagination exists. */
+export const MAX_TRIP_RECEIPTS = 200;
+
+/**
+ * A receipt's list-row projection. It intentionally omits items, claims, and
+ * payment shares; open the detail for those.
+ */
+export const receiptSummarySchema = v.strictObject({
+	id: idSchema,
+	tripId: idSchema,
+	merchant: v.nullable(receiptMerchantSchema),
+	purchasedAt: v.nullable(purchasedAtSchema),
+	createdByMemberId: v.nullable(idSchema),
+	createdAt: isoTimestampSchema,
+	updatedAt: isoTimestampSchema,
+	confirmedAt: v.nullable(isoTimestampSchema),
+	itemCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
+	totalCents: centsSchema,
+	itemsCents: centsSchema,
+	reconciles: v.boolean(),
+});
+
+/** Newest-first receipts, capped at `MAX_TRIP_RECEIPTS`. */
+export const receiptListResponseSchema = v.strictObject({
+	tripId: idSchema,
+	receipts: v.pipe(
+		v.array(receiptSummarySchema),
+		v.maxLength(MAX_TRIP_RECEIPTS, "Too many receipts"),
+	),
+	/** True when older receipts were omitted by the cap. */
+	truncated: v.boolean(),
 });
 
 export const receiptClaimSchema = v.strictObject({
@@ -313,9 +372,21 @@ export const receiptDetailSchema = v.strictObject({
 
 export type ReceiptItemInput = v.InferOutput<typeof receiptItemInputSchema>;
 
+export type ReceiptDraftInput = v.InferOutput<typeof receiptDraftSchema>;
+
 export type ReceiptCreateInput = v.InferOutput<typeof receiptCreateInputSchema>;
 
+export type ReceiptUpdateInput = v.InferOutput<typeof receiptUpdateInputSchema>;
+
 export type ReceiptGetInput = v.InferOutput<typeof receiptGetInputSchema>;
+
+export type ReceiptListInput = v.InferOutput<typeof receiptListInputSchema>;
+
+export type ReceiptSummary = v.InferOutput<typeof receiptSummarySchema>;
+
+export type ReceiptListResponse = v.InferOutput<
+	typeof receiptListResponseSchema
+>;
 
 export type ReceiptClaim = v.InferOutput<typeof receiptClaimSchema>;
 

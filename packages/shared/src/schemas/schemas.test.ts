@@ -21,8 +21,12 @@ import {
 	receiptDetailSchema,
 	receiptExtractionSchema,
 	receiptItemsUpdateSchema,
+	receiptListInputSchema,
+	receiptListResponseSchema,
 	receiptPaymentSharesResponseSchema,
 	receiptPaymentSharesSetInputSchema,
+	receiptSummarySchema,
+	receiptUpdateInputSchema,
 	reconcileExtraction,
 	reconcileReceiptAmounts,
 	signedCentsSchema,
@@ -482,6 +486,100 @@ describe("receipt create and detail contracts", () => {
 				...detail,
 				paymentShares: [{ memberId: "member_1", amountCents: 0 }],
 			}).success,
+		).toBe(false);
+	});
+});
+
+describe("receipt update and list contracts", () => {
+	const item = {
+		description: "Pasta",
+		quantity: 1,
+		unitPriceCents: 1200,
+		totalCents: 1200,
+	};
+
+	const summary = {
+		id: "receipt_1",
+		tripId: "trip_1",
+		merchant: "Trattoria",
+		purchasedAt: "2026-12-05",
+		createdByMemberId: "member_1",
+		createdAt: "2026-12-05T10:00:00.000Z",
+		updatedAt: "2026-12-05T10:00:00.000Z",
+		confirmedAt: null,
+		itemCount: 1,
+		totalCents: toCents(1200),
+		itemsCents: toCents(1200),
+		reconciles: true,
+	};
+
+	test("parses a draft update and normalizes its optional extras", () => {
+		const parsed = v.parse(receiptUpdateInputSchema, {
+			receiptId: "receipt_1",
+			merchant: "  Trattoria  ",
+			items: [item],
+			totalCents: 1200,
+		});
+
+		expect(parsed.merchant).toBe("Trattoria");
+		expect(plain(parsed.taxCents)).toBe(0);
+		expect(plain(parsed.discountCents)).toBe(0);
+	});
+
+	test("rejects create/list-only fields, empty items, and zero totals", () => {
+		expect(
+			v.safeParse(receiptUpdateInputSchema, {
+				receiptId: "receipt_1",
+				tripId: "trip_1",
+				items: [item],
+				totalCents: 1200,
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptUpdateInputSchema, {
+				receiptId: "receipt_1",
+				items: [],
+				totalCents: 1200,
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptUpdateInputSchema, {
+				receiptId: "receipt_1",
+				items: [item],
+				totalCents: 0,
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptUpdateInputSchema, {
+				receiptId: "receipt_1",
+				items: [{ ...item, id: "item_1" }],
+				totalCents: 1200,
+			}).success,
+		).toBe(false);
+	});
+
+	test("parses list input and a summary response", () => {
+		expect(v.parse(receiptListInputSchema, { tripId: "trip_1" })).toEqual({
+			tripId: "trip_1",
+		});
+		expect(v.parse(receiptSummarySchema, summary)).toMatchObject({
+			reconciles: true,
+			itemCount: 1,
+		});
+
+		const list = { tripId: "trip_1", receipts: [summary], truncated: false };
+		expect(v.parse(receiptListResponseSchema, list)).toEqual(list);
+		expect(
+			v.safeParse(receiptListResponseSchema, {
+				...list,
+				receipts: [{ ...summary, itemCount: -1 }],
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptListResponseSchema, { ...list, extra: true }).success,
+		).toBe(false);
+		expect(
+			v.safeParse(receiptSummarySchema, { ...summary, items: [] }).success,
 		).toBe(false);
 	});
 });

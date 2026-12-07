@@ -3,7 +3,9 @@ import type {
 	ItemClaimModerateResponse,
 	ItemClaimSetResponse,
 	ReceiptDetail,
+	ReceiptListResponse,
 	ReceiptPaymentSharesResponse,
+	ReceiptSummary,
 	TripCreateInput,
 	TripDetail,
 	TripSummary,
@@ -120,6 +122,27 @@ const confirmedReceipt: ReceiptDetail = {
 	canEdit: false,
 };
 
+const receiptSummary: ReceiptSummary = {
+	id: "receipt_1",
+	tripId: "trip_1",
+	merchant: "Trattoria",
+	purchasedAt: "2026-12-05",
+	createdByMemberId: "member_1",
+	createdAt: "2026-12-05T10:00:00.000Z",
+	updatedAt: "2026-12-05T10:00:00.000Z",
+	confirmedAt: null,
+	itemCount: 1,
+	totalCents: toCents(2000),
+	itemsCents: toCents(2000),
+	reconciles: true,
+};
+
+const receiptList: ReceiptListResponse = {
+	tripId: "trip_1",
+	receipts: [receiptSummary],
+	truncated: false,
+};
+
 function makeServices(
 	overrides: Partial<TripService> = {},
 	extra: {
@@ -149,6 +172,8 @@ function makeServices(
 	const receipts: ReceiptService = {
 		create: async () => ({ ok: true, receipt }),
 		get: async ({ receiptId }) => (receiptId === "receipt_1" ? receipt : null),
+		list: async ({ tripId }) => (tripId === "trip_1" ? receiptList : null),
+		update: async () => ({ ok: true, receipt }),
 		confirm: async () => ({ ok: true, receipt: confirmedReceipt }),
 		setPaymentShares: async () => ({ ok: true, paymentShares }),
 		...extra.receipts,
@@ -484,6 +509,107 @@ describe("receipt procedures", () => {
 			await expect(
 				makeCaller(caller, services).receipt.confirm({
 					receiptId: "receipt_1",
+				}),
+			).rejects.toMatchObject({ code });
+		});
+	}
+});
+
+describe("receipt list procedure", () => {
+	test("returns the trip's receipt summaries", async () => {
+		await expect(
+			makeCaller().receipt.list({ tripId: "trip_1" }),
+		).resolves.toEqual(receiptList);
+	});
+
+	test("maps a missing trip to NOT_FOUND", async () => {
+		await expect(
+			makeCaller().receipt.list({ tripId: "missing_trip" }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+});
+
+describe("receipt update procedure", () => {
+	test("passes the validated draft to the service", async () => {
+		const received: unknown[] = [];
+		const services = makeServices(
+			{},
+			{
+				receipts: {
+					update: async (input) => {
+						received.push(input);
+						return { ok: true, receipt };
+					},
+				},
+			},
+		);
+
+		await expect(
+			makeCaller(caller, services).receipt.update({
+				receiptId: "receipt_1",
+				merchant: "  Trattoria  ",
+				purchasedAt: "2026-12-05",
+				items: [
+					{
+						description: "Pasta",
+						quantity: 1,
+						unitPriceCents: 2000,
+						totalCents: 2000,
+					},
+				],
+				totalCents: 2000,
+			}),
+		).resolves.toEqual(receipt);
+		expect(received).toEqual([
+			{
+				receiptId: "receipt_1",
+				merchant: "Trattoria",
+				purchasedAt: "2026-12-05",
+				items: [
+					{
+						description: "Pasta",
+						quantity: 1,
+						unitPriceCents: 2000,
+						totalCents: 2000,
+					},
+				],
+				taxCents: 0,
+				tipCents: 0,
+				serviceChargeCents: 0,
+				discountCents: 0,
+				totalCents: 2000,
+			},
+		]);
+	});
+
+	const failures = [
+		["not_found", "NOT_FOUND"],
+		["forbidden", "FORBIDDEN"],
+		["invalid_amounts", "BAD_REQUEST"],
+		["receipt_confirmed", "CONFLICT"],
+		["settlements_exist", "CONFLICT"],
+		["conflict", "CONFLICT"],
+	] as const;
+
+	for (const [reason, code] of failures) {
+		test(`maps update ${reason} to ${code}`, async () => {
+			const services = makeServices(
+				{},
+				{ receipts: { update: async () => ({ ok: false, reason }) } },
+			);
+
+			await expect(
+				makeCaller(caller, services).receipt.update({
+					receiptId: "receipt_1",
+					items: [
+						{
+							description: "Pasta",
+							quantity: 1,
+							unitPriceCents: 2000,
+							totalCents: 2000,
+						},
+					],
+					totalCents: 2000,
 				}),
 			).rejects.toMatchObject({ code });
 		});

@@ -7,8 +7,11 @@ import type {
 	ReceiptCreateInput,
 	ReceiptDetail,
 	ReceiptGetInput,
+	ReceiptListInput,
+	ReceiptListResponse,
 	ReceiptPaymentSharesResponse,
 	ReceiptPaymentSharesSetInput,
+	ReceiptUpdateInput,
 	TripClaimModerationResponse,
 	TripClaimModerationUpdateInput,
 	TripCreateInput,
@@ -62,6 +65,19 @@ export type ReceiptCreateResult =
 	| {
 			readonly ok: false;
 			readonly reason: "not_found" | "invalid_amounts";
+	  };
+
+export type ReceiptUpdateResult =
+	| { readonly ok: true; readonly receipt: ReceiptDetail }
+	| {
+			readonly ok: false;
+			readonly reason:
+				| "not_found"
+				| "forbidden"
+				| "invalid_amounts"
+				| "receipt_confirmed"
+				| "settlements_exist"
+				| "conflict";
 	  };
 
 export type ReceiptConfirmResult =
@@ -125,6 +141,16 @@ export interface ReceiptService {
 	): Promise<ReceiptCreateResult>;
 	/** Any active trip member may read a receipt on their trip. */
 	get(input: ReceiptGetInput, caller: Caller): Promise<ReceiptDetail | null>;
+	/** Any active trip member may list a trip's receipt summaries. */
+	list(
+		input: ReceiptListInput,
+		caller: Caller,
+	): Promise<ReceiptListResponse | null>;
+	/** Host or receipt creator; full draft replacement while unconfirmed. */
+	update(
+		input: ReceiptUpdateInput,
+		caller: Caller,
+	): Promise<ReceiptUpdateResult>;
 	/** Host or receipt creator; requires reconciled items and exact shares. */
 	confirm(
 		input: ReceiptGetInput,

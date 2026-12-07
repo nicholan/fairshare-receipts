@@ -2,8 +2,11 @@ import {
 	receiptCreateInputSchema,
 	receiptDetailSchema,
 	receiptGetInputSchema,
+	receiptListInputSchema,
+	receiptListResponseSchema,
 	receiptPaymentSharesResponseSchema,
 	receiptPaymentSharesSetInputSchema,
+	receiptUpdateInputSchema,
 } from "@fairshare/shared";
 import { TRPCError } from "@trpc/server";
 
@@ -47,6 +50,60 @@ export const receiptRouter = router({
 				});
 			}
 			return receipt;
+		}),
+
+	list: protectedProcedure
+		.input(receiptListInputSchema)
+		.output(receiptListResponseSchema)
+		.query(async ({ ctx, input }) => {
+			const list = await ctx.services.receipts.list(input, ctx.caller);
+			if (list === null) {
+				throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
+			}
+			return list;
+		}),
+
+	update: protectedProcedure
+		.input(receiptUpdateInputSchema)
+		.output(receiptDetailSchema)
+		.mutation(async ({ ctx, input }) => {
+			const result = await ctx.services.receipts.update(input, ctx.caller);
+			if (result.ok) {
+				return result.receipt;
+			}
+
+			switch (result.reason) {
+				case "not_found":
+					throw new TRPCError({
+						code: "NOT_FOUND",
+						message: "Receipt not found",
+					});
+				case "forbidden":
+					throw new TRPCError({
+						code: "FORBIDDEN",
+						message: "Only the host or receipt creator can edit this receipt",
+					});
+				case "invalid_amounts":
+					throw new TRPCError({
+						code: "BAD_REQUEST",
+						message: "Receipt amounts are invalid",
+					});
+				case "receipt_confirmed":
+					throw new TRPCError({
+						code: "CONFLICT",
+						message: "Receipt is confirmed; it cannot be edited",
+					});
+				case "settlements_exist":
+					throw new TRPCError({
+						code: "CONFLICT",
+						message: SETTLEMENT_FREEZE_MESSAGE,
+					});
+				case "conflict":
+					throw new TRPCError({
+						code: "CONFLICT",
+						message: "Receipt changed; reload it and try again",
+					});
+			}
 		}),
 
 	confirm: protectedProcedure

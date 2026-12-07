@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, type SQL, sql } from "drizzle-orm";
 
 import type { Receipt, ReceiptItem, ReceiptPaymentShare } from "../schema";
 import {
@@ -35,6 +35,34 @@ export async function listReceiptsForTrip(
 		.from(receipts)
 		.where(eq(receipts.tripId, tripId))
 		.orderBy(asc(receipts.createdAt), asc(receipts.id));
+}
+
+export interface ReceiptSummaryRow {
+	readonly receipt: Receipt;
+	readonly itemCount: number;
+	readonly itemsCents: number;
+}
+
+/**
+ * Lists a trip's receipts newest first, with just enough aggregates for the
+ * list screen. The caller supplies `limit + 1` when it needs to detect
+ * truncation.
+ */
+export async function listReceiptSummariesForTrip(
+	db: Database,
+	input: { readonly tripId: string; readonly limit: number },
+): Promise<ReceiptSummaryRow[]> {
+	// Drizzle strips table qualifiers in select-list SQL, so the outer
+	// reference is written explicitly; both identifiers are static schema names.
+	const itemCount = sql<number>`(SELECT COUNT(*) FROM ${receiptItems} WHERE ${receiptItems.receiptId} = "receipts"."id")`;
+	const itemsCents = sql<number>`COALESCE((SELECT SUM(${receiptItems.totalCents}) FROM ${receiptItems} WHERE ${receiptItems.receiptId} = "receipts"."id"), 0)`;
+
+	return db
+		.select({ receipt: receipts, itemCount, itemsCents })
+		.from(receipts)
+		.where(eq(receipts.tripId, input.tripId))
+		.orderBy(desc(receipts.createdAt), desc(receipts.id))
+		.limit(input.limit);
 }
 
 /** Returns a receipt's line items in display order. */
@@ -181,6 +209,126 @@ export async function createReceiptWithItems(
 			})),
 		),
 	]);
+}
+
+/**
+ * Replaces a draft receipt's editable fields and full item list in one D1
+ * batch. Every statement is guarded by the same "receipt is unconfirmed and
+ * the trip has no settlement" predicate, so a concurrent confirmation (or a
+ * settlement) makes the whole batch a no-op instead of leaving new items on a
+ * locked receipt. The batch is atomic; the returned boolean reports whether the
+ * guard matched.
+ *
+ * The service must still validate authorization, trip membership, the
+ * non-negative computed total, and whether a total change should clear the
+ * existing payment shares. Claims cannot exist on a draft (ADR-0012), so
+ * replacing the items does not orphan claim rows.
+ */
+export interface UpdateReceiptDraftInput {
+	readonly receiptId: string;
+	readonly merchant: string | null;
+	readonly purchasedAt: string | null;
+	readonly taxCents: number;
+	readonly tipCents: number;
+	readonly serviceChargeCents: number;
+	readonly discountCents: number;
+	readonly totalCents: number;
+	readonly now: Date;
+	readonly items: readonly CreateReceiptItemInput[];
+	/** A changed total invalidates payment shares allocated against the old one. */
+	readonly clearPaymentShares: boolean;
+}
+
+function itemValuesTuple(item: CreateReceiptItemInput, receiptId: string): SQL {
+	return sql`(${item.id}, ${receiptId}, ${item.description}, ${item.quantity}, ${item.unitPriceCents}, ${item.totalCents}, ${item.sortOrder})`;
+}
+
+export async function updateReceiptDraft(
+	db: Database,
+	input: UpdateReceiptDraftInput,
+): Promise<boolean> {
+	const [firstItem, ...restItems] = input.items;
+	if (firstItem === undefined) {
+		throw new Error("A receipt requires at least one item");
+	}
+
+	const draftIsEditable = sql`EXISTS (
+		SELECT 1 FROM ${receipts}
+		WHERE ${receipts.id} = ${input.receiptId}
+			AND ${receipts.confirmedAt} IS NULL
+			AND NOT EXISTS (
+				SELECT 1 FROM ${settlements}
+				WHERE ${settlements.tripId} = ${receipts.tripId}
+			)
+	)`;
+
+	// One INSERT ... SELECT over a VALUES table keeps the whole item list in a
+	// single statement, so the guard applies to every row. SQLite names the
+	// columns of an unnamed VALUES subquery `column1`, `column2`, and so on.
+	const itemValues = restItems.reduce(
+		(values, item) => sql`${values}, ${itemValuesTuple(item, input.receiptId)}`,
+		itemValuesTuple(firstItem, input.receiptId),
+	);
+
+	const insertItems = db.insert(receiptItems).select(
+		db
+			.select({
+				id: sql<string>`column1`.as("id"),
+				receiptId: sql<string>`column2`.as("receipt_id"),
+				description: sql<string>`column3`.as("description"),
+				quantity: sql<number>`column4`.as("quantity"),
+				unitPriceCents: sql<number>`column5`.as("unit_price_cents"),
+				totalCents: sql<number>`column6`.as("total_cents"),
+				sortOrder: sql<number>`column7`.as("sort_order"),
+			})
+			.from(sql`(VALUES ${itemValues})`)
+			.where(draftIsEditable),
+	);
+
+	const updateHeader = db
+		.update(receipts)
+		.set({
+			merchant: input.merchant,
+			purchasedAt: input.purchasedAt,
+			taxCents: input.taxCents,
+			tipCents: input.tipCents,
+			serviceChargeCents: input.serviceChargeCents,
+			discountCents: input.discountCents,
+			totalCents: input.totalCents,
+			updatedAt: input.now,
+		})
+		.where(
+			and(
+				eq(receipts.id, input.receiptId),
+				isNull(receipts.confirmedAt),
+				sql`NOT EXISTS (SELECT 1 FROM ${settlements} WHERE ${settlements.tripId} = ${receipts.tripId})`,
+			),
+		)
+		.returning({ id: receipts.id });
+
+	const deleteItems = db
+		.delete(receiptItems)
+		.where(and(eq(receiptItems.receiptId, input.receiptId), draftIsEditable));
+
+	if (input.clearPaymentShares) {
+		const [updated] = await db.batch([
+			updateHeader,
+			deleteItems,
+			db
+				.delete(receiptPaymentShares)
+				.where(
+					and(
+						eq(receiptPaymentShares.receiptId, input.receiptId),
+						draftIsEditable,
+					),
+				),
+			insertItems,
+		]);
+		return updated.length > 0;
+	}
+
+	const [updated] = await db.batch([updateHeader, deleteItems, insertItems]);
+	return updated.length > 0;
 }
 
 /**

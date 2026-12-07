@@ -18,6 +18,7 @@ import {
 	listReceiptItemClaims,
 	listReceiptItems,
 	listReceiptPaymentShares,
+	listReceiptSummariesForTrip,
 	listTripMemberPrincipals,
 	listTripMembers,
 	listTripsForPrincipal,
@@ -27,6 +28,7 @@ import {
 	replaceReceiptPaymentShares,
 	type Trip,
 	type TripMember,
+	updateReceiptDraft,
 	updateTripClaimModerationMode,
 	updateTripJoinCode,
 } from "@fairshare/db";
@@ -35,12 +37,16 @@ import {
 	createJoinCode,
 	type ItemClaimModerateInput,
 	type ItemClaimSetInput,
+	MAX_TRIP_RECEIPTS,
 	paymentSharesSumToTotal,
 	type ReceiptCreateInput,
 	type ReceiptDetail,
 	type ReceiptGetInput,
+	type ReceiptListInput,
+	type ReceiptListResponse,
 	type ReceiptPaymentSharesResponse,
 	type ReceiptPaymentSharesSetInput,
+	type ReceiptUpdateInput,
 	reconcileReceiptAmounts,
 	sumCents,
 	type TripClaimModerationUpdateInput,
@@ -71,6 +77,15 @@ import {
 export const JOIN_CODE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const MAX_JOIN_CODE_ATTEMPTS = 5;
+
+/** Empty merchant text is stored as null; the schema trims before this runs. */
+function normalizeReceiptMerchant(
+	merchant: string | null | undefined,
+): string | null {
+	return merchant === undefined || merchant === null || merchant.length === 0
+		? null
+		: merchant;
+}
 
 export interface JoinAttemptContext {
 	/** Trusted client IP or another stable identifier; never a raw code. */
@@ -623,12 +638,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				id: receiptId,
 				tripId: access.trip.id,
 				createdByMemberId: access.member.id,
-				merchant:
-					input.merchant === undefined ||
-					input.merchant === null ||
-					input.merchant.length === 0
-						? null
-						: input.merchant,
+				merchant: normalizeReceiptMerchant(input.merchant),
 				purchasedAt: input.purchasedAt ?? null,
 				taxCents: input.taxCents,
 				tipCents: input.tipCents,
@@ -648,6 +658,126 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 
 		async get(input: ReceiptGetInput, caller: AuthPrincipal) {
 			return loadReceiptDetail(input.receiptId, caller);
+		},
+
+		async list(input: ReceiptListInput, caller: AuthPrincipal) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return null;
+			}
+
+			const rows = await listReceiptSummariesForTrip(db, {
+				tripId: access.trip.id,
+				limit: MAX_TRIP_RECEIPTS + 1,
+			});
+			const truncated = rows.length > MAX_TRIP_RECEIPTS;
+			const visible = truncated ? rows.slice(0, MAX_TRIP_RECEIPTS) : rows;
+
+			return {
+				tripId: access.trip.id,
+				receipts: visible.map(({ receipt, itemCount, itemsCents }) => {
+					const extrasCents =
+						receipt.taxCents +
+						receipt.tipCents +
+						receipt.serviceChargeCents -
+						receipt.discountCents;
+					return {
+						id: receipt.id,
+						tripId: receipt.tripId,
+						merchant: receipt.merchant,
+						purchasedAt: receipt.purchasedAt,
+						createdByMemberId: receipt.createdByMemberId,
+						createdAt: receipt.createdAt.toISOString(),
+						updatedAt: receipt.updatedAt.toISOString(),
+						confirmedAt: receipt.confirmedAt?.toISOString() ?? null,
+						itemCount,
+						totalCents: toCents(receipt.totalCents),
+						itemsCents: toCents(itemsCents),
+						reconciles: itemsCents + extrasCents === receipt.totalCents,
+					};
+				}),
+				truncated,
+			} satisfies ReceiptListResponse;
+		},
+
+		async update(input: ReceiptUpdateInput, caller: AuthPrincipal) {
+			const receipt = await getReceipt(db, input.receiptId);
+			if (receipt === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const access = await findTripAccess(db, {
+				tripId: receipt.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const mayEdit =
+				access.member.isHost ||
+				(await isReceiptCreator(receipt, access.member.id, receipt.tripId));
+			if (!mayEdit) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			if (receipt.confirmedAt !== null) {
+				return { ok: false as const, reason: "receipt_confirmed" as const };
+			}
+			if (await hasTripSettlements(db, receipt.tripId)) {
+				return { ok: false as const, reason: "settlements_exist" as const };
+			}
+
+			const reconciliation = reconcileReceiptAmounts(input);
+			if (reconciliation.computedTotalCents < 0) {
+				return { ok: false as const, reason: "invalid_amounts" as const };
+			}
+
+			const updatedAt = now();
+			const applied = await updateReceiptDraft(db, {
+				receiptId: receipt.id,
+				merchant: normalizeReceiptMerchant(input.merchant),
+				purchasedAt: input.purchasedAt ?? null,
+				taxCents: input.taxCents,
+				tipCents: input.tipCents,
+				serviceChargeCents: input.serviceChargeCents,
+				discountCents: input.discountCents,
+				totalCents: input.totalCents,
+				now: updatedAt,
+				items: input.items.map((item, index) => ({
+					id: createId(),
+					description: item.description,
+					quantity: item.quantity,
+					unitPriceCents: item.unitPriceCents,
+					totalCents: item.totalCents,
+					sortOrder: index,
+				})),
+				clearPaymentShares: receipt.totalCents !== input.totalCents,
+			});
+
+			if (!applied) {
+				// The guarded batch was a no-op: re-read once to classify the race.
+				const latest = await getReceipt(db, receipt.id);
+				if (latest === null) {
+					return { ok: false as const, reason: "not_found" as const };
+				}
+				if (latest.confirmedAt !== null) {
+					return { ok: false as const, reason: "receipt_confirmed" as const };
+				}
+				if (await hasTripSettlements(db, receipt.tripId)) {
+					return { ok: false as const, reason: "settlements_exist" as const };
+				}
+				return { ok: false as const, reason: "conflict" as const };
+			}
+
+			const detail = await loadReceiptDetail(receipt.id, caller);
+			if (detail === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			return { ok: true as const, receipt: detail };
 		},
 
 		async confirm(input: ReceiptGetInput, caller: AuthPrincipal) {
