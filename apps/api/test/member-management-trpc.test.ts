@@ -250,7 +250,10 @@ describe("placeholder members and invites", () => {
 		).toBe(404);
 
 		const invite = await createInvite(app, host.token, trip.id, alice.memberId);
-		expect(invite.code).toHaveLength(12);
+		expect(invite.code).toHaveLength(6);
+		expect(
+			new Date(invite.expiresAt).getTime() - Date.now(),
+		).toBeLessThanOrEqual(10 * 60 * 1000);
 
 		const linked = await joinWithInvite(app, recipient.token, invite.code);
 		expect(linked.viewerMemberId).toBe(alice.memberId);

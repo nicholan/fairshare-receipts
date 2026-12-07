@@ -664,8 +664,8 @@ describe("join codes", () => {
 	test("generates deterministic codes from an injected source", () => {
 		expect(createJoinCode(() => 0)).toBe("AAAAAA");
 		expect(createJoinCode(() => 0.999999)).toBe("999999");
-		expect(createMemberInviteCode(() => 0)).toBe("AAAAAAAAAAAA");
-		expect(createMemberInviteCode(() => 0.999999)).toBe("999999999999");
+		expect(createMemberInviteCode(() => 0)).toBe("AAAAAA");
+		expect(createMemberInviteCode(() => 0.999999)).toBe("999999");
 	});
 
 	test("falls back to a known character for out-of-range injected values", () => {
@@ -809,12 +809,12 @@ describe("trip join contracts", () => {
 });
 
 describe("member management contracts", () => {
-	const token = "ABCD2345EFGH";
+	const token = "ABCD23";
 
 	test("parses the two join credentials and a link request", () => {
 		expect(
 			v.parse(tripJoinInputSchema, {
-				memberInviteCode: " abcd2345efgh ",
+				memberInviteCode: " abcd23 ",
 				displayName: "  Bo  ",
 			}),
 		).toEqual({ memberInviteCode: token, displayName: "Bo" });

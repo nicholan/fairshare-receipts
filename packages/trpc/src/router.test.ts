@@ -207,7 +207,7 @@ function makeServices(
 		}),
 		createMemberInvite: async () => ({
 			ok: true,
-			invite: { code: "ABCD2345EFGH", expiresAt: "2027-01-06T10:00:00.000Z" },
+			invite: { code: "ABCD23", expiresAt: "2027-01-06T10:00:00.000Z" },
 		}),
 		listMemberLinkRequests: async () => ({ ok: true, list: { requests: [] } }),
 		linkMember: async ({ sourceMemberId, targetMemberId }) => ({
@@ -1005,7 +1005,7 @@ describe("member management procedures", () => {
 				tripId: "trip_1",
 				memberId: "member_2",
 			}),
-		).resolves.toMatchObject({ code: "ABCD2345EFGH" });
+		).resolves.toMatchObject({ code: "ABCD23" });
 
 		const invalid = makeServices({
 			createMemberInvite: async () => ({
@@ -1090,7 +1090,7 @@ describe("member management procedures", () => {
 
 		await expect(
 			makeCaller(caller, services).trip.join({
-				memberInviteCode: "ABCD2345EFGH",
+				memberInviteCode: "ABCD23",
 			}),
 		).resolves.toEqual(detail);
 		await expect(
@@ -1101,7 +1101,7 @@ describe("member management procedures", () => {
 			}),
 		).resolves.toEqual(detail);
 		expect(received).toEqual([
-			{ memberInviteCode: "ABCD2345EFGH" },
+			{ memberInviteCode: "ABCD23" },
 			{
 				code: "ABCD23",
 				displayName: "Bob",

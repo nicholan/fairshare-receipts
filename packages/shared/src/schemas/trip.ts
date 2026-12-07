@@ -65,7 +65,7 @@ export const tripMemberInviteCreateInputSchema = v.strictObject({
 	memberId: idSchema,
 });
 
-/** A 12-character, unambiguous, single-use personal invite code. */
+/** A six-character, unambiguous, short-lived single-use personal invite code. */
 export const memberInviteCodeSchema = v.pipe(
 	v.string(),
 	v.trim(),

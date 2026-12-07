@@ -253,11 +253,11 @@ export default function JoinTripScreen() {
 													accessibilityLabel="Personal invite code"
 													autoCapitalize="characters"
 													autoCorrect={false}
-													maxLength={12}
+													maxLength={6}
 													onChangeText={(value) =>
 														setMemberInviteCode(value.trim().toUpperCase())
 													}
-													placeholder="ABCD2345EFGH"
+													placeholder="ABCD23"
 													placeholderTextColor={theme.textSecondary}
 													returnKeyType="done"
 													onSubmitEditing={submitInvite}
@@ -272,8 +272,9 @@ export default function JoinTripScreen() {
 													value={memberInviteCode}
 												/>
 												<ThemedText type="small" themeColor="textSecondary">
-													Twelve characters, single use. Your member name is
-													already set by the host, so no name is needed.
+													Six characters, single use, expires after 10 minutes.
+													Your member name is already set by the host, so no
+													name is needed.
 												</ThemedText>
 											</View>
 

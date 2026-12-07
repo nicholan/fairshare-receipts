@@ -62,14 +62,14 @@ export const JOIN_CODE_LENGTH = 6;
 export const JOIN_CODE_REGEX = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/;
 
 /**
- * Personal member invites are single-use and carry a member's financial
- * history, so they use a longer code than a trip join code. Twelve characters
- * from the 32-character alphabet still fit a paste/typing flow.
+ * Personal member invites use the same short, unambiguous alphabet as join
+ * codes. They are single-use, short-lived (10 minutes), and rate-limited to
+ * keep the six-character space sufficient against online guessing.
  */
-export const MEMBER_INVITE_CODE_LENGTH = 12;
+export const MEMBER_INVITE_CODE_LENGTH = 6;
 
 export const MEMBER_INVITE_CODE_REGEX =
-	/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{12}$/;
+	/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/;
 
 export const joinCodeSchema = v.pipe(
 	v.string(),

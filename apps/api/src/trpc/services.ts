@@ -101,8 +101,8 @@ import { loadTripBalance } from "./balance";
 /** ADR-0007 / ADR-0011: join codes expire after 30 days. */
 export const JOIN_CODE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** ADR-0013: per-member invite tokens are single-use and expire in 30 days. */
-const MEMBER_INVITE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** ADR-0013: personal invites are single-use and expire after 10 minutes. */
+const MEMBER_INVITE_TTL_MS = 10 * 60 * 1000;
 
 /** Only the SHA-256 hash is stored; the raw token is returned to the host once. */
 async function hashMemberInviteToken(token: string): Promise<string> {
