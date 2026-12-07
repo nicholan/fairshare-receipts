@@ -2,11 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { type ReceiptDetail, toCents } from "@fairshare/shared";
 
 import {
+	allocatedPaymentShareCents,
 	computedTotalCents,
 	emptyReceiptDraft,
 	lineTotalText,
 	newDraftItem,
+	parsePaymentShareDraft,
 	parseReceiptDraft,
+	paymentShareDraftFromShares,
 	receiptDraftFromDetail,
 } from "./draft";
 
@@ -193,5 +196,119 @@ describe("receipt draft", () => {
 		expect(lineTotalText("2", "12.50")).toBe("25.00");
 		expect(lineTotalText("0.5", "3.00")).toBe("1.50");
 		expect(lineTotalText("2", "")).toBeNull();
+	});
+});
+
+describe("payment share draft", () => {
+	const memberIds = ["member_1", "member_2", "member_3"];
+
+	test("formats existing shares for editing", () => {
+		expect(
+			paymentShareDraftFromShares([
+				{ memberId: "member_1", amountCents: toCents(1200) },
+				{ memberId: "member_2", amountCents: toCents(800) },
+			]),
+		).toEqual({ member_1: "12.00", member_2: "8.00" });
+	});
+
+	test("parses a single payer and a split that sums exactly", () => {
+		const single = parsePaymentShareDraft({
+			draft: { member_1: "20.00" },
+			memberIds,
+			totalCents: toCents(2000),
+		});
+		expect(single.ok).toBe(true);
+		if (!single.ok) {
+			throw new Error(single.message);
+		}
+		expect(single.shares).toEqual([
+			{ memberId: "member_1", amountCents: toCents(2000) },
+		]);
+
+		const split = parsePaymentShareDraft({
+			draft: { member_1: "12,50", member_2: "7.50", member_3: "" },
+			memberIds,
+			totalCents: toCents(2000),
+		});
+		expect(split.ok).toBe(true);
+		if (!split.ok) {
+			throw new Error(split.message);
+		}
+		expect(split.shares).toEqual([
+			{ memberId: "member_1", amountCents: toCents(1250) },
+			{ memberId: "member_2", amountCents: toCents(750) },
+		]);
+	});
+
+	test("treats zero or blank rows as absent payers", () => {
+		const result = parsePaymentShareDraft({
+			draft: { member_1: "20.00", member_2: "0", member_3: "  " },
+			memberIds,
+			totalCents: toCents(2000),
+		});
+		expect(result.ok).toBe(true);
+		if (!result.ok) {
+			throw new Error(result.message);
+		}
+		expect(result.shares).toHaveLength(1);
+	});
+
+	test("rejects unparseable, negative, missing, and inexact amounts", () => {
+		expect(
+			parsePaymentShareDraft({
+				draft: { member_1: "abc" },
+				memberIds,
+				totalCents: toCents(2000),
+			}).ok,
+		).toBe(false);
+		expect(
+			parsePaymentShareDraft({
+				draft: { member_1: "-1.00" },
+				memberIds,
+				totalCents: toCents(2000),
+			}).ok,
+		).toBe(false);
+		const empty = parsePaymentShareDraft({
+			draft: {},
+			memberIds,
+			totalCents: toCents(2000),
+		});
+		expect(empty.ok).toBe(false);
+		if (empty.ok) {
+			throw new Error("expected an empty payer list to fail");
+		}
+		expect(empty.message).toContain("at least one payer");
+
+		const short = parsePaymentShareDraft({
+			draft: { member_1: "10.00" },
+			memberIds,
+			totalCents: toCents(2000),
+		});
+		expect(short.ok).toBe(false);
+		if (short.ok) {
+			throw new Error("expected an inexact split to fail");
+		}
+		expect(short.message).toContain("10.00");
+
+		expect(
+			parsePaymentShareDraft({
+				draft: { member_1: "25.00" },
+				memberIds,
+				totalCents: toCents(2000),
+			}).ok,
+		).toBe(false);
+	});
+
+	test("previews the allocated sum and tolerates bad input", () => {
+		expect(
+			allocatedPaymentShareCents(
+				{ member_1: "12.00", member_2: "8.00" },
+				memberIds,
+			),
+		).toBe(toCents(2000));
+		expect(allocatedPaymentShareCents({ member_1: "12.00" }, memberIds)).toBe(
+			toCents(1200),
+		);
+		expect(allocatedPaymentShareCents({ member_1: "?" }, memberIds)).toBeNull();
 	});
 });

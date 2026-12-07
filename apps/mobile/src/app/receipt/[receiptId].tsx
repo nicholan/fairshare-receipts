@@ -1,12 +1,13 @@
 import { formatCents } from "@fairshare/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
 	Pressable,
 	RefreshControl,
 	ScrollView,
 	StyleSheet,
+	TextInput,
 	View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -17,6 +18,11 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { MaxContentWidth, Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
+import {
+	allocatedPaymentShareCents,
+	parsePaymentShareDraft,
+	paymentShareDraftFromShares,
+} from "@/receipts/draft";
 import { describeDomainError } from "@/trpc/errors";
 import { useTRPC } from "@/trpc/provider";
 
@@ -33,6 +39,9 @@ export default function ReceiptDetailScreen() {
 	const router = useRouter();
 	const theme = useTheme();
 	const sessionReady = status === "guest" || status === "account";
+	const [shareDraft, setShareDraft] = useState<Record<string, string>>({});
+	const [shareError, setShareError] = useState<string | null>(null);
+	const initializedShareReceipt = useRef<string | null>(null);
 
 	const receiptQuery = useQuery({
 		...trpc.receipt.get.queryOptions({ receiptId: receiptId ?? "" }),
@@ -44,6 +53,18 @@ export default function ReceiptDetailScreen() {
 		enabled: sessionReady && receipt !== undefined,
 	});
 	const trip = tripQuery.data;
+
+	useEffect(() => {
+		if (
+			receipt === undefined ||
+			initializedShareReceipt.current === receipt.id
+		) {
+			return;
+		}
+		initializedShareReceipt.current = receipt.id;
+		setShareDraft(paymentShareDraftFromShares(receipt.paymentShares));
+	}, [receipt]);
+
 	const memberName = (memberId: string): string =>
 		trip?.members.find((member) => member.memberId === memberId)?.displayName ??
 		"Unknown member";
@@ -77,6 +98,7 @@ export default function ReceiptDetailScreen() {
 	const setPaymentShares = useMutation({
 		...trpc.receipt.setPaymentShares.mutationOptions(),
 		onSuccess: () => {
+			setShareError(null);
 			refreshDetail();
 		},
 	});
@@ -117,13 +139,44 @@ export default function ReceiptDetailScreen() {
 		confirmReceipt.mutate({ receiptId });
 	}
 
-	function setSinglePayer(memberId: string): void {
+	const shareMemberIds = trip?.members.map((member) => member.memberId) ?? [];
+	const allocatedShareCents = allocatedPaymentShareCents(
+		shareDraft,
+		shareMemberIds,
+	);
+
+	function updateShare(memberId: string, value: string): void {
+		setShareError(null);
+		setShareDraft((current) => ({ ...current, [memberId]: value }));
+	}
+
+	function setOnlyPayer(memberId: string): void {
 		if (receipt === undefined) {
 			return;
 		}
+		setShareError(null);
+		setShareDraft({
+			[memberId]: formatCents(receipt.totalCents, { showCurrency: false }),
+		});
+	}
+
+	function saveShares(): void {
+		if (receipt === undefined) {
+			return;
+		}
+		const result = parsePaymentShareDraft({
+			draft: shareDraft,
+			memberIds: shareMemberIds,
+			totalCents: receipt.totalCents,
+		});
+		if (!result.ok) {
+			setShareError(result.message);
+			return;
+		}
+		setShareError(null);
 		setPaymentShares.mutate({
 			receiptId: receipt.id,
-			shares: [{ memberId, amountCents: receipt.totalCents }],
+			shares: [...result.shares],
 		});
 	}
 
@@ -337,48 +390,106 @@ export default function ReceiptDetailScreen() {
 
 							<ThemedView type="backgroundElement" style={styles.card}>
 								<ThemedText type="smallBold">Payment</ThemedText>
-								{receipt.paymentShares.length === 0 ? (
-									<ThemedText type="small" themeColor="textSecondary">
-										No payer set. Add the person who paid the total.
-									</ThemedText>
-								) : (
-									receipt.paymentShares.map((share) => (
-										<View key={share.memberId} style={styles.amountLine}>
-											<ThemedText type="small">
-												{memberName(share.memberId)}
-											</ThemedText>
-											<ThemedText type="small">
-												{formatCents(share.amountCents)}
-											</ThemedText>
-										</View>
-									))
-								)}
-								{receipt.paymentShares.length > 0 ? (
-									<ThemedText type="small" themeColor="textSecondary">
-										{receipt.paymentSharesReconcile
-											? "Shares match the total."
-											: "Shares do not match the total."}
-									</ThemedText>
-								) : null}
 								{receipt.canEdit && trip !== undefined ? (
 									<>
 										<ThemedText type="small" themeColor="textSecondary">
-											Who paid? This version records one payer; split payment
-											comes later.
+											Enter each payer&apos;s amount; they must add up to{" "}
+											{formatCents(receipt.totalCents)}. “Full” makes one person
+											the sole payer. Saving replaces the full payer set.
 										</ThemedText>
-										<View style={styles.memberButtons}>
-											{trip.members.map((member) => (
-												<AuthButton
-													key={member.memberId}
-													label={member.displayName}
-													onPress={() => setSinglePayer(member.memberId)}
-													variant="secondary"
-													busy={setPaymentShares.isPending}
+										{trip.members.map((member) => (
+											<View key={member.memberId} style={styles.payerRow}>
+												<ThemedText type="small" style={styles.payerName}>
+													{member.displayName}
+												</ThemedText>
+												<TextInput
+													accessibilityLabel={`${member.displayName} payment amount`}
+													keyboardType="decimal-pad"
+													onChangeText={(value) =>
+														updateShare(member.memberId, value)
+													}
+													placeholder="0.00"
+													placeholderTextColor={theme.textSecondary}
+													style={[
+														styles.input,
+														styles.payerInput,
+														{
+															backgroundColor: theme.background,
+															color: theme.text,
+															borderColor: theme.backgroundSelected,
+														},
+													]}
+													value={shareDraft[member.memberId] ?? ""}
 												/>
-											))}
+												<Pressable
+													accessibilityRole="button"
+													accessibilityLabel={`Set ${member.displayName} as the only payer`}
+													onPress={() => setOnlyPayer(member.memberId)}
+													style={({ pressed }) => pressed && styles.pressed}
+												>
+													<ThemedText type="linkPrimary">Full</ThemedText>
+												</Pressable>
+											</View>
+										))}
+										<View style={styles.amountLine}>
+											<ThemedText type="small" themeColor="textSecondary">
+												Allocated
+											</ThemedText>
+											<ThemedText type="small">
+												{allocatedShareCents === null
+													? "—"
+													: formatCents(allocatedShareCents)}{" "}
+												of {formatCents(receipt.totalCents)}
+											</ThemedText>
+										</View>
+										{shareError === null ? null : (
+											<ThemedText type="small" style={styles.errorText}>
+												{shareError}
+											</ThemedText>
+										)}
+										<View style={styles.payerActions}>
+											<AuthButton
+												label="Clear"
+												onPress={() => {
+													setShareError(null);
+													setShareDraft({});
+												}}
+												variant="secondary"
+											/>
+											<AuthButton
+												label="Save payers"
+												onPress={saveShares}
+												busy={setPaymentShares.isPending}
+											/>
 										</View>
 									</>
-								) : null}
+								) : (
+									<>
+										{receipt.paymentShares.length === 0 ? (
+											<ThemedText type="small" themeColor="textSecondary">
+												No payer set. The host or receipt creator can add one.
+											</ThemedText>
+										) : (
+											receipt.paymentShares.map((share) => (
+												<View key={share.memberId} style={styles.amountLine}>
+													<ThemedText type="small">
+														{memberName(share.memberId)}
+													</ThemedText>
+													<ThemedText type="small">
+														{formatCents(share.amountCents)}
+													</ThemedText>
+												</View>
+											))
+										)}
+										{receipt.paymentShares.length > 0 ? (
+											<ThemedText type="small" themeColor="textSecondary">
+												{receipt.paymentSharesReconcile
+													? "Shares match the total."
+													: "Shares do not match the total."}
+											</ThemedText>
+										) : null}
+									</>
+								)}
 							</ThemedView>
 
 							{actionError === null ? null : (
@@ -477,7 +588,26 @@ const styles = StyleSheet.create({
 		justifyContent: "space-between",
 		gap: Spacing.two,
 	},
-	memberButtons: { gap: Spacing.two },
+	input: {
+		minHeight: 48,
+		borderWidth: 1,
+		borderRadius: Spacing.two,
+		paddingHorizontal: Spacing.three,
+		paddingVertical: Spacing.two,
+		fontSize: 16,
+	},
+	payerRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: Spacing.two,
+	},
+	payerName: { flex: 1 },
+	payerInput: { width: 112, minHeight: 44, textAlign: "right" },
+	payerActions: {
+		flexDirection: "row",
+		flexWrap: "wrap",
+		gap: Spacing.two,
+	},
 	actions: { gap: Spacing.two },
 	pressed: { opacity: 0.7 },
 	errorText: { color: "#C3392C" },

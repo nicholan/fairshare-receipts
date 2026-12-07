@@ -1,10 +1,12 @@
 import {
 	type Cents,
 	formatCents,
+	MAX_PAYMENT_SHARES,
 	parseAmountToCents,
 	type ReceiptDetail,
 	type ReceiptDraftInput,
 	receiptDraftSchema,
+	sumCents,
 	toCents,
 	ZERO_CENTS,
 } from "@fairshare/shared";
@@ -199,4 +201,110 @@ export function lineTotalText(
 	} catch {
 		return null;
 	}
+}
+
+/** Member id → amount text for the split-payment editor. */
+export type PaymentShareDraft = Readonly<Record<string, string>>;
+
+export function paymentShareDraftFromShares(
+	shares: readonly { readonly memberId: string; readonly amountCents: Cents }[],
+): Record<string, string> {
+	return Object.fromEntries(
+		shares.map((share) => [
+			share.memberId,
+			formatCents(share.amountCents, { showCurrency: false }),
+		]),
+	);
+}
+
+export type ParsedPaymentShares =
+	| {
+			readonly ok: true;
+			readonly shares: readonly {
+				readonly memberId: string;
+				readonly amountCents: Cents;
+			}[];
+			readonly totalCents: Cents;
+	  }
+	| { readonly ok: false; readonly message: string };
+
+/**
+ * Parses per-member amount text and enforces the server's positive, unique,
+ * exact-sum rule. Zero/blank amounts are omitted so a payer list can be built
+ * incrementally.
+ */
+export function parsePaymentShareDraft(input: {
+	readonly draft: PaymentShareDraft;
+	readonly memberIds: readonly string[];
+	readonly totalCents: Cents;
+}): ParsedPaymentShares {
+	const shares: { memberId: string; amountCents: Cents }[] = [];
+
+	for (const memberId of input.memberIds) {
+		const text = (input.draft[memberId] ?? "").trim();
+		if (text.length === 0) {
+			continue;
+		}
+		let amountCents: Cents;
+		try {
+			amountCents = parseAmountToCents(text);
+		} catch {
+			return { ok: false, message: "Enter share amounts like 12.50" };
+		}
+		if (amountCents < 0) {
+			return { ok: false, message: "Share amounts must be positive" };
+		}
+		if (amountCents === 0) {
+			continue;
+		}
+		shares.push({ memberId, amountCents });
+	}
+
+	if (shares.length === 0) {
+		return { ok: false, message: "Add at least one payer" };
+	}
+	if (shares.length > MAX_PAYMENT_SHARES) {
+		return {
+			ok: false,
+			message: `A receipt supports at most ${MAX_PAYMENT_SHARES} payers`,
+		};
+	}
+
+	const allocatedCents = sumCents(shares.map((share) => share.amountCents));
+	if (allocatedCents !== input.totalCents) {
+		const difference = input.totalCents - allocatedCents;
+		return {
+			ok: false,
+			message:
+				difference > 0
+					? `${formatCents(toCents(difference))} is still unallocated`
+					: `Shares exceed the total by ${formatCents(toCents(Math.abs(difference)))}`,
+		};
+	}
+
+	return { ok: true, shares, totalCents: input.totalCents };
+}
+
+/** Live allocation preview; null while any entered amount is unparseable. */
+export function allocatedPaymentShareCents(
+	draft: PaymentShareDraft,
+	memberIds: readonly string[],
+): Cents | null {
+	let total = 0;
+	for (const memberId of memberIds) {
+		const text = (draft[memberId] ?? "").trim();
+		if (text.length === 0) {
+			continue;
+		}
+		try {
+			const amount = parseAmountToCents(text);
+			if (amount < 0) {
+				return null;
+			}
+			total += amount;
+		} catch {
+			return null;
+		}
+	}
+	return toCents(total);
 }
