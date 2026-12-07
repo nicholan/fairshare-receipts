@@ -9,7 +9,8 @@ join code from the trip detail; the host or a member can rename a membership. Re
 entry: the trip detail lists receipts, a create/edit form validates against the
 shared contract, and the review screen shows reconciliation, records one or
 more payer shares (with a single-payer shortcut), confirms, and toggles or
-moderates claims. Each trip has Receipts / Balances / Members bottom tabs;
+moderates claims. Global bottom tabs are Quick receipt, Trips, and Account.
+Each trip has Receipts / Balances / Members bottom tabs;
 switching tabs replaces the current trip route, so the back gesture returns to
 the trips list instead of walking tab history. The Balances tab
 (`/trip/[tripId]/balances`) shows net positions, suggested transfers, and the
@@ -20,16 +21,19 @@ invites (10-minute expiry), approve generic-code link requests, and rename
 members. Join has two expanding cards: the six-character trip code (with a
 display name) and the personal invite code (no display name needed).
 
-A signed-out visitor, with no guest or account session, stays on Home: the
-native tab bar is hidden and the route guard redirects any other app route to
-Home. The sign-in and auth callback/CAPTCHA routes remain reachable so the
-visitor can start a session.
+A signed-out visitor, with no guest or account session, stays on the
+Account/front page: the native tab bar is hidden and the route guard redirects
+any other app route there. The sign-in and auth callback/CAPTCHA routes remain
+reachable so the visitor can start a session.
+
 Confirmed receipts have a host/enabled-creator assignment panel for adding or
-removing another member's item claim, including placeholders. A local-only
-Quick split calculator (reachable from Trips) splits a single receipt between
-local names, with per-item assignments, tax/tip, per-person totals, and an
-unclaimed bucket; nothing is saved. Generic-code placeholder selection and
-recovery UI are not built yet. Settlement writes are also pending.
+removing another member's item claim, including placeholders. The Quick receipt
+tab splits a single receipt between local names, with per-item assignments,
+tax/tip, per-person totals, and an unclaimed bucket. Saving is optional; a saved
+split is stored as an account-scoped snapshot (ADR-0014) and appears in the
+Account tab's Quick split history. The calculator itself still works entirely
+without saving. Generic-code placeholder selection and recovery UI are not built
+yet. Settlement writes are also pending.
 
 ## Commands
 

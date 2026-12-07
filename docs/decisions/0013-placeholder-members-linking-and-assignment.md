@@ -121,11 +121,15 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
 - Placeholder principals participate in balances like any guest principal.
   After a link/merge, paid/owed attribution follows the joiner's principal;
   existing balance tests extend to placeholder and merge cases.
-- The single-receipt "quick split" is a **local-only calculator**: the user
+- The single-receipt "quick split" is a **local-first calculator**: the user
   creates local participant names, assigns items, and sees per-person totals
   and unclaimed money using the shared `splitReceipt` helpers. It creates no
-  trip, principal, receipt, or server state, so it does not change this ADR's
-  server model.
+  trip, principal, receipt, or server state.
+- ADR-0014 adds an explicit, optional "Save to account history" action that
+  stores a non-authoritative snapshot owned by the caller's principal. The
+  calculator itself still works without saving and remains outside the trip
+  financial model. Guest snapshots move to the account on a guest→account
+  merge.
 
 ## Implementation status (2026-12-07)
 
@@ -143,9 +147,10 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
   two-card join screen (trip code with display name; personal invite without a
   name). The receipt review screen now has a host/enabled-creator item
   assignment panel backed by `claim.assign`.
-- The single-receipt quick-split calculator is implemented as a local-only
+- The single-receipt quick-split calculator is implemented as a local-first
   screen: local people, items, per-item assignments, tax/tip, per-person totals,
-  and the unclaimed bucket, all via `splitReceipt`. It persists nothing.
+  and the unclaimed bucket, all via `splitReceipt`. ADR-0014 adds optional
+  account-scoped history saving; the calculator works without it.
 - Still to build: generic-code placeholder selection UI and recovery-link UI.
   Rename shipped separately.
 
@@ -185,8 +190,8 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
 - **Pre-confirmation draft claims.** Rejected: draft item replacement deletes
   items and would orphan or silently drop claims; post-confirmation assignment
   fits the existing gates.
-- **A separate quick-split backend.** Rejected for now: a local calculator
-  delivers the single-bill use case without new persistence, joins, or
+- **A separate quick-split backend.** Rejected: a local calculator
+  delivers the single-bill use case without new trip joins or
   identity semantics.
 
 ## Related

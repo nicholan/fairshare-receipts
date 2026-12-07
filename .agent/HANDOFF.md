@@ -9,8 +9,8 @@ mobile receipt create/edit/review, split-payment shares, trip balances,
 member rename, self-claims, and moderation removal. ADR-0013's backend and
 host-side member management are implemented: placeholder members, per-member
 invite tokens, generic-code approval, guest recovery linking, and
-post-confirmation assignment. Settlement writes, the remaining member UI, the
-quick-split calculator, OCR, and deployment remain future work.
+post-confirmation assignment, plus optional quick-split history. Settlement
+writes, the remaining member UI, OCR, and deployment remain future work.
 
 ## Status
 
@@ -65,10 +65,17 @@ quick-split calculator, OCR, and deployment remain future work.
     4 shared contract, 6 router, and 5 API integration cases.
   - **Item assignment and quick split (2026-12-07).** Confirmed receipts now
     expose a host/enabled-creator assignment panel backed by `claim.assign`,
-    including placeholders. Added a local-only Quick split screen (people,
-    items, per-item assignments, tax/tip, unclaimed bucket, per-person totals)
-    with 4 mobile calculation tests. Remaining ADR-0013 UI: generic-code
+    including placeholders. Added the local-first Quick receipt calculator
+    (people, items, per-item assignments, tax/tip, unclaimed bucket, per-person
+    totals) with 4 mobile calculation tests. Remaining ADR-0013 UI: generic-code
     placeholder selection and recovery linking.
+  - **Quick split history and global tabs (2026-12-07, ADR-0014).** Migration
+    `0006` adds `quick_splits`; `quickSplit.save` recomputes and stores an
+    account-scoped snapshot, `quickSplit.list` returns the newest 50, and the
+    guest→account merge moves ownership. The bottom navigation is now Quick
+    receipt / Trips / Account; the Home screen is the Account tab and shows
+    saved quick splits. Added 3 shared, 2 router, and 4 API integration tests
+    (including a guest-merge ownership test).
   - **Signed-out gate and home cleanup (2026-12-07).** Hiding the native
     tab bar when no guest/account session exists; a root route guard redirects
     protected deep links to Home while allowing `/auth/sign-in`,
@@ -241,37 +248,46 @@ quick-split calculator, OCR, and deployment remain future work.
 - `apps/mobile/src/app/(tabs)/index.tsx` — removed the "Trips are ready" card.
 - `apps/mobile/src/app/receipt/[receiptId].tsx` — host/enabled-creator item
   assignment panel.
-- `apps/mobile/src/app/quick-split.tsx`, `src/quick-split/calc.ts` and test —
-  local-only single-receipt calculator.
-- `apps/mobile/src/app/(tabs)/trips.tsx`, `src/app/_layout.tsx` — Quick split
-  entry point and route.
+- `apps/mobile/src/app/(tabs)/quick-split.tsx`, `src/quick-split/calc.ts` and
+  test — local-first Quick receipt calculator with optional save.
+- `apps/mobile/src/app/(tabs)/index.tsx` — Account tab with saved quick-split
+  history.
+- `apps/mobile/src/components/app-tabs.tsx` — Quick receipt / Trips / Account
+  tabs; `assets/images/tabIcons/{receipt,account}*.png`.
+- `packages/db/drizzle/0006_quick_splits.sql`, `src/queries/quick-splits.ts`,
+  `src/schema.ts`, `src/queries/identity.ts` — snapshot persistence and guest
+  merge ownership.
+- `packages/shared/src/schemas/quick-split.ts` — save/list contracts;
+  `packages/trpc/src/routers/quick-split.ts`; `apps/api/test/quick-splits-trpc.test.ts`.
+- `docs/decisions/0014-quick-split-history.md` — ADR for optional history.
 - `apps/mobile/src/app/trip/join.tsx` — two-card join (trip code with name;
   personal invite without).
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `be2c7e3` (Android build hardening and the
-  first receipt slice were pushed during the session).
+- Branch `main`; `origin/main` is at `b353f82` (item assignment and quick split
+  were pushed). The quick-split history/global-tabs feature and its docs are
+  the two local commits ahead of `origin/main`.
 - This session shipped, in order: Android arm64 build hardening, receipt
   list/update + mobile review, modal width fix, split-payment entry, trip
-  balances, member rename, and ADR-0013. Local `main` is 7 commits ahead of
-  `origin/main`; the final docs/ADR commit contains this handoff.
+  balances, member rename, ADR-0013, item assignment, quick split, signed-out
+  gate, and quick-split history/global tabs.
 - No remote push, production migration, R2 action, or deployment was performed.
 - `.dsh/` remains ignored. `.expo/` and `.wrangler/` remain generated/ignored.
 
 ## Verification
 
-- `bun run lint` — passed, 206 files checked (Biome).
+- `bun run lint` — passed, 211 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 389 tests:
-  - 124 `bun:test` cases in `packages/shared` (6 files)
-  - 61 `bun:test` cases in `packages/trpc` (2 files)
-  - 144 Vitest cases in `apps/api` (14 files)
+- `bun run test` — passed 398 tests:
+  - 127 `bun:test` cases in `packages/shared` (6 files)
+  - 63 `bun:test` cases in `packages/trpc` (2 files)
+  - 148 Vitest cases in `apps/api` (15 files)
   - 60 `bun:test` cases in `apps/mobile` (13 files)
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/receipt/*`, `/trip/[tripId]/balances`, and `/trip/[tripId]/members` routes.
-- `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
-- `bunx wrangler d1 migrations apply fairshare-db --local` was not needed; `0004` is the latest migration and remains applied to local D1 only.
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/quick-split`, `/trip/[tripId]/balances`, `/trip/[tripId]/members`, and `/receipt/*` routes.
+- `cd packages/db && bunx drizzle-kit check` — passed after the quick-split migration.
+- `bunx wrangler d1 migrations apply fairshare-db --local` applied `0006_quick_splits.sql`; `0000`–`0006` are applied to local D1 only.
 - `git diff --check` — passed before the implementation commit.
 - `bun run lint`, `bun run typecheck` — re-run and passed on 2026-12-07 after
   the Android build change.
@@ -313,10 +329,13 @@ quick-split calculator, OCR, and deployment remain future work.
   and the web export passes; the new screen needs a device smoke test.
 - **ADR-0013 UI is partially implemented.** Backend (placeholders, invites,
   approval, recovery, assignment), the dedicated Members page/bottom tab, host
-  add/invite/approve, invite-code join, item assignment, and local quick split
-  are built. Still pending: generic-code placeholder selection UI and
-  recovery-link UI. The new member/navigation/assignment/quick-split UI is not
-  device-tested for this revision.
+  add/invite/approve, invite-code join, item assignment, and the Quick receipt
+  calculator/history are built. Still pending: generic-code placeholder
+  selection UI and recovery-link UI. The new member/navigation/assignment/
+  quick-split UI is not device-tested for this revision.
+- **Saved quick splits are summary-only in the Account tab.** The payload is
+  stored, but there is no detail screen, edit, or delete yet. A split is a
+  non-authoritative snapshot and never affects balances (ADR-0014).
 - **Personal invites are now six characters with a 10-minute expiry.** Existing
   12- or 43-character invites are invalid; generate fresh ones. The short window
   plus the per-IP join limit is the mitigation for the smaller code space.
@@ -340,9 +359,9 @@ quick-split calculator, OCR, and deployment remain future work.
 
 1. Finish ADR-0013 UI: generic-code placeholder selection and recovery-link
    UI.
-2. Device-smoke item assignment, quick split, member management, rename,
-   split-payment, and balance screens, including a placeholder link and a
-   recovery merge.
+2. Device-smoke the Quick receipt/Trips/Account tabs, quick-split save/history,
+   item assignment, member management, rename, split-payment, and balance
+   screens, including a placeholder link and a recovery merge.
 3. Design settlement writes and lifecycle, including how a recorded settlement
    interacts with receipt confirmation, balances, and later claim/share
    changes.

@@ -19,6 +19,7 @@ An Architecture Decision Record (ADR) captures a decision that should remain und
 | [ADR-0011](0011-join-code-policy.md)                           | Join codes expire in 30 days, are host-only, rotatable, rate-limited, and reactivate removed members                  | Accepted                                  |
 | [ADR-0012](0012-payer-shares-and-claim-moderation.md)          | Receipt create/get/confirm, payment shares (one or more payers), self-service item claims, host/creator moderation    | Accepted                                  |
 | [ADR-0013](0013-placeholder-members-linking-and-assignment.md) | Placeholder members, host-approved and per-member invitations, recovery linking, post-confirmation assignment, rename | Accepted                                  |
+| [ADR-0014](0014-quick-split-history.md)                        | Quick splits stay local-first; an explicit save stores an account-scoped, non-authoritative snapshot                  | Accepted                                  |
 
 ## Conventions
 
