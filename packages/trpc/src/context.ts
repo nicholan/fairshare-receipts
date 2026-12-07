@@ -1,5 +1,6 @@
 import type {
 	AuthPrincipal,
+	ItemClaimAssignInput,
 	ItemClaimModerateInput,
 	ItemClaimModerateResponse,
 	ItemClaimSetInput,
@@ -12,6 +13,7 @@ import type {
 	ReceiptPaymentSharesResponse,
 	ReceiptPaymentSharesSetInput,
 	ReceiptUpdateInput,
+	TripAddMemberInput,
 	TripBalance,
 	TripBalanceGetInput,
 	TripClaimModerationResponse,
@@ -21,9 +23,17 @@ import type {
 	TripGetInput,
 	TripJoinCodeResponse,
 	TripJoinInput,
+	TripLinkMemberInput,
+	TripLinkMemberResponse,
 	TripListResponse,
+	TripMemberInviteCreateInput,
+	TripMemberInviteCreateResponse,
+	TripMemberLinkRequestResolveResponse,
+	TripMemberLinkRequestsResponse,
 	TripMemberRenameInput,
 	TripMemberRenameResponse,
+	TripMemberSummary,
+	TripResolveMemberLinkRequestInput,
 } from "@fairshare/shared";
 
 /** The authenticated caller, reduced to the shared principal shape. */
@@ -50,6 +60,45 @@ export type TripJoinCodeResult =
 export type TripMemberRenameResult =
 	| { readonly ok: true; readonly member: TripMemberRenameResponse }
 	| { readonly ok: false; readonly reason: "not_found" | "forbidden" };
+
+export type TripAddMemberResult =
+	| { readonly ok: true; readonly member: TripMemberSummary }
+	| {
+			readonly ok: false;
+			readonly reason: "not_found" | "forbidden" | "limit_reached";
+	  };
+
+export type TripMemberInviteResult =
+	| { readonly ok: true; readonly invite: TripMemberInviteCreateResponse }
+	| {
+			readonly ok: false;
+			readonly reason: "not_found" | "forbidden" | "invalid_member";
+	  };
+
+export type TripLinkMemberResult =
+	| { readonly ok: true; readonly link: TripLinkMemberResponse }
+	| {
+			readonly ok: false;
+			readonly reason:
+				| "not_found"
+				| "forbidden"
+				| "invalid_member"
+				| "conflict";
+	  };
+
+export type TripMemberLinkRequestsResult =
+	| { readonly ok: true; readonly list: TripMemberLinkRequestsResponse }
+	| { readonly ok: false; readonly reason: "not_found" | "forbidden" };
+
+export type TripResolveMemberLinkRequestResult =
+	| {
+			readonly ok: true;
+			readonly resolution: TripMemberLinkRequestResolveResponse;
+	  }
+	| {
+			readonly ok: false;
+			readonly reason: "not_found" | "forbidden" | "conflict";
+	  };
 
 export type TripClaimModerationResult =
 	| { readonly ok: true; readonly setting: TripClaimModerationResponse }
@@ -100,6 +149,18 @@ export type ReceiptConfirmResult =
 				| "reconciliation_mismatch";
 	  };
 
+export type ItemClaimAssignResult =
+	| { readonly ok: true; readonly claim: ItemClaimSetResponse }
+	| {
+			readonly ok: false;
+			readonly reason:
+				| "not_found"
+				| "forbidden"
+				| "invalid_member"
+				| "receipt_not_confirmed"
+				| "settlements_exist";
+	  };
+
 export type ItemClaimSetResult =
 	| { readonly ok: true; readonly claim: ItemClaimSetResponse }
 	| {
@@ -128,6 +189,31 @@ export interface TripService {
 	/** Returns null when the trip is missing or the caller may not access it. */
 	get(input: TripGetInput, caller: Caller): Promise<TripDetail | null>;
 	join(input: TripJoinInput, caller: Caller): Promise<TripJoinResult>;
+	/** Host-only placeholder creation (ADR-0013). */
+	addMember(
+		input: TripAddMemberInput,
+		caller: Caller,
+	): Promise<TripAddMemberResult>;
+	/** Host-only single-use token for one placeholder member. */
+	createMemberInvite(
+		input: TripMemberInviteCreateInput,
+		caller: Caller,
+	): Promise<TripMemberInviteResult>;
+	/** Host-only list of pending placeholder-link requests. */
+	listMemberLinkRequests(
+		input: TripGetInput,
+		caller: Caller,
+	): Promise<TripMemberLinkRequestsResult>;
+	/** Host-only recovery: merge an orphaned guest member into a new member. */
+	linkMember(
+		input: TripLinkMemberInput,
+		caller: Caller,
+	): Promise<TripLinkMemberResult>;
+	/** Host-only approval/denial of a pending placeholder-link request. */
+	resolveMemberLinkRequest(
+		input: TripResolveMemberLinkRequestInput,
+		caller: Caller,
+	): Promise<TripResolveMemberLinkRequestResult>;
 	/** Host-only; returns not_found/forbidden rather than leaking the code. */
 	getJoinCode(input: TripGetInput, caller: Caller): Promise<TripJoinCodeResult>;
 	rotateJoinCode(
@@ -187,6 +273,11 @@ export interface BalanceService {
 export interface ClaimService {
 	/** Self-service toggle for the caller's own active membership. */
 	setOwn(input: ItemClaimSetInput, caller: Caller): Promise<ItemClaimSetResult>;
+	/** Host/enabled creator adds or removes a claim for another member. */
+	assign(
+		input: ItemClaimAssignInput,
+		caller: Caller,
+	): Promise<ItemClaimAssignResult>;
 	/** Host, or an enabled receipt creator, removes one member's claim. */
 	moderate(
 		input: ItemClaimModerateInput,

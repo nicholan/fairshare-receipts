@@ -44,6 +44,74 @@ export const tripMemberSummarySchema = v.strictObject({
 	memberId: idSchema,
 	displayName: displayNameSchema,
 	isHost: v.boolean(),
+	/** Host-created member without a real participant yet (ADR-0013). */
+	isPlaceholder: v.boolean(),
+});
+
+/** Upper bound on host-created membership rows per trip. */
+export const MAX_TRIP_MEMBERS = 50;
+
+/** Host-only placeholder creation. */
+export const tripAddMemberInputSchema = v.strictObject({
+	tripId: idSchema,
+	displayName: displayNameSchema,
+});
+
+/** Host-only per-member invite token creation. */
+export const tripMemberInviteCreateInputSchema = v.strictObject({
+	tripId: idSchema,
+	memberId: idSchema,
+});
+
+/** 32 random bytes encoded as base64url, without padding. */
+export const memberInviteCodeSchema = v.pipe(
+	v.string(),
+	v.regex(
+		/^[A-Za-z0-9_-]{43}$/,
+		"Member invite code must be 43 base64url characters",
+	),
+);
+
+export const tripMemberInviteCreateResponseSchema = v.strictObject({
+	code: memberInviteCodeSchema,
+	expiresAt: isoTimestampSchema,
+});
+
+/** Host-only list of pending requests to link a joiner to a placeholder. */
+export const tripMemberLinkRequestSchema = v.strictObject({
+	requestId: idSchema,
+	placeholderMemberId: idSchema,
+	placeholderDisplayName: displayNameSchema,
+	requesterMemberId: idSchema,
+	requesterDisplayName: displayNameSchema,
+	createdAt: isoTimestampSchema,
+});
+
+export const tripMemberLinkRequestsResponseSchema = v.strictObject({
+	requests: v.array(tripMemberLinkRequestSchema),
+});
+
+export const tripResolveMemberLinkRequestInputSchema = v.strictObject({
+	tripId: idSchema,
+	requestId: idSchema,
+	approve: v.boolean(),
+});
+
+export const tripMemberLinkRequestResolveResponseSchema = v.strictObject({
+	requestId: idSchema,
+	status: v.picklist(["approved", "denied"]),
+});
+
+/** Host-only recovery linking of an orphaned guest membership. */
+export const tripLinkMemberInputSchema = v.strictObject({
+	tripId: idSchema,
+	sourceMemberId: idSchema,
+	targetMemberId: idSchema,
+});
+
+export const tripLinkMemberResponseSchema = v.strictObject({
+	sourceMemberId: idSchema,
+	targetMemberId: idSchema,
 });
 
 /** Host can rename any active member; a member can rename themself. */
@@ -91,17 +159,36 @@ export const tripListResponseSchema = v.strictObject({
 	trips: v.array(tripSummarySchema),
 });
 
-export const tripJoinInputSchema = v.strictObject({
-	// People copy codes with spaces or lowercase; normalize before validating,
-	// but still reject ambiguous alphabet characters.
-	code: v.pipe(
+const optionalJoinCodeSchema = v.optional(
+	v.pipe(
 		v.string(),
 		v.trim(),
 		v.toUpperCase(),
 		v.regex(JOIN_CODE_REGEX, "Join code must be 6 unambiguous characters"),
 	),
-	displayName: displayNameSchema,
-});
+);
+
+/**
+ * Join with exactly one credential: the generic trip join code (optionally
+ * requesting a placeholder link), or a single-use per-member invite token.
+ */
+export const tripJoinInputSchema = v.pipe(
+	v.strictObject({
+		code: optionalJoinCodeSchema,
+		memberInviteCode: v.optional(memberInviteCodeSchema),
+		displayName: displayNameSchema,
+		linkMemberId: v.optional(idSchema),
+	}),
+	v.check(
+		(input) =>
+			(input.code !== undefined) !== (input.memberInviteCode !== undefined),
+		"Provide exactly one join code or member invite code",
+	),
+	v.check(
+		(input) => input.linkMemberId === undefined || input.code !== undefined,
+		"linkMemberId requires the trip join code",
+	),
+);
 
 /** Host-only invite capability. `expiresAt` is null for pre-policy rows. */
 export const tripJoinCodeResponseSchema = v.strictObject({
@@ -127,6 +214,17 @@ export const tripClaimModerationResponseSchema = v.strictObject({
  */
 export const itemClaimSetInputSchema = v.strictObject({
 	itemId: idSchema,
+	claimed: v.boolean(),
+});
+
+/**
+ * Host/enabled-creator assignment for another member, including a placeholder
+ * (ADR-0013). Requires a confirmed receipt and follows the same settlement
+ * freeze as other claim mutations.
+ */
+export const itemClaimAssignInputSchema = v.strictObject({
+	itemId: idSchema,
+	memberId: idSchema,
 	claimed: v.boolean(),
 });
 
@@ -202,6 +300,40 @@ export type TripListResponse = v.InferOutput<typeof tripListResponseSchema>;
 
 export type TripJoinInput = v.InferOutput<typeof tripJoinInputSchema>;
 
+export type TripAddMemberInput = v.InferOutput<typeof tripAddMemberInputSchema>;
+
+export type TripMemberInviteCreateInput = v.InferOutput<
+	typeof tripMemberInviteCreateInputSchema
+>;
+
+export type TripMemberInviteCreateResponse = v.InferOutput<
+	typeof tripMemberInviteCreateResponseSchema
+>;
+
+export type TripMemberLinkRequest = v.InferOutput<
+	typeof tripMemberLinkRequestSchema
+>;
+
+export type TripMemberLinkRequestsResponse = v.InferOutput<
+	typeof tripMemberLinkRequestsResponseSchema
+>;
+
+export type TripResolveMemberLinkRequestInput = v.InferOutput<
+	typeof tripResolveMemberLinkRequestInputSchema
+>;
+
+export type TripMemberLinkRequestResolveResponse = v.InferOutput<
+	typeof tripMemberLinkRequestResolveResponseSchema
+>;
+
+export type TripLinkMemberInput = v.InferOutput<
+	typeof tripLinkMemberInputSchema
+>;
+
+export type TripLinkMemberResponse = v.InferOutput<
+	typeof tripLinkMemberResponseSchema
+>;
+
 export type TripJoinCodeResponse = v.InferOutput<
 	typeof tripJoinCodeResponseSchema
 >;
@@ -219,6 +351,10 @@ export type TripClaimModerationResponse = v.InferOutput<
 >;
 
 export type ItemClaimSetInput = v.InferOutput<typeof itemClaimSetInputSchema>;
+
+export type ItemClaimAssignInput = v.InferOutput<
+	typeof itemClaimAssignInputSchema
+>;
 
 export type ItemClaimSetResponse = v.InferOutput<
 	typeof itemClaimSetResponseSchema

@@ -22,6 +22,8 @@ import { isCompleteJoinCode, normalizeJoinCodeDraft } from "@/trips/join-code";
 import { describeJoinError } from "@/trpc/errors";
 import { useTRPC } from "@/trpc/provider";
 
+const MEMBER_INVITE_CODE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
 export default function JoinTripScreen() {
 	const { status } = useAuth();
 	const trpc = useTRPC();
@@ -29,6 +31,7 @@ export default function JoinTripScreen() {
 	const router = useRouter();
 	const theme = useTheme();
 	const [code, setCode] = useState("");
+	const [memberInviteCode, setMemberInviteCode] = useState("");
 	const [displayName, setDisplayName] = useState("");
 
 	const joinTrip = useMutation({
@@ -49,8 +52,16 @@ export default function JoinTripScreen() {
 	});
 
 	const trimmedName = displayName.trim();
+	const hasJoinCode = isCompleteJoinCode(code);
+	const hasMemberInvite = MEMBER_INVITE_CODE_PATTERN.test(
+		memberInviteCode.trim(),
+	);
+	const codeConflict = hasJoinCode && memberInviteCode.trim().length > 0;
 	const canSubmit =
-		isCompleteJoinCode(code) && trimmedName.length > 0 && !joinTrip.isPending;
+		trimmedName.length > 0 &&
+		hasJoinCode !== hasMemberInvite &&
+		!codeConflict &&
+		!joinTrip.isPending;
 	const actionError =
 		joinTrip.error === null ? null : describeJoinError(joinTrip.error);
 
@@ -58,7 +69,14 @@ export default function JoinTripScreen() {
 		if (!canSubmit) {
 			return;
 		}
-		joinTrip.mutate({ code, displayName: trimmedName });
+		if (hasJoinCode) {
+			joinTrip.mutate({ code, displayName: trimmedName });
+			return;
+		}
+		joinTrip.mutate({
+			memberInviteCode: memberInviteCode.trim(),
+			displayName: trimmedName,
+		});
 	}
 
 	return (
@@ -86,7 +104,8 @@ export default function JoinTripScreen() {
 							</Pressable>
 							<ThemedText type="subtitle">Join a trip</ThemedText>
 							<ThemedText type="small" themeColor="textSecondary">
-								Ask the host for the six-character join code.
+								Use the six-character join code, or a member invite code if the
+								host invited you as a specific person.
 							</ThemedText>
 						</View>
 
@@ -139,6 +158,33 @@ export default function JoinTripScreen() {
 									/>
 									<ThemedText type="small" themeColor="textSecondary">
 										The code is six characters and excludes 0, O, 1, and I.
+									</ThemedText>
+								</View>
+
+								<View style={styles.field}>
+									<ThemedText type="smallBold">Member invite code</ThemedText>
+									<TextInput
+										accessibilityLabel="Member invite code"
+										autoCapitalize="none"
+										autoCorrect={false}
+										maxLength={43}
+										onChangeText={setMemberInviteCode}
+										placeholder="Optional, from the host"
+										placeholderTextColor={theme.textSecondary}
+										returnKeyType="next"
+										style={[
+											styles.input,
+											{
+												backgroundColor: theme.background,
+												color: theme.text,
+												borderColor: theme.backgroundSelected,
+											},
+										]}
+										value={memberInviteCode}
+									/>
+									<ThemedText type="small" themeColor="textSecondary">
+										A single-use code that links you to a member the host
+										created. Use one code at a time.
 									</ThemedText>
 								</View>
 

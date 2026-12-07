@@ -1,4 +1,5 @@
 import {
+	tripAddMemberInputSchema,
 	tripClaimModerationResponseSchema,
 	tripClaimModerationUpdateInputSchema,
 	tripCreateInputSchema,
@@ -6,9 +7,17 @@ import {
 	tripGetInputSchema,
 	tripJoinCodeResponseSchema,
 	tripJoinInputSchema,
+	tripLinkMemberInputSchema,
+	tripLinkMemberResponseSchema,
 	tripListResponseSchema,
+	tripMemberInviteCreateInputSchema,
+	tripMemberInviteCreateResponseSchema,
+	tripMemberLinkRequestResolveResponseSchema,
+	tripMemberLinkRequestsResponseSchema,
 	tripMemberRenameInputSchema,
 	tripMemberRenameResponseSchema,
+	tripMemberSummarySchema,
+	tripResolveMemberLinkRequestInputSchema,
 } from "@fairshare/shared";
 import { TRPCError } from "@trpc/server";
 
@@ -61,6 +70,134 @@ export const tripRouter = router({
 				code: "NOT_FOUND",
 				message: "That join code is not valid or has expired",
 			});
+		}),
+
+	addMember: protectedProcedure
+		.input(tripAddMemberInputSchema)
+		.output(tripMemberSummarySchema)
+		.mutation(async ({ ctx, input }) => {
+			const result = await ctx.services.trips.addMember(input, ctx.caller);
+			if (result.ok) {
+				return result.member;
+			}
+			if (result.reason === "forbidden") {
+				throw new TRPCError({
+					code: "FORBIDDEN",
+					message: "Only the trip host can add members",
+				});
+			}
+			if (result.reason === "limit_reached") {
+				throw new TRPCError({
+					code: "CONFLICT",
+					message: "This trip has reached its member limit",
+				});
+			}
+			throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
+		}),
+
+	createMemberInvite: protectedProcedure
+		.input(tripMemberInviteCreateInputSchema)
+		.output(tripMemberInviteCreateResponseSchema)
+		.mutation(async ({ ctx, input }) => {
+			const result = await ctx.services.trips.createMemberInvite(
+				input,
+				ctx.caller,
+			);
+			if (result.ok) {
+				return result.invite;
+			}
+			if (result.reason === "forbidden") {
+				throw new TRPCError({
+					code: "FORBIDDEN",
+					message: "Only the trip host can create member invites",
+				});
+			}
+			if (result.reason === "invalid_member") {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message: "Only an unclaimed placeholder member can receive an invite",
+				});
+			}
+			throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
+		}),
+
+	listMemberLinkRequests: protectedProcedure
+		.input(tripGetInputSchema)
+		.output(tripMemberLinkRequestsResponseSchema)
+		.query(async ({ ctx, input }) => {
+			const result = await ctx.services.trips.listMemberLinkRequests(
+				input,
+				ctx.caller,
+			);
+			if (result.ok) {
+				return result.list;
+			}
+			if (result.reason === "forbidden") {
+				throw new TRPCError({
+					code: "FORBIDDEN",
+					message: "Only the trip host can view link requests",
+				});
+			}
+			throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
+		}),
+
+	resolveMemberLinkRequest: protectedProcedure
+		.input(tripResolveMemberLinkRequestInputSchema)
+		.output(tripMemberLinkRequestResolveResponseSchema)
+		.mutation(async ({ ctx, input }) => {
+			const result = await ctx.services.trips.resolveMemberLinkRequest(
+				input,
+				ctx.caller,
+			);
+			if (result.ok) {
+				return result.resolution;
+			}
+			if (result.reason === "forbidden") {
+				throw new TRPCError({
+					code: "FORBIDDEN",
+					message: "Only the trip host can resolve link requests",
+				});
+			}
+			if (result.reason === "conflict") {
+				throw new TRPCError({
+					code: "CONFLICT",
+					message: "This link request is no longer pending",
+				});
+			}
+			throw new TRPCError({
+				code: "NOT_FOUND",
+				message: "Link request not found",
+			});
+		}),
+
+	linkMember: protectedProcedure
+		.input(tripLinkMemberInputSchema)
+		.output(tripLinkMemberResponseSchema)
+		.mutation(async ({ ctx, input }) => {
+			const result = await ctx.services.trips.linkMember(input, ctx.caller);
+			if (result.ok) {
+				return result.link;
+			}
+			if (result.reason === "forbidden") {
+				throw new TRPCError({
+					code: "FORBIDDEN",
+					message: "Only the trip host can link members",
+				});
+			}
+			if (result.reason === "invalid_member") {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message:
+						"Only an orphaned guest member can be linked to an active member",
+				});
+			}
+			if (result.reason === "conflict") {
+				throw new TRPCError({
+					code: "CONFLICT",
+					message: "The member is already linked",
+				});
+			}
+			throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
 		}),
 
 	getJoinCode: protectedProcedure

@@ -33,6 +33,12 @@ export default function TripDetailScreen() {
 	const theme = useTheme();
 	const [renamingMemberId, setRenamingMemberId] = useState<string | null>(null);
 	const [renameValue, setRenameValue] = useState("");
+	const [newMemberName, setNewMemberName] = useState("");
+	const [memberInvite, setMemberInvite] = useState<{
+		readonly memberName: string;
+		readonly code: string;
+		readonly expiresAt: string;
+	} | null>(null);
 
 	const sessionReady = status === "guest" || status === "account";
 	const tripQuery = useQuery({
@@ -52,6 +58,55 @@ export default function TripDetailScreen() {
 	const receiptsQuery = useQuery({
 		...trpc.receipt.list.queryOptions({ tripId: tripId ?? "" }),
 		enabled: sessionReady && tripId !== null,
+	});
+	const linkRequestsQuery = useQuery({
+		...trpc.trip.listMemberLinkRequests.queryOptions({
+			tripId: tripId ?? "",
+		}),
+		enabled: sessionReady && tripId !== null && isHost,
+	});
+	const addMember = useMutation({
+		...trpc.trip.addMember.mutationOptions(),
+		onSuccess: () => {
+			setNewMemberName("");
+			if (tripId !== null) {
+				void queryClient.invalidateQueries({
+					queryKey: trpc.trip.get.queryKey({ tripId }),
+				});
+				void queryClient.invalidateQueries({
+					queryKey: trpc.balance.getTrip.queryKey({ tripId }),
+				});
+			}
+		},
+	});
+	const createMemberInvite = useMutation({
+		...trpc.trip.createMemberInvite.mutationOptions(),
+		onSuccess: (invite, variables) => {
+			const member = trip?.members.find(
+				(entry) => entry.memberId === variables.memberId,
+			);
+			setMemberInvite({
+				memberName: member?.displayName ?? "member",
+				code: invite.code,
+				expiresAt: invite.expiresAt,
+			});
+		},
+	});
+	const resolveMemberLinkRequest = useMutation({
+		...trpc.trip.resolveMemberLinkRequest.mutationOptions(),
+		onSuccess: () => {
+			if (tripId !== null) {
+				void queryClient.invalidateQueries({
+					queryKey: trpc.trip.get.queryKey({ tripId }),
+				});
+				void queryClient.invalidateQueries({
+					queryKey: trpc.trip.listMemberLinkRequests.queryKey({ tripId }),
+				});
+				void queryClient.invalidateQueries({
+					queryKey: trpc.balance.getTrip.queryKey({ tripId }),
+				});
+			}
+		},
 	});
 	const renameMember = useMutation({
 		...trpc.trip.renameMember.mutationOptions(),
@@ -99,6 +154,31 @@ export default function TripDetailScreen() {
 		renameMember.error === null
 			? null
 			: describeDomainError(renameMember.error);
+	const addMemberError =
+		addMember.error === null ? null : describeDomainError(addMember.error);
+	const memberInviteError =
+		createMemberInvite.error === null
+			? null
+			: describeDomainError(createMemberInvite.error);
+	const linkRequestError =
+		resolveMemberLinkRequest.error === null
+			? null
+			: describeDomainError(resolveMemberLinkRequest.error);
+	const linkRequestsError =
+		linkRequestsQuery.error === null
+			? null
+			: describeDomainError(linkRequestsQuery.error);
+	const placeholders =
+		trip?.members.filter((member) => member.isPlaceholder) ?? [];
+	const pendingLinks = linkRequestsQuery.data?.requests ?? [];
+
+	function submitAddMember(): void {
+		const displayName = newMemberName.trim();
+		if (tripId === null || displayName.length === 0) {
+			return;
+		}
+		addMember.mutate({ tripId, displayName });
+	}
 
 	function startRename(memberId: string, displayName: string): void {
 		setRenamingMemberId(memberId);
@@ -308,6 +388,14 @@ export default function TripDetailScreen() {
 																	? " (you)"
 																	: ""}
 															</ThemedText>
+															{member.isPlaceholder ? (
+																<ThemedText
+																	type="small"
+																	themeColor="textSecondary"
+																>
+																	Unclaimed
+																</ThemedText>
+															) : null}
 															{member.isHost ? (
 																<ThemedText
 																	type="smallBold"
@@ -347,6 +435,149 @@ export default function TripDetailScreen() {
 							)}
 						</ThemedView>
 					)}
+
+					{isHost && trip !== undefined ? (
+						<ThemedView type="backgroundElement" style={styles.card}>
+							<ThemedText type="smallBold">Add members</ThemedText>
+							<ThemedText type="small" themeColor="textSecondary">
+								Add people before they join. You can assign their items after
+								the receipt is confirmed.
+							</ThemedText>
+							<View style={styles.addMemberRow}>
+								<TextInput
+									accessibilityLabel="New member name"
+									autoCapitalize="words"
+									maxLength={40}
+									onChangeText={setNewMemberName}
+									placeholder="Name"
+									placeholderTextColor={theme.textSecondary}
+									style={[
+										styles.renameInput,
+										{
+											backgroundColor: theme.background,
+											color: theme.text,
+											borderColor: theme.backgroundSelected,
+										},
+									]}
+									value={newMemberName}
+								/>
+								<AuthButton
+									label="Add"
+									onPress={submitAddMember}
+									busy={addMember.isPending}
+									disabled={newMemberName.trim().length === 0}
+								/>
+							</View>
+							{addMemberError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{addMemberError}
+								</ThemedText>
+							)}
+
+							{placeholders.length === 0 ? null : (
+								<>
+									<ThemedText type="smallBold">Unclaimed members</ThemedText>
+									{placeholders.map((member) => (
+										<View key={member.memberId} style={styles.placeholderRow}>
+											<ThemedText type="small">{member.displayName}</ThemedText>
+											<Pressable
+												accessibilityRole="button"
+												disabled={createMemberInvite.isPending}
+												onPress={() =>
+													createMemberInvite.mutate({
+														tripId: trip.id,
+														memberId: member.memberId,
+													})
+												}
+												style={({ pressed }) => pressed && styles.pressed}
+											>
+												<ThemedText type="linkPrimary">Get invite</ThemedText>
+											</Pressable>
+										</View>
+									))}
+								</>
+							)}
+
+							{memberInvite === null ? null : (
+								<View style={styles.inviteCard}>
+									<ThemedText type="smallBold">
+										Invite for {memberInvite.memberName}
+									</ThemedText>
+									<ThemedText selectable type="code" style={styles.inviteCode}>
+										{memberInvite.code}
+									</ThemedText>
+									<ThemedText type="small" themeColor="textSecondary">
+										Single use, expires {memberInvite.expiresAt.slice(0, 10)}.
+										Send it privately.
+									</ThemedText>
+									<AuthButton
+										label="Done"
+										onPress={() => setMemberInvite(null)}
+										variant="secondary"
+									/>
+								</View>
+							)}
+							{memberInviteError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{memberInviteError}
+								</ThemedText>
+							)}
+
+							{linkRequestsError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{linkRequestsError}
+								</ThemedText>
+							)}
+							{pendingLinks.length === 0 ? null : (
+								<>
+									<ThemedText type="smallBold">Link requests</ThemedText>
+									{pendingLinks.map((request) => (
+										<View key={request.requestId} style={styles.linkRequestRow}>
+											<ThemedText type="small" style={styles.linkRequestText}>
+												{request.requesterDisplayName} wants to link to{" "}
+												{request.placeholderDisplayName}
+											</ThemedText>
+											<View style={styles.linkActions}>
+												<Pressable
+													accessibilityRole="button"
+													onPress={() =>
+														resolveMemberLinkRequest.mutate({
+															tripId: trip.id,
+															requestId: request.requestId,
+															approve: true,
+														})
+													}
+													style={({ pressed }) => pressed && styles.pressed}
+												>
+													<ThemedText type="linkPrimary">Approve</ThemedText>
+												</Pressable>
+												<Pressable
+													accessibilityRole="button"
+													onPress={() =>
+														resolveMemberLinkRequest.mutate({
+															tripId: trip.id,
+															requestId: request.requestId,
+															approve: false,
+														})
+													}
+													style={({ pressed }) => pressed && styles.pressed}
+												>
+													<ThemedText type="link" themeColor="textSecondary">
+														Deny
+													</ThemedText>
+												</Pressable>
+											</View>
+										</View>
+									))}
+								</>
+							)}
+							{linkRequestError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{linkRequestError}
+								</ThemedText>
+							)}
+						</ThemedView>
+					) : null}
 
 					{trip === undefined ? null : (
 						<ThemedView type="backgroundElement" style={styles.card}>
@@ -548,6 +779,31 @@ const styles = StyleSheet.create({
 		flexDirection: "row",
 		alignItems: "center",
 		gap: Spacing.two,
+	},
+	addMemberRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: Spacing.two,
+	},
+	placeholderRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		gap: Spacing.three,
+		paddingVertical: Spacing.one,
+	},
+	inviteCard: {
+		gap: Spacing.two,
+		padding: Spacing.three,
+		borderRadius: Spacing.three,
+		backgroundColor: "rgba(127,127,127,0.08)",
+	},
+	inviteCode: { fontSize: 13, flexWrap: "wrap" },
+	linkRequestRow: { gap: Spacing.one },
+	linkRequestText: { flexShrink: 1 },
+	linkActions: {
+		flexDirection: "row",
+		gap: Spacing.three,
 	},
 	renameInput: {
 		flex: 1,

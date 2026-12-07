@@ -37,6 +37,7 @@ const summary: TripSummary = {
 		memberId: "member_1",
 		displayName: "Ana",
 		isHost: true,
+		isPlaceholder: false,
 	},
 };
 
@@ -52,6 +53,7 @@ const detail: TripDetail = {
 			memberId: "member_1",
 			displayName: "Ana",
 			isHost: true,
+			isPlaceholder: false,
 		},
 	],
 };
@@ -194,6 +196,28 @@ function makeServices(
 			ok: true,
 			member: { memberId, displayName },
 		}),
+		addMember: async ({ displayName }) => ({
+			ok: true,
+			member: {
+				memberId: "member_2",
+				displayName,
+				isHost: false,
+				isPlaceholder: true,
+			},
+		}),
+		createMemberInvite: async () => ({
+			ok: true,
+			invite: { code: "a".repeat(43), expiresAt: "2027-01-06T10:00:00.000Z" },
+		}),
+		listMemberLinkRequests: async () => ({ ok: true, list: { requests: [] } }),
+		linkMember: async ({ sourceMemberId, targetMemberId }) => ({
+			ok: true,
+			link: { sourceMemberId, targetMemberId },
+		}),
+		resolveMemberLinkRequest: async ({ requestId }) => ({
+			ok: true,
+			resolution: { requestId, status: "approved" },
+		}),
 		...overrides,
 	};
 	const receipts: ReceiptService = {
@@ -207,6 +231,7 @@ function makeServices(
 	};
 	const claims: ClaimService = {
 		setOwn: async () => ({ ok: true, claim: ownClaim }),
+		assign: async () => ({ ok: true, claim: ownClaim }),
 		moderate: async () => ({ ok: true, moderation }),
 		...extra.claims,
 	};
@@ -937,5 +962,190 @@ describe("trip member rename procedure", () => {
 				displayName: "Guest",
 			}),
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+});
+
+describe("member management procedures", () => {
+	test("adds a placeholder and maps the limit", async () => {
+		const added = await makeCaller().trip.addMember({
+			tripId: "trip_1",
+			displayName: "  Alice  ",
+		});
+		expect(added).toEqual({
+			memberId: "member_2",
+			displayName: "Alice",
+			isHost: false,
+			isPlaceholder: true,
+		});
+
+		const limited = makeServices({
+			addMember: async () => ({ ok: false, reason: "limit_reached" }),
+		});
+		await expect(
+			makeCaller(caller, limited).trip.addMember({
+				tripId: "trip_1",
+				displayName: "Alice",
+			}),
+		).rejects.toMatchObject({ code: "CONFLICT" });
+
+		const forbidden = makeServices({
+			addMember: async () => ({ ok: false, reason: "forbidden" }),
+		});
+		await expect(
+			makeCaller(caller, forbidden).trip.addMember({
+				tripId: "trip_1",
+				displayName: "Alice",
+			}),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+	});
+
+	test("creates an invite and maps invalid members", async () => {
+		await expect(
+			makeCaller().trip.createMemberInvite({
+				tripId: "trip_1",
+				memberId: "member_2",
+			}),
+		).resolves.toMatchObject({ code: "a".repeat(43) });
+
+		const invalid = makeServices({
+			createMemberInvite: async () => ({
+				ok: false,
+				reason: "invalid_member",
+			}),
+		});
+		await expect(
+			makeCaller(caller, invalid).trip.createMemberInvite({
+				tripId: "trip_1",
+				memberId: "member_1",
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	});
+
+	test("lists and resolves link requests", async () => {
+		await expect(
+			makeCaller().trip.listMemberLinkRequests({ tripId: "trip_1" }),
+		).resolves.toEqual({ requests: [] });
+
+		const resolved = makeServices({
+			resolveMemberLinkRequest: async ({ requestId }) => ({
+				ok: true,
+				resolution: { requestId, status: "denied" },
+			}),
+		});
+		await expect(
+			makeCaller(caller, resolved).trip.resolveMemberLinkRequest({
+				tripId: "trip_1",
+				requestId: "link_1",
+				approve: false,
+			}),
+		).resolves.toEqual({ requestId: "link_1", status: "denied" });
+
+		const conflict = makeServices({
+			resolveMemberLinkRequest: async () => ({
+				ok: false,
+				reason: "conflict",
+			}),
+		});
+		await expect(
+			makeCaller(caller, conflict).trip.resolveMemberLinkRequest({
+				tripId: "trip_1",
+				requestId: "link_1",
+				approve: true,
+			}),
+		).rejects.toMatchObject({ code: "CONFLICT" });
+	});
+
+	test("links a member and maps invalid sources", async () => {
+		await expect(
+			makeCaller().trip.linkMember({
+				tripId: "trip_1",
+				sourceMemberId: "member_2",
+				targetMemberId: "member_3",
+			}),
+		).resolves.toEqual({
+			sourceMemberId: "member_2",
+			targetMemberId: "member_3",
+		});
+
+		const invalid = makeServices({
+			linkMember: async () => ({ ok: false, reason: "invalid_member" }),
+		});
+		await expect(
+			makeCaller(caller, invalid).trip.linkMember({
+				tripId: "trip_1",
+				sourceMemberId: "member_1",
+				targetMemberId: "member_3",
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	});
+
+	test("passes invite and link-request join credentials through validation", async () => {
+		const received: unknown[] = [];
+		const services = makeServices({
+			join: async (input) => {
+				received.push(input);
+				return { ok: true, trip: detail };
+			},
+		});
+
+		await expect(
+			makeCaller(caller, services).trip.join({
+				memberInviteCode: "a".repeat(43),
+				displayName: "Alice",
+			}),
+		).resolves.toEqual(detail);
+		await expect(
+			makeCaller(caller, services).trip.join({
+				code: " abcd23 ",
+				displayName: "Bob",
+				linkMemberId: "member_2",
+			}),
+		).resolves.toEqual(detail);
+		expect(received).toEqual([
+			{ memberInviteCode: "a".repeat(43), displayName: "Alice" },
+			{
+				code: "ABCD23",
+				displayName: "Bob",
+				linkMemberId: "member_2",
+			},
+		]);
+	});
+
+	test("assigns a claim and maps authorization failures", async () => {
+		await expect(
+			makeCaller().claim.assign({
+				itemId: "item_1",
+				memberId: "member_1",
+				claimed: true,
+			}),
+		).resolves.toEqual(ownClaim);
+
+		const forbidden = makeServices(
+			{},
+			{ claims: { assign: async () => ({ ok: false, reason: "forbidden" }) } },
+		);
+		await expect(
+			makeCaller(caller, forbidden).claim.assign({
+				itemId: "item_1",
+				memberId: "member_1",
+				claimed: true,
+			}),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+		const unconfirmed = makeServices(
+			{},
+			{
+				claims: {
+					assign: async () => ({ ok: false, reason: "receipt_not_confirmed" }),
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, unconfirmed).claim.assign({
+				itemId: "item_1",
+				memberId: "member_1",
+				claimed: true,
+			}),
+		).rejects.toMatchObject({ code: "CONFLICT" });
 	});
 });

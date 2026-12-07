@@ -3,18 +3,29 @@ import {
 	addTripMember,
 	checkItemClaimIntegrity,
 	confirmReceiptIfConsistent,
+	countTripMembers,
+	createMemberInvite,
+	createMemberLinkRequest,
+	createPlaceholderMember,
 	createReceiptWithItems,
 	createTripWithHost,
 	type Database,
+	findMemberInviteByHash,
+	findPendingMemberLinkRequest,
 	findTripAccess,
 	findTripByJoinCode,
 	findTripMemberByPrincipal,
 	getItemClaim,
+	getMemberLinkRequest,
+	getPrincipal,
 	getReceipt,
 	getReceiptItem,
+	getTripMember,
 	hasTripSettlements,
 	isUniqueConstraintError,
+	linkPlaceholderToPrincipal,
 	listActiveTripMemberIds,
+	listPendingMemberLinkRequests,
 	listReceiptItemClaims,
 	listReceiptItems,
 	listReceiptPaymentShares,
@@ -22,11 +33,14 @@ import {
 	listTripMemberPrincipals,
 	listTripMembers,
 	listTripsForPrincipal,
+	markMemberInviteUsed,
+	mergeTripMembers,
 	type Receipt,
 	reactivateTripMember,
 	removeItemClaim,
 	renameTripMember,
 	replaceReceiptPaymentShares,
+	resolveMemberLinkRequest,
 	type Trip,
 	type TripMember,
 	updateReceiptDraft,
@@ -36,8 +50,10 @@ import {
 import {
 	type AuthPrincipal,
 	createJoinCode,
+	type ItemClaimAssignInput,
 	type ItemClaimModerateInput,
 	type ItemClaimSetInput,
+	MAX_TRIP_MEMBERS,
 	MAX_TRIP_RECEIPTS,
 	paymentSharesSumToTotal,
 	type ReceiptCreateInput,
@@ -50,15 +66,19 @@ import {
 	type ReceiptUpdateInput,
 	reconcileReceiptAmounts,
 	sumCents,
+	type TripAddMemberInput,
 	type TripClaimModerationUpdateInput,
 	type TripCreateInput,
 	type TripDetail,
 	type TripGetInput,
 	type TripJoinCodeResponse,
 	type TripJoinInput,
+	type TripLinkMemberInput,
 	type TripListResponse,
+	type TripMemberInviteCreateInput,
 	type TripMemberRenameInput,
 	type TripMemberSummary,
+	type TripResolveMemberLinkRequestInput,
 	toCents,
 } from "@fairshare/shared";
 import type {
@@ -66,6 +86,7 @@ import type {
 	BalanceService,
 	ClaimService,
 	ReceiptService,
+	TripJoinResult,
 	TripService,
 } from "@fairshare/trpc";
 import {
@@ -78,6 +99,34 @@ import { loadTripBalance } from "./balance";
 
 /** ADR-0007 / ADR-0011: join codes expire after 30 days. */
 export const JOIN_CODE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** ADR-0013: per-member invite tokens are single-use and expire in 30 days. */
+const MEMBER_INVITE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** 32 random bytes as unpadded base64url; the schema expects 43 characters. */
+function createMemberInviteToken(): string {
+	const bytes = new Uint8Array(32);
+	crypto.getRandomValues(bytes);
+	let binary = "";
+	for (const byte of bytes) {
+		binary += String.fromCharCode(byte);
+	}
+	return btoa(binary)
+		.replace(/\+/gu, "-")
+		.replace(/\//gu, "_")
+		.replace(/=+$/u, "");
+}
+
+/** Only the SHA-256 hash is stored; the raw token is returned to the host once. */
+async function hashMemberInviteToken(token: string): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(token),
+	);
+	return [...new Uint8Array(digest)]
+		.map((byte) => byte.toString(16).padStart(2, "0"))
+		.join("");
+}
 
 const MAX_JOIN_CODE_ATTEMPTS = 5;
 
@@ -127,6 +176,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			memberId: member.id,
 			displayName: member.displayName,
 			isHost: member.isHost,
+			isPlaceholder: member.placeholder,
 		};
 	}
 
@@ -336,6 +386,90 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		return toReceiptDetail(receipt, access);
 	}
 
+	async function joinWithMemberInvite(
+		input: TripJoinInput & { readonly memberInviteCode: string },
+		caller: AuthPrincipal,
+		attemptNow: Date,
+	): Promise<TripJoinResult> {
+		const invite = await findMemberInviteByHash(
+			db,
+			await hashMemberInviteToken(input.memberInviteCode),
+		);
+		if (
+			invite === null ||
+			invite.usedAt !== null ||
+			invite.revokedAt !== null ||
+			invite.expiresAt.getTime() <= attemptNow.getTime()
+		) {
+			return { ok: false as const, reason: "invalid_code" as const };
+		}
+
+		const member = await getTripMember(db, {
+			tripId: invite.tripId,
+			memberId: invite.memberId,
+		});
+		if (
+			member === null ||
+			!member.placeholder ||
+			member.principalId === null ||
+			member.removedAt !== null ||
+			member.mergedIntoMemberId !== null
+		) {
+			return { ok: false as const, reason: "invalid_code" as const };
+		}
+
+		const existing = await findTripMemberByPrincipal(db, {
+			tripId: invite.tripId,
+			principalId: caller.id,
+		});
+
+		if (existing === null) {
+			const linked = await linkPlaceholderToPrincipal(db, {
+				eventId: createId(),
+				tripId: invite.tripId,
+				placeholderMemberId: member.id,
+				principalId: caller.id,
+				placeholderPrincipalId: member.principalId,
+				actorMemberId: member.id,
+				now: attemptNow,
+			});
+			if (!linked) {
+				return { ok: false as const, reason: "invalid_code" as const };
+			}
+		} else if (existing.id !== member.id) {
+			if (existing.removedAt !== null) {
+				await reactivateTripMember(db, {
+					memberId: existing.id,
+					displayName: input.displayName,
+				});
+			}
+			await mergeTripMembers(db, {
+				eventId: createId(),
+				tripId: invite.tripId,
+				sourceMemberId: member.id,
+				targetMemberId: existing.id,
+				actorMemberId: existing.id,
+				kind: "invite",
+				now: attemptNow,
+			});
+		}
+
+		if (
+			!(await markMemberInviteUsed(db, {
+				inviteId: invite.id,
+				now: attemptNow,
+			}))
+		) {
+			return { ok: false as const, reason: "invalid_code" as const };
+		}
+
+		const detail = await loadTripDetail(invite.tripId, caller);
+		if (detail === null) {
+			return { ok: false as const, reason: "invalid_code" as const };
+		}
+		return { ok: true as const, trip: detail };
+	}
+
 	const trips: TripService = {
 		async create(input: TripCreateInput, caller: AuthPrincipal) {
 			const createdAt = now();
@@ -353,6 +487,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				joinedAt: createdAt,
 				removedAt: null,
 				mergedIntoMemberId: null,
+				placeholder: false,
 			};
 
 			for (let attempt = 0; attempt < MAX_JOIN_CODE_ATTEMPTS; attempt += 1) {
@@ -443,9 +578,21 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				};
 			}
 
+			if (input.memberInviteCode !== undefined) {
+				return joinWithMemberInvite(
+					{ ...input, memberInviteCode: input.memberInviteCode },
+					caller,
+					attemptNow,
+				);
+			}
+			const joinCode = input.code;
+			if (joinCode === undefined) {
+				return { ok: false as const, reason: "invalid_code" as const };
+			}
+
 			const codeDecision = await checkRateLimit(db, {
 				scope: "trip.join.code",
-				identifier: input.code,
+				identifier: joinCode,
 				config: attempt.codeRateLimit ?? DEFAULT_JOIN_CODE_RATE_LIMIT,
 				now: attemptNow,
 				pepper: attempt.pepper,
@@ -455,7 +602,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				return { ok: false as const, reason: "invalid_code" as const };
 			}
 
-			const trip = await findTripByJoinCode(db, input.code);
+			const trip = await findTripByJoinCode(db, joinCode);
 			if (trip === null) {
 				return { ok: false as const, reason: "invalid_code" as const };
 			}
@@ -512,6 +659,41 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				});
 			}
 
+			if (input.linkMemberId !== undefined) {
+				const requester = await findTripMemberByPrincipal(db, {
+					tripId: trip.id,
+					principalId: caller.id,
+				});
+				const placeholder = await getTripMember(db, {
+					tripId: trip.id,
+					memberId: input.linkMemberId,
+				});
+				if (
+					requester === null ||
+					placeholder === null ||
+					!placeholder.placeholder ||
+					placeholder.removedAt !== null ||
+					placeholder.mergedIntoMemberId !== null ||
+					placeholder.id === requester.id
+				) {
+					return { ok: false as const, reason: "invalid_code" as const };
+				}
+				const pending = await findPendingMemberLinkRequest(db, {
+					tripId: trip.id,
+					placeholderMemberId: placeholder.id,
+					requesterMemberId: requester.id,
+				});
+				if (pending === null) {
+					await createMemberLinkRequest(db, {
+						id: createId(),
+						tripId: trip.id,
+						placeholderMemberId: placeholder.id,
+						requesterMemberId: requester.id,
+						now: now(),
+					});
+				}
+			}
+
 			const detail = await loadTripDetail(trip.id, caller);
 			if (detail === null) {
 				// The trip or membership disappeared between the checks and the
@@ -520,6 +702,252 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				return { ok: false as const, reason: "invalid_code" as const };
 			}
 			return { ok: true as const, trip: detail };
+		},
+
+		async addMember(input: TripAddMemberInput, caller: AuthPrincipal) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (!access.member.isHost) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+			if ((await countTripMembers(db, input.tripId)) >= MAX_TRIP_MEMBERS) {
+				return { ok: false as const, reason: "limit_reached" as const };
+			}
+
+			const member = await createPlaceholderMember(db, {
+				memberId: createId(),
+				principalId: createId(),
+				tripId: input.tripId,
+				displayName: input.displayName,
+				now: now(),
+			});
+			return { ok: true as const, member: toMemberSummary(member) };
+		},
+
+		async createMemberInvite(
+			input: TripMemberInviteCreateInput,
+			caller: AuthPrincipal,
+		) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (!access.member.isHost) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			const member = await getTripMember(db, {
+				tripId: input.tripId,
+				memberId: input.memberId,
+			});
+			if (
+				member === null ||
+				!member.placeholder ||
+				member.removedAt !== null ||
+				member.mergedIntoMemberId !== null
+			) {
+				return { ok: false as const, reason: "invalid_member" as const };
+			}
+
+			const token = createMemberInviteToken();
+			const createdAt = now();
+			const invite = await createMemberInvite(db, {
+				id: createId(),
+				tripId: input.tripId,
+				memberId: member.id,
+				codeHash: await hashMemberInviteToken(token),
+				createdByMemberId: access.member.id,
+				now: createdAt,
+				expiresAt: new Date(createdAt.getTime() + MEMBER_INVITE_TTL_MS),
+			});
+			return {
+				ok: true as const,
+				invite: {
+					code: token,
+					expiresAt: invite.expiresAt.toISOString(),
+				},
+			};
+		},
+
+		async listMemberLinkRequests(input: TripGetInput, caller: AuthPrincipal) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (!access.member.isHost) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			const members = await listTripMembers(db, access.trip.id);
+			const memberById = new Map(members.map((member) => [member.id, member]));
+			const requests = await listPendingMemberLinkRequests(db, access.trip.id);
+			return {
+				ok: true as const,
+				list: {
+					requests: requests.map((request) => {
+						const placeholder = memberById.get(request.placeholderMemberId);
+						const requester = memberById.get(request.requesterMemberId);
+						if (placeholder === undefined || requester === undefined) {
+							throw new Error(
+								`Member link request ${request.id} references a missing member`,
+							);
+						}
+						return {
+							requestId: request.id,
+							placeholderMemberId: placeholder.id,
+							placeholderDisplayName: placeholder.displayName,
+							requesterMemberId: requester.id,
+							requesterDisplayName: requester.displayName,
+							createdAt: request.createdAt.toISOString(),
+						};
+					}),
+				},
+			};
+		},
+
+		async linkMember(input: TripLinkMemberInput, caller: AuthPrincipal) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (!access.member.isHost) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+			if (input.sourceMemberId === input.targetMemberId) {
+				return { ok: false as const, reason: "invalid_member" as const };
+			}
+
+			const source = await getTripMember(db, {
+				tripId: input.tripId,
+				memberId: input.sourceMemberId,
+			});
+			const target = await getTripMember(db, {
+				tripId: input.tripId,
+				memberId: input.targetMemberId,
+			});
+			if (
+				source === null ||
+				target === null ||
+				source.removedAt !== null ||
+				target.removedAt !== null ||
+				target.placeholder ||
+				source.mergedIntoMemberId !== null ||
+				target.mergedIntoMemberId !== null
+			) {
+				return { ok: false as const, reason: "invalid_member" as const };
+			}
+			if (source.principalId === null) {
+				return { ok: false as const, reason: "invalid_member" as const };
+			}
+			const sourcePrincipal = await getPrincipal(db, source.principalId);
+			if (sourcePrincipal === null || sourcePrincipal.kind !== "guest") {
+				return { ok: false as const, reason: "invalid_member" as const };
+			}
+
+			await mergeTripMembers(db, {
+				eventId: createId(),
+				tripId: input.tripId,
+				sourceMemberId: source.id,
+				targetMemberId: target.id,
+				actorMemberId: access.member.id,
+				kind: "recovery",
+				now: now(),
+			});
+			return {
+				ok: true as const,
+				link: { sourceMemberId: source.id, targetMemberId: target.id },
+			};
+		},
+
+		async resolveMemberLinkRequest(
+			input: TripResolveMemberLinkRequestInput,
+			caller: AuthPrincipal,
+		) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (!access.member.isHost) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			const request = await getMemberLinkRequest(db, {
+				tripId: input.tripId,
+				requestId: input.requestId,
+			});
+			if (request === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (request.status !== "pending") {
+				return { ok: false as const, reason: "conflict" as const };
+			}
+
+			const resolvedAt = now();
+			if (!input.approve) {
+				await resolveMemberLinkRequest(db, {
+					requestId: request.id,
+					status: "denied",
+					resolvedByMemberId: access.member.id,
+					now: resolvedAt,
+				});
+				return {
+					ok: true as const,
+					resolution: { requestId: request.id, status: "denied" as const },
+				};
+			}
+
+			const source = await getTripMember(db, {
+				tripId: input.tripId,
+				memberId: request.placeholderMemberId,
+			});
+			const target = await getTripMember(db, {
+				tripId: input.tripId,
+				memberId: request.requesterMemberId,
+			});
+			if (
+				source === null ||
+				target === null ||
+				!source.placeholder ||
+				source.removedAt !== null ||
+				source.mergedIntoMemberId !== null ||
+				target.placeholder ||
+				target.removedAt !== null ||
+				target.mergedIntoMemberId !== null
+			) {
+				return { ok: false as const, reason: "conflict" as const };
+			}
+
+			await mergeTripMembers(db, {
+				eventId: createId(),
+				tripId: input.tripId,
+				sourceMemberId: source.id,
+				targetMemberId: target.id,
+				actorMemberId: access.member.id,
+				kind: "approval",
+				now: resolvedAt,
+				requestId: request.id,
+			});
+			return {
+				ok: true as const,
+				resolution: { requestId: request.id, status: "approved" as const },
+			};
 		},
 
 		async getJoinCode(input: TripGetInput, caller: AuthPrincipal) {
@@ -1013,6 +1441,98 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				claim: {
 					itemId: input.itemId,
 					memberId: access.member.id,
+					claimed: input.claimed,
+				},
+			};
+		},
+
+		async assign(input: ItemClaimAssignInput, caller: AuthPrincipal) {
+			const itemWithReceipt = await getReceiptItem(db, input.itemId);
+			if (itemWithReceipt === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			const { receipt } = itemWithReceipt;
+
+			const access = await findTripAccess(db, {
+				tripId: receipt.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (!(await canModerateClaims(access, receipt))) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+			if (await hasTripSettlements(db, receipt.tripId)) {
+				return { ok: false as const, reason: "settlements_exist" as const };
+			}
+
+			const integrity = await checkItemClaimIntegrity(db, {
+				itemId: input.itemId,
+				memberIds: [input.memberId],
+			});
+			if (!integrity.ok) {
+				switch (integrity.reason) {
+					case "receipt_not_confirmed":
+						return {
+							ok: false as const,
+							reason: "receipt_not_confirmed" as const,
+						};
+					case "item_not_found":
+						return { ok: false as const, reason: "not_found" as const };
+					case "member_not_found":
+					case "member_not_in_trip":
+						return { ok: false as const, reason: "invalid_member" as const };
+				}
+			}
+
+			const existing = await getItemClaim(db, {
+				itemId: input.itemId,
+				memberId: input.memberId,
+			});
+			const currentlyClaimed = existing !== null;
+			if (input.claimed === currentlyClaimed) {
+				return {
+					ok: true as const,
+					claim: {
+						itemId: input.itemId,
+						memberId: input.memberId,
+						claimed: currentlyClaimed,
+					},
+				};
+			}
+
+			const transitionNow = now();
+			if (input.claimed) {
+				try {
+					await addItemClaim(db, {
+						eventId: createId(),
+						itemId: input.itemId,
+						memberId: input.memberId,
+						actorMemberId: access.member.id,
+						now: transitionNow,
+					});
+				} catch (error) {
+					if (!isUniqueConstraintError(error)) {
+						throw error;
+					}
+				}
+			} else {
+				await removeItemClaim(db, {
+					eventId: createId(),
+					itemId: input.itemId,
+					memberId: input.memberId,
+					actorMemberId: access.member.id,
+					now: transitionNow,
+					action: "moderated_removed",
+				});
+			}
+
+			return {
+				ok: true as const,
+				claim: {
+					itemId: input.itemId,
+					memberId: input.memberId,
 					claimed: input.claimed,
 				},
 			};

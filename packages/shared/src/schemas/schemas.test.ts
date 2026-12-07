@@ -8,6 +8,7 @@ import {
 	createJoinCode,
 	currencyCodeSchema,
 	displayNameSchema,
+	itemClaimAssignInputSchema,
 	itemClaimModerateInputSchema,
 	itemClaimModerateResponseSchema,
 	itemClaimSetInputSchema,
@@ -30,6 +31,7 @@ import {
 	reconcileExtraction,
 	reconcileReceiptAmounts,
 	signedCentsSchema,
+	tripAddMemberInputSchema,
 	tripBalanceGetInputSchema,
 	tripBalanceSchema,
 	tripClaimModerationResponseSchema,
@@ -39,9 +41,13 @@ import {
 	tripGetInputSchema,
 	tripJoinCodeResponseSchema,
 	tripJoinInputSchema,
+	tripLinkMemberInputSchema,
 	tripListResponseSchema,
+	tripMemberInviteCreateResponseSchema,
+	tripMemberLinkRequestSchema,
 	tripMemberRenameInputSchema,
 	tripMemberRenameResponseSchema,
+	tripResolveMemberLinkRequestInputSchema,
 	validateReceiptExtraction,
 } from "./index";
 
@@ -799,11 +805,126 @@ describe("trip join contracts", () => {
 	});
 });
 
+describe("member management contracts", () => {
+	const token = "a".repeat(43);
+
+	test("parses the two join credentials and a link request", () => {
+		expect(
+			v.parse(tripJoinInputSchema, {
+				memberInviteCode: token,
+				displayName: "  Bo  ",
+			}),
+		).toEqual({ memberInviteCode: token, displayName: "Bo" });
+		expect(
+			v.parse(tripJoinInputSchema, {
+				code: " abcd23 ",
+				linkMemberId: "member_2",
+				displayName: "Bo",
+			}),
+		).toEqual({
+			code: "ABCD23",
+			linkMemberId: "member_2",
+			displayName: "Bo",
+		});
+	});
+
+	test("requires exactly one credential and links only with a join code", () => {
+		expect(() =>
+			v.parse(tripJoinInputSchema, {
+				code: "ABCD23",
+				memberInviteCode: token,
+				displayName: "Bo",
+			}),
+		).toThrow();
+		expect(() => v.parse(tripJoinInputSchema, { displayName: "Bo" })).toThrow();
+		expect(() =>
+			v.parse(tripJoinInputSchema, {
+				memberInviteCode: token,
+				linkMemberId: "member_2",
+				displayName: "Bo",
+			}),
+		).toThrow();
+		expect(() =>
+			v.parse(tripJoinInputSchema, {
+				code: "ABCD23",
+				displayName: "Bo",
+				extra: true,
+			}),
+		).toThrow();
+	});
+
+	test("validates invite token shape, placeholder input, and link requests", () => {
+		expect(
+			v.parse(tripAddMemberInputSchema, {
+				tripId: "trip_1",
+				displayName: "  Alice  ",
+			}),
+		).toEqual({ tripId: "trip_1", displayName: "Alice" });
+		expect(() =>
+			v.parse(tripMemberInviteCreateResponseSchema, {
+				code: "short",
+				expiresAt: "2027-01-06T10:00:00.000Z",
+			}),
+		).toThrow();
+		expect(
+			v.parse(tripMemberInviteCreateResponseSchema, {
+				code: token,
+				expiresAt: "2027-01-06T10:00:00.000Z",
+			}),
+		).toEqual({ code: token, expiresAt: "2027-01-06T10:00:00.000Z" });
+		expect(
+			v.parse(tripMemberLinkRequestSchema, {
+				requestId: "link_1",
+				placeholderMemberId: "member_2",
+				placeholderDisplayName: "Alice",
+				requesterMemberId: "member_3",
+				requesterDisplayName: "Bob",
+				createdAt: "2026-12-07T10:00:00.000Z",
+			}),
+		).toMatchObject({ requestId: "link_1" });
+		expect(
+			v.parse(tripResolveMemberLinkRequestInputSchema, {
+				tripId: "trip_1",
+				requestId: "link_1",
+				approve: true,
+			}),
+		).toEqual({ tripId: "trip_1", requestId: "link_1", approve: true });
+		expect(
+			v.parse(tripLinkMemberInputSchema, {
+				tripId: "trip_1",
+				sourceMemberId: "member_2",
+				targetMemberId: "member_3",
+			}),
+		).toMatchObject({ sourceMemberId: "member_2" });
+	});
+
+	test("claim assignment requires a target member", () => {
+		expect(
+			v.parse(itemClaimAssignInputSchema, {
+				itemId: "item_1",
+				memberId: "member_2",
+				claimed: true,
+			}),
+		).toEqual({
+			itemId: "item_1",
+			memberId: "member_2",
+			claimed: true,
+		});
+		expect(() =>
+			v.parse(itemClaimAssignInputSchema, {
+				itemId: "item_1",
+				claimed: true,
+			}),
+		).toThrow();
+	});
+});
+
 describe("trip read contracts", () => {
 	const member = {
 		memberId: "member_1",
 		displayName: "Ana",
 		isHost: true,
+		isPlaceholder: false,
 	} as const;
 	const trip = {
 		id: "trip_1",

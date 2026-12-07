@@ -12,6 +12,7 @@ export type {
 	ClaimService,
 	Context,
 	ReceiptService,
+	TripJoinResult,
 	TripService,
 } from "./context";
 export type { AppRouter } from "./router";

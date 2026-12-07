@@ -217,10 +217,21 @@ export const tripMembers = sqliteTable(
 			(): AnySQLiteColumn => tripMembers.id,
 			{ onDelete: "set null" },
 		),
+		/**
+		 * Host-created placeholder: the row has a non-authenticating guest
+		 * principal and awaits a host-approved or invite-token link (ADR-0013).
+		 */
+		placeholder: integer("placeholder", { mode: "boolean" })
+			.notNull()
+			.default(false),
 	},
 	(table) => [
 		index("trip_members_trip_id_idx").on(table.tripId),
 		index("trip_members_principal_id_idx").on(table.principalId),
+		index("trip_members_trip_placeholder_idx").on(
+			table.tripId,
+			table.placeholder,
+		),
 		uniqueIndex("trip_members_trip_principal_unique").on(
 			table.tripId,
 			table.principalId,
@@ -388,6 +399,108 @@ export const itemClaimEvents = sqliteTable(
 );
 
 /**
+ * Single-use, high-entropy invitations for one placeholder member. Only the
+ * SHA-256 hash is stored; the raw token is returned to the host once.
+ */
+export const memberInvites = sqliteTable(
+	"member_invites",
+	{
+		id: text("id").primaryKey(),
+		tripId: text("trip_id")
+			.notNull()
+			.references(() => trips.id, { onDelete: "cascade" }),
+		memberId: text("member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "cascade" }),
+		codeHash: text("code_hash").notNull(),
+		createdByMemberId: text("created_by_member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "restrict" }),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+		usedAt: integer("used_at", { mode: "timestamp_ms" }),
+		revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+	},
+	(table) => [
+		uniqueIndex("member_invites_code_hash_unique").on(table.codeHash),
+		index("member_invites_member_id_idx").on(table.memberId),
+		index("member_invites_trip_id_idx").on(table.tripId),
+	],
+);
+
+/** Host decisions for generic join-code requests to claim a placeholder. */
+export const memberLinkRequests = sqliteTable(
+	"member_link_requests",
+	{
+		id: text("id").primaryKey(),
+		tripId: text("trip_id")
+			.notNull()
+			.references(() => trips.id, { onDelete: "cascade" }),
+		placeholderMemberId: text("placeholder_member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "cascade" }),
+		requesterMemberId: text("requester_member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "cascade" }),
+		status: text("status", {
+			enum: ["pending", "approved", "denied"],
+		})
+			.notNull()
+			.default("pending"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
+		resolvedByMemberId: text("resolved_by_member_id").references(
+			() => tripMembers.id,
+			{ onDelete: "set null" },
+		),
+	},
+	(table) => [
+		index("member_link_requests_trip_status_idx").on(
+			table.tripId,
+			table.status,
+		),
+		check(
+			"member_link_requests_status_valid",
+			sql`${table.status} IN ('pending', 'approved', 'denied')`,
+		),
+		check(
+			"member_link_requests_distinct_members",
+			sql`${table.placeholderMemberId} <> ${table.requesterMemberId}`,
+		),
+	],
+);
+
+/** Append-only record of a placeholder/orphan membership being linked. */
+export const memberLinkEvents = sqliteTable(
+	"member_link_events",
+	{
+		id: text("id").primaryKey(),
+		tripId: text("trip_id")
+			.notNull()
+			.references(() => trips.id, { onDelete: "cascade" }),
+		sourceMemberId: text("source_member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "restrict" }),
+		targetMemberId: text("target_member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "restrict" }),
+		actorMemberId: text("actor_member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "restrict" }),
+		kind: text("kind", { enum: ["invite", "approval", "recovery"] }).notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [
+		index("member_link_events_trip_id_idx").on(table.tripId),
+		index("member_link_events_source_member_id_idx").on(table.sourceMemberId),
+		check(
+			"member_link_events_kind_valid",
+			sql`${table.kind} IN ('invite', 'approval', 'recovery')`,
+		),
+	],
+);
+
+/**
  * The API must verify that both members and `trip_id` refer to the same trip;
  * the foreign keys alone do not encode that composite relationship.
  */
@@ -459,6 +572,15 @@ export type NewItemClaim = typeof itemClaims.$inferInsert;
 
 export type ItemClaimEvent = typeof itemClaimEvents.$inferSelect;
 export type NewItemClaimEvent = typeof itemClaimEvents.$inferInsert;
+
+export type MemberInvite = typeof memberInvites.$inferSelect;
+export type NewMemberInvite = typeof memberInvites.$inferInsert;
+
+export type MemberLinkRequest = typeof memberLinkRequests.$inferSelect;
+export type NewMemberLinkRequest = typeof memberLinkRequests.$inferInsert;
+
+export type MemberLinkEvent = typeof memberLinkEvents.$inferSelect;
+export type NewMemberLinkEvent = typeof memberLinkEvents.$inferInsert;
 
 export type Settlement = typeof settlements.$inferSelect;
 export type NewSettlement = typeof settlements.$inferInsert;
