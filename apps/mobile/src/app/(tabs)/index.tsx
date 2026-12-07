@@ -229,18 +229,6 @@ export default function HomeScreen() {
 							) : null}
 						</>
 					) : null}
-
-					<ThemedView type="backgroundElement" style={styles.card}>
-						<ThemedText type="smallBold">Trips are ready</ThemedText>
-						<ThemedText type="small" themeColor="textSecondary">
-							Create a trip from the Trips tab. Receipts, claims, and balances
-							are the next slice.
-						</ThemedText>
-						<AuthButton
-							label="View trips"
-							onPress={() => router.push("/trips")}
-						/>
-					</ThemedView>
 				</ScrollView>
 			</SafeAreaView>
 		</ThemedView>

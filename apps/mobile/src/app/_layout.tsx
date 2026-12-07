@@ -5,6 +5,7 @@ import { useCallback, useState } from "react";
 import { useColorScheme } from "react-native";
 
 import { AuthProvider } from "@/auth/auth-context";
+import { SignedOutRouteGuard } from "@/auth/route-guard";
 import { AnimatedSplashOverlay } from "@/components/animated-icon";
 import { useNativeFocusManager } from "@/trpc/focus";
 import { TrpcProvider } from "@/trpc/provider";
@@ -29,6 +30,7 @@ export default function RootLayout() {
 		<ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
 			<QueryClientProvider client={queryClient}>
 				<AuthProvider onSessionBoundary={clearSessionCache}>
+					<SignedOutRouteGuard />
 					<NativeFocusManager />
 					<AnimatedSplashOverlay />
 					<TrpcProvider>
