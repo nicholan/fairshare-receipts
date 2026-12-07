@@ -217,7 +217,7 @@ export default function TripDetailScreen() {
 						</ThemedView>
 					)}
 				</ScrollView>
-				<TripTabBar tripId={tripId ?? ""} active="trip" />
+				<TripTabBar tripId={tripId ?? ""} active="receipts" />
 			</SafeAreaView>
 		</ThemedView>
 	);

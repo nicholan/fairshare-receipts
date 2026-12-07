@@ -7,14 +7,14 @@ import { ThemedView } from "@/components/themed-view";
 import { Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 
-export type TripTab = "trip" | "balances" | "members";
+export type TripTab = "receipts" | "balances" | "members";
 
 interface TripTabBarProps {
 	readonly tripId: string;
 	readonly active: TripTab;
 }
 
-/** Bottom navigation shared by a trip's overview, balances, and members pages. */
+/** Bottom navigation shared by a trip's receipts, balances, and members pages. */
 export function TripTabBar({ tripId, active }: TripTabBarProps) {
 	const router = useRouter();
 	const theme = useTheme();
@@ -25,7 +25,7 @@ export function TripTabBar({ tripId, active }: TripTabBarProps) {
 			return;
 		}
 		const pathname =
-			tab === "trip"
+			tab === "receipts"
 				? "/trip/[tripId]"
 				: tab === "balances"
 					? "/trip/[tripId]/balances"
@@ -44,7 +44,7 @@ export function TripTabBar({ tripId, active }: TripTabBarProps) {
 				},
 			]}
 		>
-			{(["trip", "balances", "members"] as const).map((tab) => {
+			{(["receipts", "balances", "members"] as const).map((tab) => {
 				const selected = tab === active;
 				return (
 					<Pressable
@@ -52,8 +52,8 @@ export function TripTabBar({ tripId, active }: TripTabBarProps) {
 						accessibilityRole="tab"
 						accessibilityState={{ selected }}
 						accessibilityLabel={
-							tab === "trip"
-								? "Trip"
+							tab === "receipts"
+								? "Receipts"
 								: tab === "balances"
 									? "Balances"
 									: "Members"
@@ -71,8 +71,8 @@ export function TripTabBar({ tripId, active }: TripTabBarProps) {
 							type={selected ? "smallBold" : "small"}
 							themeColor={selected ? "text" : "textSecondary"}
 						>
-							{tab === "trip"
-								? "Trip"
+							{tab === "receipts"
+								? "Receipts"
 								: tab === "balances"
 									? "Balances"
 									: "Members"}
