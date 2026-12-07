@@ -50,6 +50,7 @@ import {
 import {
 	type AuthPrincipal,
 	createJoinCode,
+	createMemberInviteCode,
 	type ItemClaimAssignInput,
 	type ItemClaimModerateInput,
 	type ItemClaimSetInput,
@@ -102,20 +103,6 @@ export const JOIN_CODE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** ADR-0013: per-member invite tokens are single-use and expire in 30 days. */
 const MEMBER_INVITE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-
-/** 32 random bytes as unpadded base64url; the schema expects 43 characters. */
-function createMemberInviteToken(): string {
-	const bytes = new Uint8Array(32);
-	crypto.getRandomValues(bytes);
-	let binary = "";
-	for (const byte of bytes) {
-		binary += String.fromCharCode(byte);
-	}
-	return btoa(binary)
-		.replace(/\+/gu, "-")
-		.replace(/\//gu, "_")
-		.replace(/=+$/u, "");
-}
 
 /** Only the SHA-256 hash is stored; the raw token is returned to the host once. */
 async function hashMemberInviteToken(token: string): Promise<string> {
@@ -440,7 +427,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			if (existing.removedAt !== null) {
 				await reactivateTripMember(db, {
 					memberId: existing.id,
-					displayName: input.displayName,
+					displayName: input.displayName ?? member.displayName,
 				});
 			}
 			await mergeTripMembers(db, {
@@ -586,7 +573,8 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				);
 			}
 			const joinCode = input.code;
-			if (joinCode === undefined) {
+			const joinDisplayName = input.displayName;
+			if (joinCode === undefined || joinDisplayName === undefined) {
 				return { ok: false as const, reason: "invalid_code" as const };
 			}
 
@@ -629,7 +617,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 						id: createId(),
 						tripId: trip.id,
 						principalId: caller.id,
-						displayName: input.displayName,
+						displayName: joinDisplayName,
 						isHost: false,
 						joinedAt: attemptNow,
 					});
@@ -648,14 +636,14 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 					if (raced.removedAt !== null) {
 						await reactivateTripMember(db, {
 							memberId: raced.id,
-							displayName: input.displayName,
+							displayName: joinDisplayName,
 						});
 					}
 				}
 			} else if (existing.removedAt !== null) {
 				await reactivateTripMember(db, {
 					memberId: existing.id,
-					displayName: input.displayName,
+					displayName: joinDisplayName,
 				});
 			}
 
@@ -757,7 +745,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				return { ok: false as const, reason: "invalid_member" as const };
 			}
 
-			const token = createMemberInviteToken();
+			const token = createMemberInviteCode();
 			const createdAt = now();
 			const invite = await createMemberInvite(db, {
 				id: createId(),

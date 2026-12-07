@@ -9,6 +9,8 @@ import {
 	isoTimestampSchema,
 	JOIN_CODE_REGEX,
 	joinCodeSchema,
+	MEMBER_INVITE_CODE_LENGTH,
+	MEMBER_INVITE_CODE_REGEX,
 } from "./common";
 import {
 	itemDescriptionSchema,
@@ -63,12 +65,14 @@ export const tripMemberInviteCreateInputSchema = v.strictObject({
 	memberId: idSchema,
 });
 
-/** 32 random bytes encoded as base64url, without padding. */
+/** A 12-character, unambiguous, single-use personal invite code. */
 export const memberInviteCodeSchema = v.pipe(
 	v.string(),
+	v.trim(),
+	v.toUpperCase(),
 	v.regex(
-		/^[A-Za-z0-9_-]{43}$/,
-		"Member invite code must be 43 base64url characters",
+		MEMBER_INVITE_CODE_REGEX,
+		`Member invite code must be ${MEMBER_INVITE_CODE_LENGTH} unambiguous characters`,
 	),
 );
 
@@ -176,13 +180,21 @@ export const tripJoinInputSchema = v.pipe(
 	v.strictObject({
 		code: optionalJoinCodeSchema,
 		memberInviteCode: v.optional(memberInviteCodeSchema),
-		displayName: displayNameSchema,
+		/**
+		 * Required with the generic join code. A personal invite already names
+		 * the placeholder, so the joiner does not need to supply a name.
+		 */
+		displayName: v.optional(displayNameSchema),
 		linkMemberId: v.optional(idSchema),
 	}),
 	v.check(
 		(input) =>
 			(input.code !== undefined) !== (input.memberInviteCode !== undefined),
 		"Provide exactly one join code or member invite code",
+	),
+	v.check(
+		(input) => input.code === undefined || input.displayName !== undefined,
+		"A display name is required with the trip join code",
 	),
 	v.check(
 		(input) => input.linkMemberId === undefined || input.code !== undefined,

@@ -61,6 +61,16 @@ export const JOIN_CODE_LENGTH = 6;
 
 export const JOIN_CODE_REGEX = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/;
 
+/**
+ * Personal member invites are single-use and carry a member's financial
+ * history, so they use a longer code than a trip join code. Twelve characters
+ * from the 32-character alphabet still fit a paste/typing flow.
+ */
+export const MEMBER_INVITE_CODE_LENGTH = 12;
+
+export const MEMBER_INVITE_CODE_REGEX =
+	/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{12}$/;
+
 export const joinCodeSchema = v.pipe(
 	v.string(),
 	v.regex(
@@ -102,16 +112,16 @@ function getWebCrypto(): WebCryptoSource | undefined {
  * A 32-bit value modulo the 32-character alphabet is unbiased because 32
  * evenly divides 2^32.
  */
-function secureJoinCode(): string {
+function secureCode(length: number): string {
 	const cryptoApi = getWebCrypto();
 
 	if (cryptoApi === undefined) {
 		throw new Error(
-			"Cannot generate a join code: Web Crypto (crypto.getRandomValues) is unavailable",
+			"Cannot generate a code: Web Crypto (crypto.getRandomValues) is unavailable",
 		);
 	}
 
-	const values = new Uint32Array(JOIN_CODE_LENGTH);
+	const values = new Uint32Array(length);
 	cryptoApi.getRandomValues(values);
 
 	let code = "";
@@ -130,15 +140,27 @@ function secureJoinCode(): string {
  * out-of-range value keeps the existing fallback of the first alphabet
  * character instead of producing `undefined`.
  */
-export function createJoinCode(random?: () => number): string {
+function createCode(
+	random: (() => number) | undefined,
+	length: number,
+): string {
 	if (random === undefined) {
-		return secureJoinCode();
+		return secureCode(length);
 	}
 
 	let code = "";
-	for (let index = 0; index < JOIN_CODE_LENGTH; index += 1) {
+	for (let index = 0; index < length; index += 1) {
 		const position = Math.floor(random() * JOIN_CODE_ALPHABET.length);
 		code += JOIN_CODE_ALPHABET[position] ?? "A";
 	}
 	return code;
+}
+
+export function createJoinCode(random?: () => number): string {
+	return createCode(random, JOIN_CODE_LENGTH);
+}
+
+/** Single-use personal member invite code (12 unambiguous characters). */
+export function createMemberInviteCode(random?: () => number): string {
+	return createCode(random, MEMBER_INVITE_CODE_LENGTH);
 }

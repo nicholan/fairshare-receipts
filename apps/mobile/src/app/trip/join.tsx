@@ -1,3 +1,4 @@
+import { MEMBER_INVITE_CODE_REGEX } from "@fairshare/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
@@ -22,7 +23,7 @@ import { isCompleteJoinCode, normalizeJoinCodeDraft } from "@/trips/join-code";
 import { describeJoinError } from "@/trpc/errors";
 import { useTRPC } from "@/trpc/provider";
 
-const MEMBER_INVITE_CODE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+type JoinSection = "code" | "invite" | null;
 
 export default function JoinTripScreen() {
 	const { status } = useAuth();
@@ -33,6 +34,7 @@ export default function JoinTripScreen() {
 	const [code, setCode] = useState("");
 	const [memberInviteCode, setMemberInviteCode] = useState("");
 	const [displayName, setDisplayName] = useState("");
+	const [openSection, setOpenSection] = useState<JoinSection>("code");
 
 	const joinTrip = useMutation({
 		...trpc.trip.join.mutationOptions(),
@@ -53,30 +55,26 @@ export default function JoinTripScreen() {
 
 	const trimmedName = displayName.trim();
 	const hasJoinCode = isCompleteJoinCode(code);
-	const hasMemberInvite = MEMBER_INVITE_CODE_PATTERN.test(
-		memberInviteCode.trim(),
-	);
-	const codeConflict = hasJoinCode && memberInviteCode.trim().length > 0;
-	const canSubmit =
-		trimmedName.length > 0 &&
-		hasJoinCode !== hasMemberInvite &&
-		!codeConflict &&
-		!joinTrip.isPending;
+	const normalizedInviteCode = memberInviteCode.trim();
+	const hasMemberInvite = MEMBER_INVITE_CODE_REGEX.test(normalizedInviteCode);
+	const canSubmitCode =
+		hasJoinCode && trimmedName.length > 0 && !joinTrip.isPending;
+	const canSubmitInvite = hasMemberInvite && !joinTrip.isPending;
 	const actionError =
 		joinTrip.error === null ? null : describeJoinError(joinTrip.error);
 
-	function submit(): void {
-		if (!canSubmit) {
+	function submitCode(): void {
+		if (!canSubmitCode) {
 			return;
 		}
-		if (hasJoinCode) {
-			joinTrip.mutate({ code, displayName: trimmedName });
+		joinTrip.mutate({ code, displayName: trimmedName });
+	}
+
+	function submitInvite(): void {
+		if (!canSubmitInvite) {
 			return;
 		}
-		joinTrip.mutate({
-			memberInviteCode: memberInviteCode.trim(),
-			displayName: trimmedName,
-		});
+		joinTrip.mutate({ memberInviteCode: normalizedInviteCode });
 	}
 
 	return (
@@ -104,8 +102,8 @@ export default function JoinTripScreen() {
 							</Pressable>
 							<ThemedText type="subtitle">Join a trip</ThemedText>
 							<ThemedText type="small" themeColor="textSecondary">
-								Use the six-character join code, or a member invite code if the
-								host invited you as a specific person.
+								Choose the general trip join code, or the personal invite the
+								host shared with you.
 							</ThemedText>
 						</View>
 
@@ -132,99 +130,169 @@ export default function JoinTripScreen() {
 						) : null}
 
 						{status === "guest" || status === "account" ? (
-							<ThemedView type="backgroundElement" style={styles.card}>
-								<View style={styles.field}>
-									<ThemedText type="smallBold">Join code</ThemedText>
-									<TextInput
-										accessibilityLabel="Join code"
-										autoCapitalize="characters"
-										autoCorrect={false}
-										maxLength={6}
-										onChangeText={(value) =>
-											setCode(normalizeJoinCodeDraft(value))
+							<>
+								<ThemedView type="backgroundElement" style={styles.card}>
+									<Pressable
+										accessibilityRole="button"
+										accessibilityState={{ expanded: openSection === "code" }}
+										onPress={() =>
+											setOpenSection(openSection === "code" ? null : "code")
 										}
-										placeholder="ABCD23"
-										placeholderTextColor={theme.textSecondary}
-										returnKeyType="next"
-										style={[
-											styles.codeInput,
-											{
-												backgroundColor: theme.background,
-												color: theme.text,
-												borderColor: theme.backgroundSelected,
-											},
-										]}
-										value={code}
-									/>
-									<ThemedText type="small" themeColor="textSecondary">
-										The code is six characters and excludes 0, O, 1, and I.
-									</ThemedText>
-								</View>
+										style={({ pressed }) => pressed && styles.pressed}
+									>
+										<View style={styles.sectionHeader}>
+											<View style={styles.sectionTitle}>
+												<ThemedText type="smallBold">Trip join code</ThemedText>
+												<ThemedText type="small" themeColor="textSecondary">
+													Six characters from the host
+												</ThemedText>
+											</View>
+											<ThemedText type="link" themeColor="textSecondary">
+												{openSection === "code" ? "Hide" : "Show"}
+											</ThemedText>
+										</View>
+									</Pressable>
 
-								<View style={styles.field}>
-									<ThemedText type="smallBold">Member invite code</ThemedText>
-									<TextInput
-										accessibilityLabel="Member invite code"
-										autoCapitalize="none"
-										autoCorrect={false}
-										maxLength={43}
-										onChangeText={setMemberInviteCode}
-										placeholder="Optional, from the host"
-										placeholderTextColor={theme.textSecondary}
-										returnKeyType="next"
-										style={[
-											styles.input,
-											{
-												backgroundColor: theme.background,
-												color: theme.text,
-												borderColor: theme.backgroundSelected,
-											},
-										]}
-										value={memberInviteCode}
-									/>
-									<ThemedText type="small" themeColor="textSecondary">
-										A single-use code that links you to a member the host
-										created. Use one code at a time.
-									</ThemedText>
-								</View>
+									{openSection === "code" ? (
+										<View style={styles.sectionBody}>
+											<View style={styles.field}>
+												<ThemedText type="smallBold">Join code</ThemedText>
+												<TextInput
+													accessibilityLabel="Join code"
+													autoCapitalize="characters"
+													autoCorrect={false}
+													maxLength={6}
+													onChangeText={(value) =>
+														setCode(normalizeJoinCodeDraft(value))
+													}
+													placeholder="ABCD23"
+													placeholderTextColor={theme.textSecondary}
+													returnKeyType="next"
+													style={[
+														styles.codeInput,
+														{
+															backgroundColor: theme.background,
+															color: theme.text,
+															borderColor: theme.backgroundSelected,
+														},
+													]}
+													value={code}
+												/>
+												<ThemedText type="small" themeColor="textSecondary">
+													Six characters; excludes 0, O, 1, and I.
+												</ThemedText>
+											</View>
 
-								<View style={styles.field}>
-									<ThemedText type="smallBold">Your name</ThemedText>
-									<TextInput
-										accessibilityLabel="Your display name"
-										autoCapitalize="words"
-										autoCorrect={false}
-										maxLength={40}
-										onChangeText={setDisplayName}
-										placeholder="Bo"
-										placeholderTextColor={theme.textSecondary}
-										returnKeyType="done"
-										onSubmitEditing={submit}
-										style={[
-											styles.input,
-											{
-												backgroundColor: theme.background,
-												color: theme.text,
-												borderColor: theme.backgroundSelected,
-											},
-										]}
-										value={displayName}
-									/>
-								</View>
+											<View style={styles.field}>
+												<ThemedText type="smallBold">Your name</ThemedText>
+												<TextInput
+													accessibilityLabel="Your display name"
+													autoCapitalize="words"
+													autoCorrect={false}
+													maxLength={40}
+													onChangeText={setDisplayName}
+													placeholder="Bo"
+													placeholderTextColor={theme.textSecondary}
+													returnKeyType="done"
+													onSubmitEditing={submitCode}
+													style={[
+														styles.input,
+														{
+															backgroundColor: theme.background,
+															color: theme.text,
+															borderColor: theme.backgroundSelected,
+														},
+													]}
+													value={displayName}
+												/>
+											</View>
+
+											<AuthButton
+												label="Join trip"
+												onPress={submitCode}
+												busy={joinTrip.isPending}
+												disabled={!canSubmitCode}
+											/>
+										</View>
+									) : null}
+								</ThemedView>
+
+								<ThemedView type="backgroundElement" style={styles.card}>
+									<Pressable
+										accessibilityRole="button"
+										accessibilityState={{
+											expanded: openSection === "invite",
+										}}
+										onPress={() =>
+											setOpenSection(openSection === "invite" ? null : "invite")
+										}
+										style={({ pressed }) => pressed && styles.pressed}
+									>
+										<View style={styles.sectionHeader}>
+											<View style={styles.sectionTitle}>
+												<ThemedText type="smallBold">
+													Personal invite
+												</ThemedText>
+												<ThemedText type="small" themeColor="textSecondary">
+													If the host added you by name
+												</ThemedText>
+											</View>
+											<ThemedText type="link" themeColor="textSecondary">
+												{openSection === "invite" ? "Hide" : "Show"}
+											</ThemedText>
+										</View>
+									</Pressable>
+
+									{openSection === "invite" ? (
+										<View style={styles.sectionBody}>
+											<View style={styles.field}>
+												<ThemedText type="smallBold">
+													Personal invite code
+												</ThemedText>
+												<TextInput
+													accessibilityLabel="Personal invite code"
+													autoCapitalize="characters"
+													autoCorrect={false}
+													maxLength={12}
+													onChangeText={(value) =>
+														setMemberInviteCode(value.trim().toUpperCase())
+													}
+													placeholder="ABCD2345EFGH"
+													placeholderTextColor={theme.textSecondary}
+													returnKeyType="done"
+													onSubmitEditing={submitInvite}
+													style={[
+														styles.codeInput,
+														{
+															backgroundColor: theme.background,
+															color: theme.text,
+															borderColor: theme.backgroundSelected,
+														},
+													]}
+													value={memberInviteCode}
+												/>
+												<ThemedText type="small" themeColor="textSecondary">
+													Twelve characters, single use. Your member name is
+													already set by the host, so no name is needed.
+												</ThemedText>
+											</View>
+
+											<AuthButton
+												label="Join as invited member"
+												onPress={submitInvite}
+												busy={joinTrip.isPending}
+												disabled={!canSubmitInvite}
+											/>
+										</View>
+									) : null}
+								</ThemedView>
 
 								{actionError === null ? null : (
 									<ThemedText type="small" style={styles.errorText}>
 										{actionError}
 									</ThemedText>
 								)}
-
-								<AuthButton
-									label="Join trip"
-									onPress={submit}
-									busy={joinTrip.isPending}
-									disabled={!canSubmit}
-								/>
-							</ThemedView>
+							</>
 						) : null}
 					</ScrollView>
 				</KeyboardAvoidingView>
@@ -253,6 +321,14 @@ const styles = StyleSheet.create({
 		padding: Spacing.four,
 		borderRadius: Spacing.four,
 	},
+	sectionHeader: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		gap: Spacing.three,
+	},
+	sectionTitle: { flex: 1, gap: Spacing.half },
+	sectionBody: { gap: Spacing.three, marginTop: Spacing.three },
 	field: { gap: Spacing.one },
 	input: {
 		minHeight: 48,

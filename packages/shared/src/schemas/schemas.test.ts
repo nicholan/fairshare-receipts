@@ -6,6 +6,7 @@ import { plain } from "../test-helpers";
 import {
 	claimModerationModeSchema,
 	createJoinCode,
+	createMemberInviteCode,
 	currencyCodeSchema,
 	displayNameSchema,
 	itemClaimAssignInputSchema,
@@ -663,6 +664,8 @@ describe("join codes", () => {
 	test("generates deterministic codes from an injected source", () => {
 		expect(createJoinCode(() => 0)).toBe("AAAAAA");
 		expect(createJoinCode(() => 0.999999)).toBe("999999");
+		expect(createMemberInviteCode(() => 0)).toBe("AAAAAAAAAAAA");
+		expect(createMemberInviteCode(() => 0.999999)).toBe("999999999999");
 	});
 
 	test("falls back to a known character for out-of-range injected values", () => {
@@ -806,15 +809,20 @@ describe("trip join contracts", () => {
 });
 
 describe("member management contracts", () => {
-	const token = "a".repeat(43);
+	const token = "ABCD2345EFGH";
 
 	test("parses the two join credentials and a link request", () => {
 		expect(
 			v.parse(tripJoinInputSchema, {
-				memberInviteCode: token,
+				memberInviteCode: " abcd2345efgh ",
 				displayName: "  Bo  ",
 			}),
 		).toEqual({ memberInviteCode: token, displayName: "Bo" });
+		expect(
+			v.parse(tripJoinInputSchema, {
+				memberInviteCode: token,
+			}),
+		).toEqual({ memberInviteCode: token });
 		expect(
 			v.parse(tripJoinInputSchema, {
 				code: " abcd23 ",

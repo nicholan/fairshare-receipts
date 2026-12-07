@@ -98,14 +98,17 @@ async function joinWithInvite(
 	app: ReturnType<typeof createTestApp>,
 	token: string,
 	memberInviteCode: string,
-	displayName: string,
+	displayName?: string,
 ): Promise<TripDetail> {
 	return readSuccess<TripDetail>(
 		await trpcPost(
 			app,
 			token,
 			"trip.join",
-			{ memberInviteCode, displayName },
+			{
+				memberInviteCode,
+				...(displayName === undefined ? {} : { displayName }),
+			},
 			{ "CF-Connecting-IP": nextIp() },
 		),
 	);
@@ -247,14 +250,9 @@ describe("placeholder members and invites", () => {
 		).toBe(404);
 
 		const invite = await createInvite(app, host.token, trip.id, alice.memberId);
-		expect(invite.code).toHaveLength(43);
+		expect(invite.code).toHaveLength(12);
 
-		const linked = await joinWithInvite(
-			app,
-			recipient.token,
-			invite.code,
-			"Alice",
-		);
+		const linked = await joinWithInvite(app, recipient.token, invite.code);
 		expect(linked.viewerMemberId).toBe(alice.memberId);
 		expect(
 			linked.members.find((member) => member.memberId === alice.memberId),

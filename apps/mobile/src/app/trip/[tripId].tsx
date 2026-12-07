@@ -172,6 +172,20 @@ export default function TripDetailScreen() {
 		trip?.members.filter((member) => member.isPlaceholder) ?? [];
 	const pendingLinks = linkRequestsQuery.data?.requests ?? [];
 
+	async function shareMemberInvite(): Promise<void> {
+		if (memberInvite === null || trip === undefined) {
+			return;
+		}
+		try {
+			await Share.share({
+				message: `Join "${trip.name}" on FairShare as ${memberInvite.memberName}. Personal invite code: ${memberInvite.code}. Single use, expires ${memberInvite.expiresAt.slice(0, 10)}.`,
+			});
+		} catch {
+			// Sharing is optional; closing the sheet or an unsupported target is
+			// not an actionable error.
+		}
+	}
+
 	function submitAddMember(): void {
 		const displayName = newMemberName.trim();
 		if (tripId === null || displayName.length === 0) {
@@ -510,11 +524,17 @@ export default function TripDetailScreen() {
 										Single use, expires {memberInvite.expiresAt.slice(0, 10)}.
 										Send it privately.
 									</ThemedText>
-									<AuthButton
-										label="Done"
-										onPress={() => setMemberInvite(null)}
-										variant="secondary"
-									/>
+									<View style={styles.inviteActions}>
+										<AuthButton
+											label="Share invite"
+											onPress={() => void shareMemberInvite()}
+										/>
+										<AuthButton
+											label="Done"
+											onPress={() => setMemberInvite(null)}
+											variant="secondary"
+										/>
+									</View>
 								</View>
 							)}
 							{memberInviteError === null ? null : (
@@ -798,7 +818,7 @@ const styles = StyleSheet.create({
 		borderRadius: Spacing.three,
 		backgroundColor: "rgba(127,127,127,0.08)",
 	},
-	inviteCode: { fontSize: 13, flexWrap: "wrap" },
+	inviteCode: { fontSize: 20, letterSpacing: 2, flexWrap: "wrap" },
 	linkRequestRow: { gap: Spacing.one },
 	linkRequestText: { flexShrink: 1 },
 	linkActions: {
