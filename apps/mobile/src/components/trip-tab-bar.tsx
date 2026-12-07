@@ -30,7 +30,9 @@ export function TripTabBar({ tripId, active }: TripTabBarProps) {
 				: tab === "balances"
 					? "/trip/[tripId]/balances"
 					: "/trip/[tripId]/members";
-		router.navigate({ pathname, params: { tripId } });
+		// Replace rather than push: switching tabs must not grow the back stack,
+		// so the back gesture always returns to the trips list.
+		router.replace({ pathname, params: { tripId } });
 	}
 
 	return (
