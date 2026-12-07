@@ -54,8 +54,11 @@ quick-split calculator, OCR, and deployment remain future work.
     generic-code link requests with host approval/denial, host-only guest
     recovery linking, `claim.assign`, `isPlaceholder` in trip DTOs, and the
     member-link audit. Mobile has add-member, invite generation, link-request
-    approval, and invite-code join. Tests: 4 shared contract, 6 router, and 5
-    API integration cases.
+    approval, and invite-code join. Follow-up smoke feedback: personal invites
+    are now 12-character unambiguous codes (not 43-character base64url), the
+    host invite card has a native Share action, and Join uses two expanding
+    cards — trip code (with display name) and personal invite (no name). Tests:
+    4 shared contract, 6 router, and 5 API integration cases.
   - **Android debug build (2026-12-07).** `bun run build:android` now builds
     `arm64-v8a` only (`-PreactNativeArchitectures=arm64-v8a`) and runs Gradle
     with `--stacktrace`; the mobile README documents the ABI choice, Expo CLI

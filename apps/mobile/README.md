@@ -11,8 +11,10 @@ shared contract, and the review screen shows reconciliation, records one or
 more payer shares (with a single-payer shortcut), confirms, and toggles or
 moderates claims. A trip balance screen shows net positions, suggested
 transfers, and the unclaimed bucket from confirmed receipts. Hosts can add
-placeholder members, generate single-use member invites, approve generic-code
-link requests, and rename members; joiners can enter a member invite code.
+placeholder members, generate and share single-use 12-character member invites,
+approve generic-code link requests, and rename members. Join has two expanding
+cards: the six-character trip code (with a display name) and the personal invite
+code (no display name needed).
 Item-assignment UI, generic-code placeholder selection, recovery UI, and the
 quick-split calculator are not built yet. Settlement writes are also pending.
 
