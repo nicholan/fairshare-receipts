@@ -2,15 +2,31 @@
 
 ## Goal
 
-FairShare Receipts — the server-first receipt slice is implemented:
-`receipt.create`, `receipt.get`, and `receipt.confirm`, on top of the accepted
-ADR-0012 payment-share and claim model. Receipt update/correction, the mobile
-receipt/claim UI, balance endpoints, settlement writes, OCR, and deployment
-remain future work.
+FairShare Receipts — the receipt loop is implemented: server-side
+`receipt.create`, `receipt.get`, `receipt.list`, `receipt.update`, and
+`receipt.confirm` on the accepted ADR-0012 payment-share and claim model, plus
+mobile receipt create/edit/review, single-payer shares, self-claims, and
+moderation removal. Split-payment entry, balance endpoints, settlement writes,
+OCR, and deployment remain future work.
 
 ## Status
 
 - Completed this session:
+  - **Receipt loop (2026-12-07).** Added `receipt.list` and `receipt.update`
+    contracts, guarded D1 queries, services, routers, and tests. The mobile app
+    now lists a trip's receipts, creates and edits drafts with shared-contract
+    validation, shows reconciliation, records a single payer, confirms, and
+    toggles/moderates claims. `receipt.update` is one guarded D1 batch; a total
+    change clears payment shares. Added 3 shared contract tests, 9 router tests,
+    6 API integration tests, and 7 mobile draft tests (25 new tests total).
+  - **Android debug build (2026-12-07).** `bun run build:android` now builds
+    `arm64-v8a` only (`-PreactNativeArchitectures=arm64-v8a`) and runs Gradle
+    with `--stacktrace`; the mobile README documents the ABI choice, Expo CLI
+    58's clean-by-default `prebuild`, and the recovery for a failed packaging
+    step. The reported failure was a transient AGP 9.2.1 `packageDebug`
+    failure that left a signed but incomplete APK (missing three native
+    libraries and `META-INF/.../app-metadata.properties`); a clean rebuild
+    succeeded.
   - **Receipt contracts.** Added the strict `receipt.create` input, receipt
     detail DTO (items, active claims, payment shares, reconciliation,
     confirmation state, viewer capabilities), `receipt.get` input, and shared
@@ -31,12 +47,13 @@ remain future work.
     leaking `imageKey` or principal ids. Confirming an already confirmed
     receipt is idempotent for an authorized caller.
   - **Tests.** Added 4 shared contract/reconciliation tests, 8 tRPC contract
-    tests, and 10 API integration tests. The full suite is now 322 tests.
+    tests, and 10 API integration tests. The suite was 322 tests at that
+    point; see Verification for current counts.
   - **Docs.** ADR-0012, ADR index, architecture, root README, API/mobile
     READMEs, AGENTS, and this handoff.
 - In progress:
-  - None; the working tree is clean after the implementation/docs commit and
-    this handoff commit.
+  - Uncommitted receipt-loop and Android build-script/docs changes from the
+    2026-12-07 session (see Git State).
 - Prior work still in place:
   - Auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS verification,
     local hashed sessions, guest upgrade/merge, CORS, D1 rate limits, hourly
@@ -72,16 +89,19 @@ remain future work.
   receives the current detail with no error. Unauthorized callers still get
   `forbidden`.
 - **Lock after confirmation.** Payment-share replacement returns a conflict and
-  the detail advertises `canEdit = false`. A receipt update/correction endpoint
-  is not implemented yet.
+  the detail advertises `canEdit = false`; `receipt.update` rejects a confirmed
+  receipt. Draft replacement is one guarded D1 batch (header update, item
+  delete, guarded item insert), and a total change clears payment shares.
 - **No new migration.** The existing `receipts`, `receipt_items`,
   `receipt_payment_shares`, and `settlements` schema supports this slice.
   Migration `0004` remains the latest, applied to local D1 only.
 - **No zero-total receipts.** The 1..N positive payment-share model cannot
   represent a zero-total receipt; creation rejects it. Revisit if free/fully
   discounted receipts become a real case.
-- **No mobile/balance/OCR work.** Do not add mobile receipt/claim screens,
-  balance endpoints, settlement writes, OCR, or deployment in this increment.
+- **Later scope.** The 2026-12-05 slice excluded mobile receipt/claim screens;
+  those now exist (2026-12-07) with single-payer shares. Do not add split-payment
+  entry, balance endpoints, settlement writes, OCR, or deployment without a new
+  decision.
 - **No remote operations.** No remote D1 migration, R2 action, deployment, or
   new dependency. Do not run `wrangler ... --remote`.
 
@@ -108,6 +128,23 @@ remain future work.
 - `apps/api/test/receipts-trpc.test.ts` — receipt integration coverage.
 - `README.md`, `apps/api/README.md`, `apps/mobile/README.md`, `AGENTS.md` —
   status, counts, routes, and policy.
+- `apps/mobile/package.json` — `build:android` limits the debug APK to
+  `arm64-v8a` and passes `--stacktrace` to Gradle.
+- `apps/mobile/README.md`, `README.md` — ABI scope, clean-rebuild behavior, and
+  failed-packaging recovery.
+- `packages/shared/src/schemas/receipt.ts`, `schemas.test.ts` — draft, update,
+  list, and summary contracts and tests.
+- `packages/db/src/queries/receipts.ts` — receipt list summaries and the
+  guarded draft-replacement batch.
+- `packages/trpc/src/context.ts`, `routers/receipts.ts`, `router.test.ts` —
+  `receipt.list`/`receipt.update` ports, procedures, and tests.
+- `apps/api/src/trpc/services.ts`, `test/receipts-trpc.test.ts` — list/update
+  orchestration, authorization, race classification, and integration tests.
+- `apps/mobile/src/receipts/draft.ts`, `draft.test.ts` — editor state, shared
+  validation, money parsing, and live-total helpers.
+- `apps/mobile/src/app/receipt/new.tsx`, `receipt/[receiptId].tsx`,
+  `_layout.tsx`, `trip/[tripId].tsx` — create/edit, review, confirm,
+  single-payer shares, claims/moderation, and trip receipt summaries.
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
@@ -118,31 +155,39 @@ remain future work.
 - The follow-up handoff commit contains this file. Local `main` is nine commits
   ahead of `origin/main` after it.
 - No remote push, production migration, R2 action, or deployment was performed.
+- The 2026-12-07 receipt loop and Android build changes are uncommitted across
+  `packages/shared`, `packages/db`, `packages/trpc`, `apps/api`, `apps/mobile`,
+  the READMEs, `docs/architecture.md`, ADR-0012, AGENTS, and this handoff.
 - `.dsh/` remains ignored. `.expo/` and `.wrangler/` remain generated/ignored.
 
 ## Verification
 
-- `bun run lint` — passed, 185 files checked (Biome).
+- `bun run lint` — passed, 189 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 322 tests:
-  - 113 `bun:test` cases in `packages/shared` (6 files)
-  - 42 `bun:test` cases in `packages/trpc` (2 files)
-  - 125 Vitest cases in `apps/api` (11 files)
-  - 42 `bun:test` cases in `apps/mobile` (10 files)
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed; no new mobile routes.
+- `bun run test` — passed 347 tests:
+  - 116 `bun:test` cases in `packages/shared` (6 files)
+  - 51 `bun:test` cases in `packages/trpc` (2 files)
+  - 131 Vitest cases in `apps/api` (11 files)
+  - 49 `bun:test` cases in `apps/mobile` (11 files)
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the new `/receipt/new` and `/receipt/[receiptId]` routes.
 - `cd packages/db && bunx drizzle-kit check` — passed; no schema change.
 - `bunx wrangler d1 migrations apply fairshare-db --local` was not needed; `0004` is the latest migration and remains applied to local D1 only.
 - `git diff --check` — passed before the implementation commit.
-- Not run: remote migrations/deployment, Android/iOS builds or device smoke
-  tests, concurrency stress tests, balance/OCR flows (not in scope).
+- `bun run lint`, `bun run typecheck` — re-run and passed on 2026-12-07 after
+  the Android build change.
+- `ANDROID_HOME="$HOME/Library/Android/sdk" bun run build:android` — passed on
+  2026-12-07 (8m01s, 666 tasks); `app-debug.apk` is 98,497,841 bytes, 1,334
+  entries, 28 `lib/arm64-v8a` libraries only, v2-signed, with
+  `output-metadata.json` written.
+- Android device smoke test on 2026-12-07 — passed: local and Google sign-in,
+  trip create/join with both account types, and local-to-social account merge.
+  The receipt screens were added after that smoke test and are not device-tested;
+  iOS was not run.
+- Not run: remote migrations/deployment, iOS builds, concurrency stress tests,
+  balance/OCR flows (not in scope).
 
 ## Open Issues / Assumptions
 
-- **No receipt update/correction endpoint.** A draft that fails reconciliation
-  cannot be repaired through the API; it can only be re-created. This is the
-  most important follow-up.
-- **No receipt list endpoint.** The UI can read one receipt if it already knows
-  the id; trip-level listing is still missing.
 - **Zero-total receipts are rejected** by `receipt.create`. A free/fully
   discounted receipt needs an explicit empty-share policy first.
 - **Confirmation is not stress-tested for concurrency.** The SQL is atomic and
@@ -151,10 +196,24 @@ remain future work.
 - **Receipt detail loads items, claims, and shares sequentially.** That is four
   or more D1 queries per get/confirm (including creator resolution). Optimize
   only if latency matters.
-- **No mobile receipt/claim UI.** The existing mobile app remains auth + trip
-  screens only.
+- **Single-payer mobile share entry.** The review screen sets one share equal to
+  the total; split payments are supported by the API but not the UI.
+- **Receipt list is capped.** `receipt.list` returns at most 200 newest receipts
+  and reports `truncated`; real pagination is future work.
+- **Receipt screens are not device-tested.** Web export and typecheck pass, but
+  the new create/edit/review/claim flows have not run on a device.
+- **Draft edit races are guarded, not stress-tested.** The update batch checks
+  confirmation and settlement atomically; parallel editors are last-write-wins.
 - **No claim-history read endpoint.** `item_claim_events` is write-only for now.
 - **No image upload/R2, balance, settlement write, or OCR path.**
+- **Mobile trip-creation layout.** Reported on 2026-12-07: the new-trip screen
+  appears to use full viewport width and is clipped on both phone edges with no
+  way to scroll, so it does not scale to the screen. Needs width/safe-area
+  constraints and a scroll container. Deferred — layout only; functionality was
+  verified.
+- **Web content under the top navigation bar.** Reported on 2026-12-07: some web
+  elements render beneath the top nav; needs a top inset. Deferred — layout
+  only.
 - **`packages/db` still has no dedicated test runner.** Query behavior is
   covered through API Vitest.
 - **Remote deployment.** `database_id` is a placeholder; Wrangler is not
@@ -162,21 +221,16 @@ remain future work.
 
 ## Next Steps
 
-1. Add `receipt.update` for unconfirmed receipts with safe item replacement
-   (a conditional receipt update plus conditional item delete/insert, so a
-   concurrent confirmation cannot cascade-delete claims) and a
-   `receipt.list`/trip receipt summary. Then build the mobile receipt review
-   screen.
-2. Wire the existing payment-share, self-claim, and moderation procedures into
-   the mobile receipt detail, using `canEdit`/`canModerateClaims` for display.
-3. Add balance endpoints/UI on top of persisted payment shares and confirmed
+1. Device-smoke the new receipt create/edit/review/claim screens, then add
+   split-payment entry to the review screen.
+2. Add balance endpoints/UI on top of persisted payment shares and confirmed
    claims, mapping member ids to principals with `listTripMemberPrincipals` +
    `toPrincipalContributions`.
-4. Design settlement writes and lifecycle, including how a recorded settlement
+3. Design settlement writes and lifecycle, including how a recorded settlement
    interacts with receipt confirmation and later claim/share changes.
-5. Implement OCR → parser → quality gate → vision-LLM escalation and the
+4. Implement OCR → parser → quality gate → vision-LLM escalation and the
    labeled-corpus evaluation harness.
-6. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
+5. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
    resolution; then, only with explicit authorization, configure remote D1/R2,
    replace the `database_id` placeholder, apply migrations remotely, set
    `RATE_LIMIT_PEPPER`, and deploy.
@@ -211,10 +265,13 @@ and advertise `canEdit = false`. Payment shares are positive EUR-cent rows that
 must sum exactly to the total; claims are self-service for the caller's own
 active membership; the host can always moderate; the creator can moderate only
 with `host_and_receipt_creator`; the default is `host_only`; every accepted
-claim/removal appends to `item_claim_events`. There is no receipt
-update/correction or list endpoint, mobile receipt UI, balance endpoint,
-settlement write, or OCR yet. Migration `0004` is the latest and is applied to
-local D1 only. The merge-aware query layer is implemented: use
+claim/removal appends to `item_claim_events`. `receipt.list` returns
+newest-first summaries (capped at 200 with `truncated`); `receipt.update`
+replaces an unconfirmed draft for the host/creator, rejects a settled trip, and
+clears payment shares when the total changes. The mobile receipt create/edit/
+review/claim screens and trip receipt list are built with single-payer share
+selection. Split-payment entry, balance endpoints, settlement writes, and OCR
+remain. Migration `0004` is the latest and is applied to local D1 only. The merge-aware query layer is implemented: use
 `listTripMemberPrincipals` + `toPrincipalContributions` for balances, and call
 `checkItemClaimIntegrity` / `checkSettlementIntegrity` before any claim or
 settlement write. Do not deploy or run remote migrations without explicit

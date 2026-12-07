@@ -177,33 +177,64 @@ scope.
   data. Confirming an already confirmed receipt is idempotent for an authorized
   caller.
 - Confirmed receipts are locked: payment-share replacement returns a conflict
-  and the detail advertises `canEdit = false`. A receipt update/correction
-  endpoint is not part of this slice; draft correction is the next server step.
+  and the detail advertises `canEdit = false`. `receipt.update` (added
+  2026-12-07) replaces an unconfirmed draft's fields and items; see below.
 - Confirmation does not create claims, assign unclaimed money, or write
   balances.
+
+### Receipt listing and draft update (implemented 2026-12-07)
+
+- `receipt.list` is available to any active trip member. It returns
+  newest-first summaries for one trip: id, merchant, purchase date, creator,
+  timestamps, confirmed state, item count, declared total, items total, and
+  whether the draft reconciles. It omits items, claims, payment shares, and
+  `imageKey`. The list is capped at 200 rows and reports `truncated` when older
+  receipts were omitted; pagination is future work.
+- `receipt.update` replaces a draft's merchant, purchase date, full item list,
+  extras, and declared total. It is restricted to the host or receipt creator,
+  rejects a confirmed receipt, and rejects any trip with a settlement. It
+  validates the same amount rules as create: at least one item, a positive
+  declared total, and a non-negative computed total; a draft may still fail to
+  reconcile so the review screen can show the discrepancy.
+- The update is one conditional D1 batch. The header `UPDATE`, item `DELETE`,
+  and the guarded `INSERT ... SELECT` that writes the replacement items all
+  check `confirmed_at IS NULL` and "no settlement in the trip" in the same
+  atomic batch, so a concurrent confirmation or settlement makes the whole edit
+  a no-op rather than adding items to a locked receipt. Claims cannot exist on
+  an unconfirmed receipt, so replacing items does not orphan claim rows.
+- A total change deletes the receipt's payment shares, because shares were
+  allocated against the old total. Shares are kept when the total is unchanged.
+  The response exposes `paymentSharesReconcile`, so the client requires a new
+  payer allocation before confirmation.
+- `receipt.update` does not add optimistic concurrency between two authorized
+  editors; D1 serializes the batches and the last accepted edit wins.
+  Confirmation and settlement remain the hard concurrency gates.
 
 ## Consequences
 
 - Migration `0004` adds two tables, `receipts.created_by_member_id`,
   `trips.claim_moderation_mode`, and the claim-event table. The schema now has
   fourteen tables.
-- The API adds trip moderation-setting, receipt create/get/confirm,
-  payment-share, self-claim, and moderation procedures. They are server-first;
-  the mobile receipt/claim UI and a receipt update/correction endpoint are not
-  part of this slice.
+- The API adds trip moderation-setting, receipt create/get/confirm/list/update,
+  payment-share, self-claim, and moderation procedures. The mobile receipt
+  create/edit/review screens, single-payer share selection, self-claims, and
+  claim-moderation removal are implemented; split-payment entry, balances, and
+  settlement writes remain future work.
 - The claim contract becomes per-caller. That is a security improvement over
   full-set replacement, not only a UX change.
 - The single-payer UI can remain simple: select one member, auto-fill the
   total, and hide the amount field. “Split payment” exposes multiple shares
   later.
-- Tests must cover receipt creation, the positive-total and reconciliation
-  gates, the atomic confirmation condition, idempotent confirmation, the
-  settlement freeze, self-claim, cross-member denial, host moderation, creator
-  moderation on and off, removed-member denial, merge-resolved creator
-  authority, the host-only fallback, exact share sums, and audit-event contents.
+- Tests must cover receipt creation, listing, draft replacement (including the
+  total-change share reset), the positive-total and reconciliation gates, the
+  atomic confirmation condition, idempotent confirmation, the settlement
+  freeze, self-claim, cross-member denial, host moderation, creator moderation
+  on and off, removed-member denial, merge-resolved creator authority, the
+  host-only fallback, exact share sums, and audit-event contents.
 - D1 has no interactive transactions. Receipt confirmation is a single
-  conditional `UPDATE`; claim transitions and share replacement use `db.batch`.
-  Other read-check-write paths keep the existing caveat.
+  conditional `UPDATE`; claim transitions, share replacement, and receipt draft
+  replacement use `db.batch`. Other read-check-write paths keep the existing
+  caveat.
 - Financial tests must cover payment-sum equality, multiple claimants,
   rounding via ADR-0002/0003, and future principal-keyed balance aggregation.
 

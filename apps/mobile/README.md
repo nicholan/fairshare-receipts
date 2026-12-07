@@ -5,9 +5,11 @@ client authentication (Supabase anonymous sign-in, email magic links,
 Google/GitHub OAuth, guest-to-account upgrade, local-session bootstrap and
 refresh, and sign-out) plus the trip screens: list, create, detail, and
 join-by-code using tRPC and TanStack Query. Hosts can display and rotate the
-join code from the trip detail. The API now supports receipt create/get/confirm,
-payment shares, self-service claims, and claim moderation, but mobile receipt,
-claim, and balance screens are not built yet.
+join code from the trip detail. Receipts are implemented end to end for manual
+entry: the trip detail lists receipts, a create/edit form validates against the
+shared contract, and the review screen shows reconciliation, records a single
+payer, confirms, and toggles or moderates claims. Split-payment entry, balances,
+and settlements are not built yet.
 
 ## Commands
 
@@ -19,19 +21,36 @@ bun run start          # Expo dev server
 bun run android        # local Android development build (expo run:android)
 bun run ios            # local iOS development build (expo run:ios)
 bun run web            # Expo dev server targeting web
-bun run build:android  # prebuild + Gradle debug APK
+bun run build:android  # prebuild + arm64-v8a debug APK
 bun run install:android # adb install the debug APK over USB
 bun run start:web      # Expo web bound to the LAN
 bun run start:mobile   # Expo dev-client server bound to the LAN
 bun run typecheck
-bun run test           # bun:test for auth helpers, tRPC fetch/error mapping, join-code input, retry policy, and cache defaults
+bun run test           # bun:test for auth helpers, tRPC fetch/error mapping, join-code input, receipt draft parsing, retry policy, and cache defaults
 ```
 
 `build:android` writes
 `android/app/build/outputs/apk/debug/app-debug.apk`; `install:android` runs
-`adb install -r` on that path, so the Android SDK/platform-tools must be on
-`PATH` and USB debugging enabled. `start:web`/`start:mobile` bind to the LAN;
+`adb install -r` on that path, so `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) must
+point at the Android SDK, `platform-tools` must be on `PATH`, and USB debugging
+enabled. `start:web`/`start:mobile` bind to the LAN;
 the API must be started separately with `bun run start:lan` in `apps/api`.
+
+`build:android` builds `arm64-v8a` only: the APK runs on arm64 phones and
+Apple Silicon emulators, not on x86/x86_64 emulators or 32-bit devices. This
+keeps the native build and the APK small, which matters on an 8 GB machine. The
+generated `gradle.properties` still lists all four ABIs; to target a different
+one, run this from `android/`:
+
+```bash
+./gradlew assembleDebug -PreactNativeArchitectures=x86_64
+```
+
+Expo CLI 58's `expo prebuild` deletes and regenerates `android/` unless
+`--no-clean` is passed, so each `build:android` is a full native rebuild; use
+`bun run android` for the incremental development loop. A failed Gradle
+packaging step can leave an incomplete `app-debug.apk`, so rerun the build
+rather than installing it.
 
 Local `run:android`/`run:ios` builds require the platform toolchain. For Android
 that is a JDK 17 and an Android SDK; the development client is installed, and
