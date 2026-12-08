@@ -8,6 +8,7 @@ import {
 	isNotNull,
 	isNull,
 	lte,
+	ne,
 	or,
 } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
@@ -412,6 +413,71 @@ export async function revokePrincipalSessions(
 		)
 		.returning({ id: sessions.id });
 	return revoked.length;
+}
+
+/** Active sessions for a principal, newest activity first. */
+export async function listActiveSessionsForPrincipal(
+	db: Database,
+	input: { readonly principalId: string; readonly now: Date },
+): Promise<Session[]> {
+	return db
+		.select()
+		.from(sessions)
+		.where(
+			and(
+				eq(sessions.principalId, input.principalId),
+				isNull(sessions.revokedAt),
+				gt(sessions.expiresAt, input.now),
+				gt(sessions.absoluteExpiresAt, input.now),
+			),
+		)
+		.orderBy(desc(sessions.lastSeenAt), desc(sessions.createdAt));
+}
+
+/** Revokes one session only when it belongs to the given principal. */
+export async function revokeOwnedSession(
+	db: Database,
+	input: {
+		readonly principalId: string;
+		readonly sessionId: string;
+		readonly revokedAt: Date;
+	},
+): Promise<boolean> {
+	const revoked = await db
+		.update(sessions)
+		.set({ revokedAt: input.revokedAt })
+		.where(
+			and(
+				eq(sessions.id, input.sessionId),
+				eq(sessions.principalId, input.principalId),
+				isNull(sessions.revokedAt),
+			),
+		)
+		.returning({ id: sessions.id });
+	return revoked.length > 0;
+}
+
+/** Revokes every other active session for a principal. */
+export async function revokeOtherSessions(
+	db: Database,
+	input: {
+		readonly principalId: string;
+		readonly currentSessionId: string;
+		readonly revokedAt: Date;
+	},
+): Promise<string[]> {
+	const revoked = await db
+		.update(sessions)
+		.set({ revokedAt: input.revokedAt })
+		.where(
+			and(
+				eq(sessions.principalId, input.principalId),
+				ne(sessions.id, input.currentSessionId),
+				isNull(sessions.revokedAt),
+			),
+		)
+		.returning({ id: sessions.id });
+	return revoked.map((row) => row.id);
 }
 
 export async function countActiveSessions(

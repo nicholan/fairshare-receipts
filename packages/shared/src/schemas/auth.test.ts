@@ -5,7 +5,9 @@ import {
 	apiErrorSchema,
 	authExchangeInputSchema,
 	authExchangeResponseSchema,
+	authSessionListResponseSchema,
 	authSessionResponseSchema,
+	authSessionRevokeInputSchema,
 	guestDeviceLinkInputSchema,
 	guestDeviceTokenCreateResponseSchema,
 	magicLinkEmailSchema,
@@ -181,6 +183,39 @@ describe("guest device link contracts", () => {
 				token,
 				transport: "header",
 			}),
+		).toThrow();
+	});
+});
+
+describe("session management contracts", () => {
+	test("parses a session list with a current marker", () => {
+		expect(
+			v.parse(authSessionListResponseSchema, {
+				sessions: [
+					{
+						id: "session_1",
+						createdAt: "2026-12-08T10:00:00.000Z",
+						lastSeenAt: "2026-12-08T10:01:00.000Z",
+						expiresAt: "2027-01-07T10:01:00.000Z",
+						absoluteExpiresAt: "2027-03-08T10:00:00.000Z",
+						current: true,
+					},
+				],
+			}),
+		).toMatchObject({ sessions: [{ current: true }] });
+		expect(
+			v.parse(authSessionRevokeInputSchema, { sessionId: "session_2" }),
+		).toEqual({ sessionId: "session_2" });
+	});
+
+	test("rejects a malformed session", () => {
+		expect(() =>
+			v.parse(authSessionListResponseSchema, {
+				sessions: [{ id: "session_1", current: true }],
+			}),
+		).toThrow();
+		expect(() =>
+			v.parse(authSessionRevokeInputSchema, { sessionId: "" }),
 		).toThrow();
 	});
 });

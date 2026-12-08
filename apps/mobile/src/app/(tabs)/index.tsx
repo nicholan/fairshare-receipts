@@ -1,11 +1,19 @@
 import {
+	type AuthSessionSummary,
 	formatCents,
 	type GuestDeviceTokenCreateResponse,
 } from "@fairshare/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { useState } from "react";
-import { Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import {
+	Alert,
+	Pressable,
+	ScrollView,
+	Share,
+	StyleSheet,
+	View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/auth-context";
@@ -30,6 +38,9 @@ export default function HomeScreen() {
 		captchaSiteKey,
 		continueAsGuest,
 		createGuestDeviceToken,
+		listSessions,
+		revokeOtherSessions,
+		revokeSession,
 		signOut,
 		retry,
 	} = useAuth();
@@ -53,6 +64,75 @@ export default function HomeScreen() {
 		useState<GuestDeviceTokenCreateResponse | null>(null);
 	const [deviceTokenError, setDeviceTokenError] = useState<string | null>(null);
 	const [deviceTokenBusy, setDeviceTokenBusy] = useState(false);
+	const [sessions, setSessions] = useState<AuthSessionSummary[] | null>(null);
+	const [sessionsError, setSessionsError] = useState<string | null>(null);
+	const [sessionsBusy, setSessionsBusy] = useState(false);
+
+	const loadSessions = useCallback(async (): Promise<void> => {
+		setSessionsError(null);
+		try {
+			setSessions((await listSessions()).sessions);
+		} catch (sessionError) {
+			setSessionsError(describeAuthError(sessionError));
+		}
+	}, [listSessions]);
+
+	useEffect(() => {
+		if (status === "guest" || status === "account") {
+			void loadSessions();
+		} else {
+			setSessions(null);
+			setSessionsError(null);
+		}
+	}, [loadSessions, status]);
+
+	function confirmRevokeSession(session: AuthSessionSummary): void {
+		Alert.alert(
+			"Sign out this device?",
+			"That device will need to link again or sign in.",
+			[
+				{ text: "Cancel", style: "cancel" },
+				{
+					text: "Sign out",
+					style: "destructive",
+					onPress: () => {
+						setSessionsBusy(true);
+						setSessionsError(null);
+						void revokeSession(session.id)
+							.then(loadSessions)
+							.catch((sessionError: unknown) =>
+								setSessionsError(describeAuthError(sessionError)),
+							)
+							.finally(() => setSessionsBusy(false));
+					},
+				},
+			],
+		);
+	}
+
+	function confirmRevokeOthers(): void {
+		Alert.alert(
+			"Sign out other devices?",
+			"Every other session for this guest or account will be revoked.",
+			[
+				{ text: "Cancel", style: "cancel" },
+				{
+					text: "Sign out others",
+					style: "destructive",
+					onPress: () => {
+						setSessionsBusy(true);
+						setSessionsError(null);
+						void revokeOtherSessions()
+							.then(loadSessions)
+							.catch((sessionError: unknown) =>
+								setSessionsError(describeAuthError(sessionError)),
+							)
+							.finally(() => setSessionsBusy(false));
+					},
+				},
+			],
+		);
+	}
 
 	function formatDeviceTime(expiresAt: string): string {
 		const date = new Date(expiresAt);
@@ -313,6 +393,66 @@ export default function HomeScreen() {
 								</ThemedText>
 							)}
 
+							<ThemedView type="backgroundElement" style={styles.card}>
+								<ThemedText type="smallBold">Devices</ThemedText>
+								<ThemedText type="small" themeColor="textSecondary">
+									Signed-in and linked devices for this{" "}
+									{isGuest ? "guest" : "account"}.
+								</ThemedText>
+								{sessions === null ? (
+									<ThemedText type="small" themeColor="textSecondary">
+										Loading devices…
+									</ThemedText>
+								) : (
+									sessions.map((session) => (
+										<View key={session.id} style={styles.deviceRow}>
+											<View style={styles.deviceMain}>
+												<ThemedText type="smallBold">
+													{session.current ? "This device" : "Other device"}
+												</ThemedText>
+												<ThemedText type="small" themeColor="textSecondary">
+													Since {session.createdAt.slice(0, 10)} · last used{" "}
+													{session.lastSeenAt.slice(0, 10)}
+												</ThemedText>
+											</View>
+											{session.current ? null : (
+												<Pressable
+													accessibilityRole="button"
+													disabled={sessionsBusy}
+													onPress={() => confirmRevokeSession(session)}
+													style={({ pressed }) => pressed && styles.pressed}
+												>
+													<ThemedText type="link" style={styles.errorText}>
+														Sign out
+													</ThemedText>
+												</Pressable>
+											)}
+										</View>
+									))
+								)}
+								<View style={styles.deviceActions}>
+									<AuthButton
+										label="Refresh devices"
+										onPress={() => void loadSessions()}
+										variant="secondary"
+										busy={sessionsBusy}
+									/>
+									{sessions !== null && sessions.length > 1 ? (
+										<AuthButton
+											label="Sign out other devices"
+											onPress={confirmRevokeOthers}
+											variant="secondary"
+											busy={sessionsBusy}
+										/>
+									) : null}
+								</View>
+								{sessionsError === null ? null : (
+									<ThemedText type="small" style={styles.errorText}>
+										{sessionsError}
+									</ThemedText>
+								)}
+							</ThemedView>
+
 							{merge !== null && merge.conflictMemberIds.length > 0 ? (
 								<ThemedView type="backgroundElement" style={styles.card}>
 									<ThemedText type="smallBold">
@@ -446,6 +586,17 @@ const styles = StyleSheet.create({
 	confirm: {
 		gap: Spacing.two,
 	},
+	deviceRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		gap: Spacing.three,
+		paddingVertical: Spacing.two,
+		borderTopWidth: StyleSheet.hairlineWidth,
+		borderTopColor: "rgba(127,127,127,0.3)",
+	},
+	deviceMain: { flex: 1, gap: Spacing.half },
+	deviceActions: { gap: Spacing.two },
 	deviceTokenCode: {
 		fontSize: 14,
 		flexWrap: "wrap",

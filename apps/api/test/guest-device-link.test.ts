@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import {
 	authExchangeResponseSchema,
+	authSessionListResponseSchema,
 	guestDeviceTokenCreateResponseSchema,
 } from "@fairshare/shared";
 import * as v from "valibot";
@@ -153,5 +154,168 @@ describe("guest device links", () => {
 
 		now = new Date(now.getTime() + DEVICE_LINK_TTL_MS + 1000);
 		expect((await redeem(app, deviceToken.token)).status).toBe(401);
+	});
+});
+
+describe("session management", () => {
+	test("lists and revokes a linked device session", async () => {
+		const app = createTestApp();
+		const guest = await createSession(app);
+		const tokenResponse = await createToken(app, guest.token);
+		const deviceToken = v.parse(
+			guestDeviceTokenCreateResponseSchema,
+			await tokenResponse.json(),
+		);
+		const linkResponse = await redeem(app, deviceToken.token);
+		const linked = v.parse(
+			authExchangeResponseSchema,
+			await linkResponse.json(),
+		);
+		if (linked.token === undefined) {
+			throw new Error("Expected a bearer token");
+		}
+
+		const listResponse = await app.request(
+			"/auth/sessions",
+			{ headers: { Authorization: `Bearer ${guest.token}` } },
+			env,
+		);
+		expect(listResponse.status).toBe(200);
+		const sessions = v.parse(
+			authSessionListResponseSchema,
+			await listResponse.json(),
+		).sessions;
+		expect(sessions).toHaveLength(2);
+		expect(sessions.filter((session) => session.current)).toHaveLength(1);
+		const other = sessions.find((session) => !session.current);
+		if (other === undefined) {
+			throw new Error("Expected a linked session");
+		}
+
+		const revokeResponse = await app.request(
+			"/auth/sessions/revoke",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${guest.token}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ sessionId: other.id }),
+			},
+			env,
+		);
+		expect(revokeResponse.status).toBe(204);
+		expect(
+			(
+				await app.request(
+					"/auth/session",
+					{ headers: { Authorization: `Bearer ${linked.token}` } },
+					env,
+				)
+			).status,
+		).toBe(401);
+		expect(
+			(
+				await app.request(
+					"/auth/session",
+					{ headers: { Authorization: `Bearer ${guest.token}` } },
+					env,
+				)
+			).status,
+		).toBe(200);
+	});
+
+	test("revokes all other sessions and rejects cross-principal revocation", async () => {
+		const app = createTestApp();
+		const guest = await createSession(app);
+		const otherPrincipal = await createSession(app);
+		const tokenResponse = await createToken(app, guest.token);
+		const deviceToken = v.parse(
+			guestDeviceTokenCreateResponseSchema,
+			await tokenResponse.json(),
+		);
+		const linkResponse = await redeem(app, deviceToken.token);
+		const linked = v.parse(
+			authExchangeResponseSchema,
+			await linkResponse.json(),
+		);
+		if (linked.token === undefined) {
+			throw new Error("Expected a bearer token");
+		}
+
+		const listResponse = await app.request(
+			"/auth/sessions",
+			{ headers: { Authorization: `Bearer ${guest.token}` } },
+			env,
+		);
+		const sessions = v.parse(
+			authSessionListResponseSchema,
+			await listResponse.json(),
+		).sessions;
+		const other = sessions.find((session) => !session.current);
+		if (other === undefined) {
+			throw new Error("Expected a linked session");
+		}
+
+		expect(
+			(
+				await app.request(
+					"/auth/sessions/revoke",
+					{
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${otherPrincipal.token}`,
+							"Content-Type": "application/json",
+						},
+						body: JSON.stringify({ sessionId: other.id }),
+					},
+					env,
+				)
+			).status,
+		).toBe(404);
+		expect(
+			(
+				await app.request(
+					"/auth/sessions/revoke",
+					{
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${guest.token}`,
+							"Content-Type": "application/json",
+						},
+						body: JSON.stringify({
+							sessionId: sessions.find((s) => s.current)?.id,
+						}),
+					},
+					env,
+				)
+			).status,
+		).toBe(400);
+
+		const revokeOthers = await app.request(
+			"/auth/sessions/revoke-others",
+			{ method: "POST", headers: { Authorization: `Bearer ${guest.token}` } },
+			env,
+		);
+		expect(revokeOthers.status).toBe(200);
+		expect(await revokeOthers.json()).toEqual({ revokedCount: 1 });
+		expect(
+			(
+				await app.request(
+					"/auth/session",
+					{ headers: { Authorization: `Bearer ${linked.token}` } },
+					env,
+				)
+			).status,
+		).toBe(401);
+		expect(
+			(
+				await app.request(
+					"/auth/session",
+					{ headers: { Authorization: `Bearer ${guest.token}` } },
+					env,
+				)
+			).status,
+		).toBe(200);
 	});
 });

@@ -2,8 +2,10 @@ import { env } from "cloudflare:test";
 import * as schema from "@fairshare/db";
 import {
 	consumeRateLimit,
+	createGuestDeviceToken,
 	createGuestPrincipal,
 	type Database,
+	guestDeviceTokens,
 	rateLimits,
 	sessions,
 	upsertSession,
@@ -94,5 +96,44 @@ describe("scheduled cleanup", () => {
 		expect(remainingRateLimits.map((row) => row.key)).toEqual([
 			"auth.exchange:new:2",
 		]);
+	});
+
+	it("deletes used and expired guest device tokens", async () => {
+		const db = makeDb();
+		const principal = await createGuestPrincipal(db, {
+			id: crypto.randomUUID(),
+			now,
+		});
+		const expired = await createGuestDeviceToken(db, {
+			id: crypto.randomUUID(),
+			principalId: principal.id,
+			tokenHash: crypto.randomUUID(),
+			now: new Date(now.getTime() - 2 * HOUR_MS),
+			expiresAt: new Date(now.getTime() - HOUR_MS),
+		});
+		const used = await createGuestDeviceToken(db, {
+			id: crypto.randomUUID(),
+			principalId: principal.id,
+			tokenHash: crypto.randomUUID(),
+			now,
+			expiresAt: new Date(now.getTime() + HOUR_MS),
+		});
+		const active = await createGuestDeviceToken(db, {
+			id: crypto.randomUUID(),
+			principalId: principal.id,
+			tokenHash: crypto.randomUUID(),
+			now,
+			expiresAt: new Date(now.getTime() + HOUR_MS),
+		});
+
+		const result = await runCleanup(db, now);
+		expect(result.deletedGuestDeviceTokens).toBe(2);
+
+		const remaining = await db
+			.select({ id: guestDeviceTokens.id })
+			.from(guestDeviceTokens);
+		expect(remaining).toEqual([{ id: active.id }]);
+		expect(remaining.map((row) => row.id)).not.toContain(expired.id);
+		expect(remaining.map((row) => row.id)).not.toContain(used.id);
 	});
 });

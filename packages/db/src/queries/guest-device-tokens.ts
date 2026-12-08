@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lte, or } from "drizzle-orm";
 
 import type { GuestDeviceToken } from "../schema";
 import { guestDeviceTokens } from "../schema";
@@ -66,4 +66,21 @@ export async function consumeGuestDeviceToken(
 		)
 		.returning({ principalId: guestDeviceTokens.principalId });
 	return rows[0]?.principalId ?? null;
+}
+
+/** Removes consumed and expired guest device tokens during scheduled cleanup. */
+export async function deleteExpiredGuestDeviceTokens(
+	db: Database,
+	now: Date,
+): Promise<number> {
+	const rows = await db
+		.delete(guestDeviceTokens)
+		.where(
+			or(
+				lte(guestDeviceTokens.expiresAt, now),
+				isNotNull(guestDeviceTokens.usedAt),
+			),
+		)
+		.returning({ id: guestDeviceTokens.id });
+	return rows.length;
 }

@@ -2,12 +2,18 @@ import {
 	consumeGuestDeviceToken,
 	createGuestDeviceToken,
 	getPrincipal,
+	listActiveSessionsForPrincipal,
+	revokeOtherSessions,
+	revokeOwnedSession,
 	revokeSession,
 } from "@fairshare/db";
 import {
 	type AuthExchangeResponse,
+	type AuthSessionListResponse,
 	type AuthSessionResponse,
+	type AuthSessionRevokeOthersResponse,
 	authExchangeInputSchema,
+	authSessionRevokeInputSchema,
 	type GuestDeviceTokenCreateResponse,
 	guestDeviceLinkInputSchema,
 } from "@fairshare/shared";
@@ -42,6 +48,11 @@ const AUTH_EXCHANGE_MAX_BODY_BYTES = 16 * 1024;
 
 /** Guest device tokens are one-time and short-lived. */
 const GUEST_DEVICE_TOKEN_TTL_MS = 10 * 60 * 1000;
+const GUEST_DEVICE_TOKEN_CREATE_LIMIT = {
+	limit: 10,
+	windowMs: 60 * 60 * 1000,
+} as const;
+const SESSION_REVOKE_MAX_BODY_BYTES = 4 * 1024;
 
 export interface AuthRouteDeps {
 	readonly now: () => Date;
@@ -149,6 +160,21 @@ export function createAuthRoutes(deps: AuthRouteDeps): Hono<AppEnv> {
 			);
 		}
 		const now = deps.now();
+		const decision = await checkRateLimit(c.get("db"), {
+			scope: "auth.guestDeviceToken",
+			identifier: auth.principal.id,
+			config: GUEST_DEVICE_TOKEN_CREATE_LIMIT,
+			now,
+			pepper: c.env.RATE_LIMIT_PEPPER,
+		});
+		if (!decision.allowed) {
+			throw new ApiError(
+				429,
+				"rate_limited",
+				"Too many device-link codes; try again later",
+				{ retryAfterSeconds: decision.retryAfterSeconds },
+			);
+		}
 		const token = generateSessionToken();
 		const expiresAt = new Date(now.getTime() + GUEST_DEVICE_TOKEN_TTL_MS);
 		await createGuestDeviceToken(c.get("db"), {
@@ -251,6 +277,77 @@ export function createAuthRoutes(deps: AuthRouteDeps): Hono<AppEnv> {
 			return c.json({ ...response, token: issued.token }, 200);
 		},
 	);
+
+	router.get("/sessions", async (c) => {
+		const auth = requireAuthContext(c);
+		const now = deps.now();
+		const active = await listActiveSessionsForPrincipal(c.get("db"), {
+			principalId: auth.principal.id,
+			now,
+		});
+		return c.json(
+			{
+				sessions: active.map((session) => ({
+					id: session.id,
+					createdAt: session.createdAt.toISOString(),
+					lastSeenAt: session.lastSeenAt.toISOString(),
+					expiresAt: session.expiresAt.toISOString(),
+					absoluteExpiresAt: session.absoluteExpiresAt.toISOString(),
+					current: session.id === auth.session.id,
+				})),
+			} satisfies AuthSessionListResponse,
+			200,
+		);
+	});
+
+	router.post(
+		"/sessions/revoke",
+		bodyLimit({
+			maxSize: SESSION_REVOKE_MAX_BODY_BYTES,
+			onError: () => {
+				throw new ApiError(
+					413,
+					"payload_too_large",
+					"Request body is too large",
+				);
+			},
+		}),
+		async (c) => {
+			const auth = requireAuthContext(c);
+			const body = await parseJsonBody(c, authSessionRevokeInputSchema);
+			if (body.sessionId === auth.session.id) {
+				throw new ApiError(
+					400,
+					"bad_request",
+					"Use sign out to end this session",
+				);
+			}
+			const revoked = await revokeOwnedSession(c.get("db"), {
+				principalId: auth.principal.id,
+				sessionId: body.sessionId,
+				revokedAt: deps.now(),
+			});
+			if (!revoked) {
+				throw new ApiError(404, "not_found", "Session not found");
+			}
+			return c.body(null, 204);
+		},
+	);
+
+	router.post("/sessions/revoke-others", async (c) => {
+		const auth = requireAuthContext(c);
+		const revokedIds = await revokeOtherSessions(c.get("db"), {
+			principalId: auth.principal.id,
+			currentSessionId: auth.session.id,
+			revokedAt: deps.now(),
+		});
+		return c.json(
+			{
+				revokedCount: revokedIds.length,
+			} satisfies AuthSessionRevokeOthersResponse,
+			200,
+		);
+	});
 
 	router.get("/session", (c) => {
 		const auth = requireAuthContext(c);

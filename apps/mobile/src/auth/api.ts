@@ -1,11 +1,15 @@
 import {
 	type ApiErrorBody,
 	type AuthExchangeResponse,
+	type AuthSessionListResponse,
 	type AuthSessionResponse,
+	type AuthSessionRevokeOthersResponse,
 	type AuthTransport,
 	apiErrorSchema,
 	authExchangeResponseSchema,
+	authSessionListResponseSchema,
 	authSessionResponseSchema,
+	authSessionRevokeOthersResponseSchema,
 	type GuestDeviceTokenCreateResponse,
 	guestDeviceTokenCreateResponseSchema,
 } from "@fairshare/shared";
@@ -149,6 +153,75 @@ export async function redeemGuestDeviceToken(input: {
 		throw invalidResponse();
 	}
 	if (input.transport === "cookie" && parsed.output.token !== undefined) {
+		throw invalidResponse();
+	}
+	return parsed.output;
+}
+
+/** Lists the caller's active sessions, marking the current one. */
+export async function listSessions(input: {
+	readonly localToken: string | null;
+	readonly transport: AuthTransport;
+}): Promise<AuthSessionListResponse> {
+	const response = await send(
+		"/auth/sessions",
+		{ method: "GET", headers: withLocalAuthorization(input.localToken) },
+		input.transport === "cookie",
+	);
+	if (!response.ok) {
+		throw await readApiError(response);
+	}
+	const parsed = safeParse(
+		authSessionListResponseSchema,
+		await readJson(response),
+	);
+	if (!parsed.success) {
+		throw invalidResponse();
+	}
+	return parsed.output;
+}
+
+/** Revokes one of the caller's other sessions. */
+export async function revokeSession(input: {
+	readonly sessionId: string;
+	readonly localToken: string | null;
+	readonly transport: AuthTransport;
+}): Promise<void> {
+	const response = await send(
+		"/auth/sessions/revoke",
+		{
+			method: "POST",
+			headers: {
+				...withLocalAuthorization(input.localToken),
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({ sessionId: input.sessionId }),
+		},
+		input.transport === "cookie",
+	);
+	if (!response.ok) {
+		throw await readApiError(response);
+	}
+}
+
+/** Revokes every active session except this device. */
+export async function revokeOtherSessions(input: {
+	readonly localToken: string | null;
+	readonly transport: AuthTransport;
+}): Promise<AuthSessionRevokeOthersResponse> {
+	const response = await send(
+		"/auth/sessions/revoke-others",
+		{ method: "POST", headers: withLocalAuthorization(input.localToken) },
+		input.transport === "cookie",
+	);
+	if (!response.ok) {
+		throw await readApiError(response);
+	}
+	const parsed = safeParse(
+		authSessionRevokeOthersResponseSchema,
+		await readJson(response),
+	);
+	if (!parsed.success) {
 		throw invalidResponse();
 	}
 	return parsed.output;

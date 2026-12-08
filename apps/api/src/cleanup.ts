@@ -1,5 +1,6 @@
 import {
 	type Database,
+	deleteExpiredGuestDeviceTokens,
 	deleteExpiredSessions,
 	deleteRateLimitsBefore,
 } from "@fairshare/db";
@@ -8,6 +9,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface CleanupResult {
 	readonly deletedSessions: number;
+	readonly deletedGuestDeviceTokens: number;
 	readonly deletedRateLimits: number;
 }
 
@@ -22,6 +24,10 @@ export async function runCleanup(
 	now: Date,
 ): Promise<CleanupResult> {
 	const deletedSessionIds = await deleteExpiredSessions(db, now);
+	const deletedGuestDeviceTokens = await deleteExpiredGuestDeviceTokens(
+		db,
+		now,
+	);
 	const deletedRateLimits = await deleteRateLimitsBefore(
 		db,
 		new Date(now.getTime() - DAY_MS),
@@ -29,6 +35,7 @@ export async function runCleanup(
 
 	return {
 		deletedSessions: deletedSessionIds.length,
+		deletedGuestDeviceTokens,
 		deletedRateLimits,
 	};
 }

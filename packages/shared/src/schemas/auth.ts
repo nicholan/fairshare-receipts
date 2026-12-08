@@ -87,6 +87,28 @@ export const authSessionResponseSchema = v.object({
 	session: authSessionSchema,
 });
 
+/** Device/session management. Session ids are opaque but not secret. */
+export const authSessionSummarySchema = v.strictObject({
+	id: idSchema,
+	createdAt: isoTimestampSchema,
+	lastSeenAt: isoTimestampSchema,
+	expiresAt: isoTimestampSchema,
+	absoluteExpiresAt: isoTimestampSchema,
+	current: v.boolean(),
+});
+
+export const authSessionListResponseSchema = v.strictObject({
+	sessions: v.array(authSessionSummarySchema),
+});
+
+export const authSessionRevokeInputSchema = v.strictObject({
+	sessionId: idSchema,
+});
+
+export const authSessionRevokeOthersResponseSchema = v.strictObject({
+	revokedCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
+});
+
 export type PrincipalKind = v.InferOutput<typeof principalKindSchema>;
 
 export type AuthPrincipal = v.InferOutput<typeof authPrincipalSchema>;
@@ -111,6 +133,20 @@ export type GuestDeviceTokenCreateResponse = v.InferOutput<
 
 export type GuestDeviceLinkInput = v.InferOutput<
 	typeof guestDeviceLinkInputSchema
+>;
+
+export type AuthSessionSummary = v.InferOutput<typeof authSessionSummarySchema>;
+
+export type AuthSessionListResponse = v.InferOutput<
+	typeof authSessionListResponseSchema
+>;
+
+export type AuthSessionRevokeInput = v.InferOutput<
+	typeof authSessionRevokeInputSchema
+>;
+
+export type AuthSessionRevokeOthersResponse = v.InferOutput<
+	typeof authSessionRevokeOthersResponseSchema
 >;
 
 export type AuthSessionResponse = v.InferOutput<

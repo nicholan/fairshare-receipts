@@ -2,6 +2,7 @@ import {
 	type AuthMergeResult,
 	type AuthPrincipal,
 	type AuthSession,
+	type AuthSessionListResponse,
 	type GuestDeviceTokenCreateResponse,
 	magicLinkEmailSchema,
 } from "@fairshare/shared";
@@ -25,8 +26,11 @@ import {
 	exchangeSupabaseToken,
 	fetchWithLocalSession,
 	getLocalSession,
+	listSessions as listSessionsRequest,
 	logoutLocalSession,
 	redeemGuestDeviceToken as redeemGuestDeviceTokenRequest,
+	revokeOtherSessions as revokeOtherSessionsRequest,
+	revokeSession as revokeSessionRequest,
 } from "./api";
 import { type AuthCallbackParams, planAuthCallback } from "./callback-params";
 import { getAuthConfig } from "./config";
@@ -92,6 +96,9 @@ export interface AuthContextValue extends AuthState {
 	readonly createGuestDeviceToken: () => Promise<GuestDeviceTokenCreateResponse>;
 	/** Redeem a guest device token on this device (bearer or cookie transport). */
 	readonly redeemGuestDeviceToken: (token: string) => Promise<void>;
+	readonly listSessions: () => Promise<AuthSessionListResponse>;
+	readonly revokeSession: (sessionId: string) => Promise<void>;
+	readonly revokeOtherSessions: () => Promise<number>;
 	readonly retry: () => void;
 	/**
 	 * Restores a still-valid local session after a callback failed (for example
@@ -777,6 +784,29 @@ export function AuthProvider({
 		[applySession, beginAuthEpoch],
 	);
 
+	const listSessions = useCallback(async () => {
+		const localToken = await readLocalSessionToken();
+		return listSessionsRequest({ localToken, transport: authTransport });
+	}, []);
+
+	const revokeSession = useCallback(async (sessionId: string) => {
+		const localToken = await readLocalSessionToken();
+		await revokeSessionRequest({
+			sessionId,
+			localToken,
+			transport: authTransport,
+		});
+	}, []);
+
+	const revokeOtherSessions = useCallback(async () => {
+		const localToken = await readLocalSessionToken();
+		const result = await revokeOtherSessionsRequest({
+			localToken,
+			transport: authTransport,
+		});
+		return result.revokedCount;
+	}, []);
+
 	const signOut = useCallback(async (): Promise<void> => {
 		// Invalidate any in-flight exchange or bootstrap before revoking.
 		beginAuthEpoch();
@@ -851,6 +881,9 @@ export function AuthProvider({
 			signOut,
 			createGuestDeviceToken,
 			redeemGuestDeviceToken,
+			listSessions,
+			revokeSession,
+			revokeOtherSessions,
 			retry,
 			restoreLocalSession,
 			authorizedFetch,
@@ -867,6 +900,9 @@ export function AuthProvider({
 			signOut,
 			createGuestDeviceToken,
 			redeemGuestDeviceToken,
+			listSessions,
+			revokeSession,
+			revokeOtherSessions,
 			state,
 		],
 	);
