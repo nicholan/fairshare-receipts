@@ -284,10 +284,10 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 - `bun run lint` — passed, 212 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 398 tests:
+- `bun run test` — passed 399 tests:
   - 127 `bun:test` cases in `packages/shared` (6 files)
   - 63 `bun:test` cases in `packages/trpc` (2 files)
-  - 148 Vitest cases in `apps/api` (15 files)
+  - 149 Vitest cases in `apps/api` (15 files)
   - 60 `bun:test` cases in `apps/mobile` (13 files)
 - `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/quick-split`, `/quick-split/[splitId]`, `/trip/[tripId]/balances`, `/trip/[tripId]/members`, and `/receipt/*` routes.
 - `cd packages/db && bunx drizzle-kit check` — passed after the quick-split migration.
@@ -344,9 +344,10 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 - **Personal invites are now six characters with a 10-minute expiry.** Existing
   12- or 43-character invites are invalid; generate fresh ones. The short window
   plus the per-IP join limit is the mitigation for the smaller code space.
-- **Placeholder balance attribution is not stress-tested.** Placeholders carry
-  synthetic guest principals and linking/merging is covered by API tests, but
-  end-to-end balances after a recovery merge need a smoke test.
+- **Offline placeholder flow is covered by API tests.** A placeholder can be a
+  payer and claimant, confirmed, and included in balances without joining; the
+  UI now labels claiming as optional. Device smoke after a recovery merge and
+  the generic-code selection path remain.
 - **No image upload/R2, settlement write, or OCR path.**
 - **Signed-out gate is not device-tested.** The tab bar is hidden via
   `NativeTabs hidden`; verify on device that the bar does not flash during

@@ -14,7 +14,9 @@ Each trip has Receipts / Balances / Members bottom tabs;
 switching tabs replaces the current trip route, so the back gesture returns to
 the trips list instead of walking tab history. The Balances tab
 (`/trip/[tripId]/balances`) shows net positions, suggested transfers, and the
-unclaimed bucket from confirmed receipts. Hosts manage members on a dedicated
+unclaimed bucket from confirmed receipts. Offline members do not need the app: the host can add them, assign their
+receipt items and payment, and leave them unclaimed; an optional personal
+invite lets them claim the member later. Hosts manage members on a dedicated
 Members page reached from the Receipts / Balances / Members tab bar; they can
 add placeholder members, generate and share single-use six-character personal
 invites (10-minute expiry), approve generic-code link requests, and rename
