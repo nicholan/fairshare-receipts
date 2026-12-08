@@ -3,6 +3,12 @@
 - **Date:** 2026-12-05
 - **Status:** Accepted
 
+> **Superseded in part by [ADR-0016](0016-settlement-ledger-and-voids.md)
+> (2026-12-08):** the rule that any recorded settlement freezes claims, payment
+> shares, receipt confirmation, and draft replacement is retired. Recorded
+> settlements are now applied to principal-keyed balances and corrected with an
+> explicit host-only void. The rest of this record still applies.
+
 ## Context
 
 The trip shell has no receipt or balance path yet. `receipts` has no payer
@@ -152,6 +158,9 @@ scope.
   moderation) and payment-share replacements are rejected with a conflict.
   Receipt confirmation also rejects a trip with a settlement. Settlement
   void/reopen and post-settlement correction are a separate lifecycle decision.
+  **Superseded by ADR-0016 (2026-12-08):** recorded settlements no longer
+  freeze claims, shares, confirmation, or draft replacement; see that record for
+  the applied-ledger and explicit-void policy.
 - No balance endpoints, OCR, receipt update/correction, or settlement writes are
   added by this ADR.
 
