@@ -163,14 +163,30 @@ export const tripListResponseSchema = v.strictObject({
 	trips: v.array(tripSummarySchema),
 });
 
-const optionalJoinCodeSchema = v.optional(
-	v.pipe(
-		v.string(),
-		v.trim(),
-		v.toUpperCase(),
-		v.regex(JOIN_CODE_REGEX, "Join code must be 6 unambiguous characters"),
-	),
+const normalizedJoinCodeSchema = v.pipe(
+	v.string(),
+	v.trim(),
+	v.toUpperCase(),
+	v.regex(JOIN_CODE_REGEX, "Join code must be 6 unambiguous characters"),
 );
+
+const optionalJoinCodeSchema = v.optional(normalizedJoinCodeSchema);
+
+/** Pre-join lookup for optional offline-member claiming. */
+export const tripJoinPreviewInputSchema = v.strictObject({
+	code: normalizedJoinCodeSchema,
+});
+
+export const tripJoinPreviewMemberSchema = v.strictObject({
+	memberId: idSchema,
+	displayName: displayNameSchema,
+});
+
+export const tripJoinPreviewResponseSchema = v.strictObject({
+	tripName: tripNameSchema,
+	currency: currencyCodeSchema,
+	placeholders: v.array(tripJoinPreviewMemberSchema),
+});
 
 /**
  * Join with exactly one credential: the generic trip join code (optionally
@@ -206,6 +222,21 @@ export const tripJoinInputSchema = v.pipe(
 export const tripJoinCodeResponseSchema = v.strictObject({
 	code: joinCodeSchema,
 	expiresAt: v.nullable(isoTimestampSchema),
+});
+
+/** Host-only recovery candidates: old guest rows and active target members. */
+export const tripRecoveryCandidatesInputSchema = v.strictObject({
+	tripId: idSchema,
+});
+
+export const tripRecoveryCandidateSchema = v.strictObject({
+	memberId: idSchema,
+	displayName: displayNameSchema,
+});
+
+export const tripRecoveryCandidatesResponseSchema = v.strictObject({
+	sources: v.array(tripRecoveryCandidateSchema),
+	targets: v.array(tripRecoveryCandidateSchema),
 });
 
 /** Host-only claim moderation update (ADR-0012). */
@@ -311,6 +342,30 @@ export type TripDetail = v.InferOutput<typeof tripDetailSchema>;
 export type TripListResponse = v.InferOutput<typeof tripListResponseSchema>;
 
 export type TripJoinInput = v.InferOutput<typeof tripJoinInputSchema>;
+
+export type TripJoinPreviewInput = v.InferOutput<
+	typeof tripJoinPreviewInputSchema
+>;
+
+export type TripJoinPreviewMember = v.InferOutput<
+	typeof tripJoinPreviewMemberSchema
+>;
+
+export type TripJoinPreviewResponse = v.InferOutput<
+	typeof tripJoinPreviewResponseSchema
+>;
+
+export type TripRecoveryCandidatesInput = v.InferOutput<
+	typeof tripRecoveryCandidatesInputSchema
+>;
+
+export type TripRecoveryCandidate = v.InferOutput<
+	typeof tripRecoveryCandidateSchema
+>;
+
+export type TripRecoveryCandidatesResponse = v.InferOutput<
+	typeof tripRecoveryCandidatesResponseSchema
+>;
 
 export type TripAddMemberInput = v.InferOutput<typeof tripAddMemberInputSchema>;
 

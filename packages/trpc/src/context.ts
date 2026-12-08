@@ -28,6 +28,8 @@ import type {
 	TripGetInput,
 	TripJoinCodeResponse,
 	TripJoinInput,
+	TripJoinPreviewInput,
+	TripJoinPreviewResponse,
 	TripLinkMemberInput,
 	TripLinkMemberResponse,
 	TripListResponse,
@@ -38,6 +40,8 @@ import type {
 	TripMemberRenameInput,
 	TripMemberRenameResponse,
 	TripMemberSummary,
+	TripRecoveryCandidatesInput,
+	TripRecoveryCandidatesResponse,
 	TripResolveMemberLinkRequestInput,
 } from "@fairshare/shared";
 
@@ -57,6 +61,19 @@ export type TripJoinResult =
 			readonly reason: "rate_limited";
 			readonly retryAfterSeconds: number;
 	  };
+
+export type TripJoinPreviewResult =
+	| { readonly ok: true; readonly preview: TripJoinPreviewResponse }
+	| { readonly ok: false; readonly reason: "invalid_code" }
+	| {
+			readonly ok: false;
+			readonly reason: "rate_limited";
+			readonly retryAfterSeconds: number;
+	  };
+
+export type TripRecoveryCandidatesResult =
+	| { readonly ok: true; readonly candidates: TripRecoveryCandidatesResponse }
+	| { readonly ok: false; readonly reason: "not_found" | "forbidden" };
 
 export type TripJoinCodeResult =
 	| { readonly ok: true; readonly joinCode: TripJoinCodeResponse }
@@ -202,6 +219,11 @@ export interface TripService {
 	/** Returns null when the trip is missing or the caller may not access it. */
 	get(input: TripGetInput, caller: Caller): Promise<TripDetail | null>;
 	join(input: TripJoinInput, caller: Caller): Promise<TripJoinResult>;
+	/** Pre-join lookup of unclaimed placeholders for a valid join code. */
+	getJoinPreview(
+		input: TripJoinPreviewInput,
+		caller: Caller,
+	): Promise<TripJoinPreviewResult>;
 	/** Host-only placeholder creation (ADR-0013). */
 	addMember(
 		input: TripAddMemberInput,
@@ -217,6 +239,11 @@ export interface TripService {
 		input: TripGetInput,
 		caller: Caller,
 	): Promise<TripMemberLinkRequestsResult>;
+	/** Host-only candidates for the recovery-link UI. */
+	listRecoveryCandidates(
+		input: TripRecoveryCandidatesInput,
+		caller: Caller,
+	): Promise<TripRecoveryCandidatesResult>;
 	/** Host-only recovery: merge an orphaned guest member into a new member. */
 	linkMember(
 		input: TripLinkMemberInput,

@@ -30,6 +30,39 @@ export async function countTripMembers(
 	return row?.count ?? 0;
 }
 
+/** Principal kind for each membership; used for host-only recovery options. */
+export async function listTripMemberKinds(
+	db: Database,
+	tripId: string,
+): Promise<
+	{
+		readonly memberId: string;
+		readonly principalId: string;
+		readonly kind: "guest" | "account";
+	}[]
+> {
+	const rows = await db
+		.select({
+			memberId: tripMembers.id,
+			principalId: tripMembers.principalId,
+			kind: principals.kind,
+		})
+		.from(tripMembers)
+		.innerJoin(principals, eq(principals.id, tripMembers.principalId))
+		.where(eq(tripMembers.tripId, tripId));
+	return rows.flatMap((row) =>
+		row.principalId === null
+			? []
+			: [
+					{
+						memberId: row.memberId,
+						principalId: row.principalId,
+						kind: row.kind,
+					},
+				],
+	);
+}
+
 /** Loads one membership row in a trip, including placeholders and history. */
 export async function getTripMember(
 	db: Database,

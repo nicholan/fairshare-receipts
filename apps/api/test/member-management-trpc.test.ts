@@ -4,11 +4,13 @@ import type {
 	TripBalance,
 	TripDetail,
 	TripJoinCodeResponse,
+	TripJoinPreviewResponse,
 	TripLinkMemberResponse,
 	TripMemberInviteCreateResponse,
 	TripMemberLinkRequestResolveResponse,
 	TripMemberLinkRequestsResponse,
 	TripMemberSummary,
+	TripRecoveryCandidatesResponse,
 } from "@fairshare/shared";
 import { describe, expect, test } from "vitest";
 
@@ -179,6 +181,81 @@ async function assignClaim(
 }
 
 describe("placeholder members and invites", () => {
+	test("previews only offline members for a valid join code", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const guest = await createSession(app);
+		const outsider = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		await joinWithCode(app, guest.token, host.token, trip.id, "Guest");
+		const alice = await addMember(app, host.token, trip.id, "Alice");
+		const bob = await addMember(app, host.token, trip.id, "Bob");
+		const code = await joinCodeFor(app, host.token, trip.id);
+
+		const preview = await readSuccess<TripJoinPreviewResponse>(
+			await trpcGet(app, outsider.token, "trip.getJoinPreview", { code }),
+		);
+		expect(preview.tripName).toBe("Members trip");
+		expect(preview.placeholders.map((member) => member.memberId)).toEqual([
+			alice.memberId,
+			bob.memberId,
+		]);
+		expect(
+			(
+				await trpcGet(app, outsider.token, "trip.getJoinPreview", {
+					code: "ZZZZZZ",
+				})
+			).status,
+		).toBe(404);
+	});
+
+	test("lists host-only recovery candidates without hosts or placeholders", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const guestA = await createSession(app);
+		const guestB = await createSession(app);
+		const outsider = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		const a = await joinWithCode(
+			app,
+			guestA.token,
+			host.token,
+			trip.id,
+			"Alex",
+		);
+		const b = await joinWithCode(app, guestB.token, host.token, trip.id, "Bo");
+		await addMember(app, host.token, trip.id, "Offline");
+
+		const candidates = await readSuccess<TripRecoveryCandidatesResponse>(
+			await trpcGet(app, host.token, "trip.listRecoveryCandidates", {
+				tripId: trip.id,
+			}),
+		);
+		expect(candidates.sources.map((member) => member.memberId)).toEqual([
+			a.viewerMemberId,
+			b.viewerMemberId,
+		]);
+		expect(candidates.targets.map((member) => member.memberId)).toEqual([
+			a.viewerMemberId,
+			b.viewerMemberId,
+		]);
+
+		expect(
+			(
+				await trpcGet(app, guestA.token, "trip.listRecoveryCandidates", {
+					tripId: trip.id,
+				})
+			).status,
+		).toBe(403);
+		expect(
+			(
+				await trpcGet(app, outsider.token, "trip.listRecoveryCandidates", {
+					tripId: trip.id,
+				})
+			).status,
+		).toBe(404);
+	});
+
 	test("host adds a placeholder and only the host can manage members", async () => {
 		const app = createTestApp();
 		const host = await createSession(app);

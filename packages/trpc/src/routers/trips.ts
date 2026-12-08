@@ -7,6 +7,8 @@ import {
 	tripGetInputSchema,
 	tripJoinCodeResponseSchema,
 	tripJoinInputSchema,
+	tripJoinPreviewInputSchema,
+	tripJoinPreviewResponseSchema,
 	tripLinkMemberInputSchema,
 	tripLinkMemberResponseSchema,
 	tripListResponseSchema,
@@ -17,6 +19,8 @@ import {
 	tripMemberRenameInputSchema,
 	tripMemberRenameResponseSchema,
 	tripMemberSummarySchema,
+	tripRecoveryCandidatesInputSchema,
+	tripRecoveryCandidatesResponseSchema,
 	tripResolveMemberLinkRequestInputSchema,
 } from "@fairshare/shared";
 import { TRPCError } from "@trpc/server";
@@ -66,6 +70,27 @@ export const tripRouter = router({
 			}
 			// Nonexistent, expired, locked, and per-code-limited attempts are
 			// deliberately indistinguishable.
+			throw new TRPCError({
+				code: "NOT_FOUND",
+				message: "That join code is not valid or has expired",
+			});
+		}),
+
+	getJoinPreview: protectedProcedure
+		.input(tripJoinPreviewInputSchema)
+		.output(tripJoinPreviewResponseSchema)
+		.query(async ({ ctx, input }) => {
+			const result = await ctx.services.trips.getJoinPreview(input, ctx.caller);
+			if (result.ok) {
+				return result.preview;
+			}
+			if (result.reason === "rate_limited") {
+				throw new TRPCError({
+					code: "TOO_MANY_REQUESTS",
+					message: "Too many join attempts; try again later",
+					cause: { retryAfterSeconds: result.retryAfterSeconds },
+				});
+			}
 			throw new TRPCError({
 				code: "NOT_FOUND",
 				message: "That join code is not valid or has expired",
@@ -168,6 +193,26 @@ export const tripRouter = router({
 				code: "NOT_FOUND",
 				message: "Link request not found",
 			});
+		}),
+
+	listRecoveryCandidates: protectedProcedure
+		.input(tripRecoveryCandidatesInputSchema)
+		.output(tripRecoveryCandidatesResponseSchema)
+		.query(async ({ ctx, input }) => {
+			const result = await ctx.services.trips.listRecoveryCandidates(
+				input,
+				ctx.caller,
+			);
+			if (result.ok) {
+				return result.candidates;
+			}
+			if (result.reason === "forbidden") {
+				throw new TRPCError({
+					code: "FORBIDDEN",
+					message: "Only the trip host can view recovery candidates",
+				});
+			}
+			throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
 		}),
 
 	linkMember: protectedProcedure

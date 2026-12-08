@@ -33,6 +33,7 @@ import {
 	listReceiptItems,
 	listReceiptPaymentShares,
 	listReceiptSummariesForTrip,
+	listTripMemberKinds,
 	listTripMemberPrincipals,
 	listTripMembers,
 	listTripsForPrincipal,
@@ -86,11 +87,13 @@ import {
 	type TripGetInput,
 	type TripJoinCodeResponse,
 	type TripJoinInput,
+	type TripJoinPreviewInput,
 	type TripLinkMemberInput,
 	type TripListResponse,
 	type TripMemberInviteCreateInput,
 	type TripMemberRenameInput,
 	type TripMemberSummary,
+	type TripRecoveryCandidatesInput,
 	type TripResolveMemberLinkRequestInput,
 	toCents,
 } from "@fairshare/shared";
@@ -706,6 +709,69 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			return { ok: true as const, trip: detail };
 		},
 
+		async getJoinPreview(input: TripJoinPreviewInput, _caller: AuthPrincipal) {
+			const attempt = options.joinAttempt;
+			if (attempt === undefined) {
+				throw new Error("Join attempt context is missing");
+			}
+			const attemptNow = now();
+			const ipDecision = await checkRateLimit(db, {
+				scope: "trip.joinPreview.ip",
+				identifier: attempt.identifier,
+				config: attempt.ipRateLimit ?? DEFAULT_JOIN_IP_RATE_LIMIT,
+				now: attemptNow,
+				pepper: attempt.pepper,
+			});
+			if (!ipDecision.allowed) {
+				return {
+					ok: false as const,
+					reason: "rate_limited" as const,
+					retryAfterSeconds: ipDecision.retryAfterSeconds,
+				};
+			}
+			const codeDecision = await checkRateLimit(db, {
+				scope: "trip.joinPreview.code",
+				identifier: input.code,
+				config: attempt.codeRateLimit ?? DEFAULT_JOIN_CODE_RATE_LIMIT,
+				now: attemptNow,
+				pepper: attempt.pepper,
+			});
+			if (!codeDecision.allowed) {
+				return { ok: false as const, reason: "invalid_code" as const };
+			}
+
+			const trip = await findTripByJoinCode(db, input.code);
+			if (
+				trip === null ||
+				trip.joinCodeExpiresAt === null ||
+				trip.joinCodeExpiresAt.getTime() <= attemptNow.getTime() ||
+				(trip.joinCodeLockedUntil !== null &&
+					trip.joinCodeLockedUntil.getTime() > attemptNow.getTime())
+			) {
+				return { ok: false as const, reason: "invalid_code" as const };
+			}
+
+			const members = await listTripMembers(db, trip.id);
+			return {
+				ok: true as const,
+				preview: {
+					tripName: trip.name,
+					currency: trip.currency,
+					placeholders: members
+						.filter(
+							(member) =>
+								member.placeholder &&
+								member.removedAt === null &&
+								member.mergedIntoMemberId === null,
+						)
+						.map((member) => ({
+							memberId: member.id,
+							displayName: member.displayName,
+						})),
+				},
+			};
+		},
+
 		async addMember(input: TripAddMemberInput, caller: AuthPrincipal) {
 			const access = await findTripAccess(db, {
 				tripId: input.tripId,
@@ -814,6 +880,50 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 							createdAt: request.createdAt.toISOString(),
 						};
 					}),
+				},
+			};
+		},
+
+		async listRecoveryCandidates(
+			input: TripRecoveryCandidatesInput,
+			caller: AuthPrincipal,
+		) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (!access.member.isHost) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			const members = await listTripMembers(db, access.trip.id);
+			const kinds = new Map(
+				(await listTripMemberKinds(db, access.trip.id)).map((row) => [
+					row.memberId,
+					row.kind,
+				]),
+			);
+			const eligible = members.filter(
+				(member) =>
+					member.removedAt === null &&
+					member.mergedIntoMemberId === null &&
+					!member.placeholder &&
+					!member.isHost,
+			);
+			const toCandidate = (member: TripMember) => ({
+				memberId: member.id,
+				displayName: member.displayName,
+			});
+			return {
+				ok: true as const,
+				candidates: {
+					sources: eligible
+						.filter((member) => kinds.get(member.id) === "guest")
+						.map(toCandidate),
+					targets: eligible.map(toCandidate),
 				},
 			};
 		},

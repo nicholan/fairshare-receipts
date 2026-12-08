@@ -182,6 +182,18 @@ function makeServices(
 		list: async () => ({ trips: [summary] }),
 		get: async ({ tripId }) => (tripId === "trip_1" ? detail : null),
 		join: async () => ({ ok: true, trip: detail }),
+		getJoinPreview: async () => ({
+			ok: true,
+			preview: {
+				tripName: "Lisbon trip",
+				currency: "EUR",
+				placeholders: [{ memberId: "member_2", displayName: "Alice" }],
+			},
+		}),
+		listRecoveryCandidates: async () => ({
+			ok: true,
+			candidates: { sources: [], targets: [] },
+		}),
 		getJoinCode: async () => ({
 			ok: true,
 			joinCode: { code: "ABCD23", expiresAt: null },
@@ -1245,5 +1257,87 @@ describe("quick split procedures", () => {
 				tipCents: toCents(0),
 			}),
 		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	});
+});
+
+describe("join preview and recovery procedures", () => {
+	test("returns a normalized join preview", async () => {
+		const received: unknown[] = [];
+		const services = makeServices({
+			getJoinPreview: async (input) => {
+				received.push(input);
+				return {
+					ok: true,
+					preview: {
+						tripName: "Lisbon trip",
+						currency: "EUR",
+						placeholders: [{ memberId: "member_2", displayName: "Alice" }],
+					},
+				};
+			},
+		});
+
+		await expect(
+			makeCaller(caller, services).trip.getJoinPreview({ code: " abcd23 " }),
+		).resolves.toMatchObject({
+			tripName: "Lisbon trip",
+			placeholders: [{ memberId: "member_2" }],
+		});
+		expect(received).toEqual([{ code: "ABCD23" }]);
+	});
+
+	test("maps preview failures and rate limits", async () => {
+		const invalid = makeServices({
+			getJoinPreview: async () => ({ ok: false, reason: "invalid_code" }),
+		});
+		await expect(
+			makeCaller(caller, invalid).trip.getJoinPreview({ code: "ABCD23" }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+		const limited = makeServices({
+			getJoinPreview: async () => ({
+				ok: false,
+				reason: "rate_limited",
+				retryAfterSeconds: 30,
+			}),
+		});
+		await expect(
+			makeCaller(caller, limited).trip.getJoinPreview({ code: "ABCD23" }),
+		).rejects.toMatchObject({
+			code: "TOO_MANY_REQUESTS",
+			cause: { retryAfterSeconds: 30 },
+		});
+	});
+
+	test("lists recovery candidates and rejects non-hosts", async () => {
+		const services = makeServices({
+			listRecoveryCandidates: async () => ({
+				ok: true,
+				candidates: {
+					sources: [{ memberId: "member_2", displayName: "Guest" }],
+					targets: [{ memberId: "member_3", displayName: "New" }],
+				},
+			}),
+		});
+		await expect(
+			makeCaller(caller, services).trip.listRecoveryCandidates({
+				tripId: "trip_1",
+			}),
+		).resolves.toEqual({
+			sources: [{ memberId: "member_2", displayName: "Guest" }],
+			targets: [{ memberId: "member_3", displayName: "New" }],
+		});
+
+		const forbidden = makeServices({
+			listRecoveryCandidates: async () => ({
+				ok: false,
+				reason: "forbidden",
+			}),
+		});
+		await expect(
+			makeCaller(caller, forbidden).trip.listRecoveryCandidates({
+				tripId: "trip_1",
+			}),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
 	});
 });

@@ -58,6 +58,8 @@ export default function TripMembersScreen() {
 		readonly code: string;
 		readonly expiresAt: string;
 	} | null>(null);
+	const [recoverySourceId, setRecoverySourceId] = useState<string | null>(null);
+	const [recoveryTargetId, setRecoveryTargetId] = useState<string | null>(null);
 
 	const sessionReady = status === "guest" || status === "account";
 	const tripQuery = useQuery({
@@ -75,6 +77,12 @@ export default function TripMembersScreen() {
 	});
 	const linkRequestsQuery = useQuery({
 		...trpc.trip.listMemberLinkRequests.queryOptions({
+			tripId: tripId ?? "",
+		}),
+		enabled: sessionReady && tripId !== null && isHost,
+	});
+	const recoveryQuery = useQuery({
+		...trpc.trip.listRecoveryCandidates.queryOptions({
 			tripId: tripId ?? "",
 		}),
 		enabled: sessionReady && tripId !== null && isHost,
@@ -137,6 +145,27 @@ export default function TripMembersScreen() {
 			});
 		},
 	});
+	const linkMember = useMutation({
+		...trpc.trip.linkMember.mutationOptions(),
+		onSuccess: () => {
+			setRecoverySourceId(null);
+			setRecoveryTargetId(null);
+			if (tripId !== null) {
+				void queryClient.invalidateQueries({
+					queryKey: trpc.trip.get.queryKey({ tripId }),
+				});
+				void queryClient.invalidateQueries({
+					queryKey: trpc.trip.listRecoveryCandidates.queryKey({ tripId }),
+				});
+				void queryClient.invalidateQueries({
+					queryKey: trpc.trip.listMemberLinkRequests.queryKey({ tripId }),
+				});
+				void queryClient.invalidateQueries({
+					queryKey: trpc.balance.getTrip.queryKey({ tripId }),
+				});
+			}
+		},
+	});
 	const rotateJoinCode = useMutation({
 		...trpc.trip.rotateJoinCode.mutationOptions(),
 		onSuccess: (joinCode) => {
@@ -178,6 +207,14 @@ export default function TripMembersScreen() {
 		linkRequestsQuery.error === null
 			? null
 			: describeDomainError(linkRequestsQuery.error);
+	const recoveryError =
+		recoveryQuery.error === null
+			? null
+			: describeDomainError(recoveryQuery.error);
+	const linkMemberError =
+		linkMember.error === null ? null : describeDomainError(linkMember.error);
+	const recoverySources = recoveryQuery.data?.sources ?? [];
+	const recoveryTargets = recoveryQuery.data?.targets ?? [];
 	const placeholders =
 		trip?.members.filter((member) => member.isPlaceholder) ?? [];
 	const pendingLinks = linkRequestsQuery.data?.requests ?? [];
@@ -219,6 +256,38 @@ export default function TripMembersScreen() {
 					text: "New code",
 					style: "destructive",
 					onPress: () => rotateJoinCode.mutate({ tripId: tripId ?? "" }),
+				},
+			],
+		);
+	}
+
+	function confirmRecovery(): void {
+		if (trip === undefined) {
+			return;
+		}
+		const source = recoverySources.find(
+			(member) => member.memberId === recoverySourceId,
+		);
+		const target = recoveryTargets.find(
+			(member) => member.memberId === recoveryTargetId,
+		);
+		if (source === undefined || target === undefined) {
+			return;
+		}
+		Alert.alert(
+			"Link these members?",
+			`${source.displayName}'s claims and payment shares move to ${target.displayName}. This cannot be undone.`,
+			[
+				{ text: "Cancel", style: "cancel" },
+				{
+					text: "Link members",
+					style: "destructive",
+					onPress: () =>
+						linkMember.mutate({
+							tripId: trip.id,
+							sourceMemberId: source.memberId,
+							targetMemberId: target.memberId,
+						}),
 				},
 			],
 		);
@@ -413,6 +482,106 @@ export default function TripMembersScreen() {
 							)}
 						</ThemedView>
 					)}
+
+					{isHost &&
+					trip !== undefined &&
+					recoverySources.length > 0 &&
+					recoveryTargets.length > 1 ? (
+						<ThemedView type="backgroundElement" style={styles.card}>
+							<ThemedText type="smallBold">Recover a member</ThemedText>
+							<ThemedText type="small" themeColor="textSecondary">
+								If someone lost access, move an old guest membership’s claims
+								and payment shares into their new membership. This cannot be
+								undone.
+							</ThemedText>
+							<ThemedText type="smallBold">Old guest membership</ThemedText>
+							<View style={styles.recoveryList}>
+								{recoverySources.map((member) => {
+									const selected = member.memberId === recoverySourceId;
+									return (
+										<Pressable
+											key={member.memberId}
+											accessibilityRole="button"
+											accessibilityState={{ selected }}
+											onPress={() => {
+												setRecoverySourceId(member.memberId);
+												if (member.memberId === recoveryTargetId) {
+													setRecoveryTargetId(null);
+												}
+											}}
+											style={({ pressed }) => [
+												styles.recoveryOption,
+												{
+													backgroundColor: selected
+														? theme.backgroundSelected
+														: theme.background,
+													borderColor: selected
+														? theme.accent
+														: theme.backgroundSelected,
+												},
+												pressed && styles.pressed,
+											]}
+										>
+											<ThemedText type="small">{member.displayName}</ThemedText>
+										</Pressable>
+									);
+								})}
+							</View>
+							<ThemedText type="smallBold">New membership</ThemedText>
+							<View style={styles.recoveryList}>
+								{recoveryTargets
+									.filter((member) => member.memberId !== recoverySourceId)
+									.map((member) => {
+										const selected = member.memberId === recoveryTargetId;
+										return (
+											<Pressable
+												key={member.memberId}
+												accessibilityRole="button"
+												accessibilityState={{ selected }}
+												onPress={() => setRecoveryTargetId(member.memberId)}
+												style={({ pressed }) => [
+													styles.recoveryOption,
+													{
+														backgroundColor: selected
+															? theme.backgroundSelected
+															: theme.background,
+														borderColor: selected
+															? theme.accent
+															: theme.backgroundSelected,
+													},
+													pressed && styles.pressed,
+												]}
+											>
+												<ThemedText type="small">
+													{member.displayName}
+												</ThemedText>
+											</Pressable>
+										);
+									})}
+							</View>
+							<AuthButton
+								label="Link members"
+								onPress={confirmRecovery}
+								variant="secondary"
+								disabled={
+									recoverySourceId === null ||
+									recoveryTargetId === null ||
+									linkMember.isPending
+								}
+								busy={linkMember.isPending}
+							/>
+							{recoveryError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{recoveryError}
+								</ThemedText>
+							)}
+							{linkMemberError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{linkMemberError}
+								</ThemedText>
+							)}
+						</ThemedView>
+					) : null}
 
 					{isHost && trip !== undefined ? (
 						<ThemedView type="backgroundElement" style={styles.card}>
@@ -679,6 +848,17 @@ const styles = StyleSheet.create({
 		flexDirection: "row",
 		alignItems: "center",
 		gap: Spacing.two,
+	},
+	recoveryList: {
+		flexDirection: "row",
+		flexWrap: "wrap",
+		gap: Spacing.two,
+	},
+	recoveryOption: {
+		borderWidth: 1,
+		borderRadius: Spacing.two,
+		paddingHorizontal: Spacing.three,
+		paddingVertical: Spacing.two,
 	},
 	placeholderRow: {
 		flexDirection: "row",

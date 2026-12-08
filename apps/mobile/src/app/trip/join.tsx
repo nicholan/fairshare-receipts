@@ -1,5 +1,5 @@
 import { MEMBER_INVITE_CODE_REGEX } from "@fairshare/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import {
@@ -35,6 +35,18 @@ export default function JoinTripScreen() {
 	const [memberInviteCode, setMemberInviteCode] = useState("");
 	const [displayName, setDisplayName] = useState("");
 	const [openSection, setOpenSection] = useState<JoinSection>("code");
+	const [selectedPlaceholderId, setSelectedPlaceholderId] = useState<
+		string | null
+	>(null);
+	const sessionReady = status === "guest" || status === "account";
+	const previewQuery = useQuery({
+		...trpc.trip.getJoinPreview.queryOptions({ code }),
+		enabled: sessionReady && isCompleteJoinCode(code),
+	});
+	const placeholders = previewQuery.data?.placeholders ?? [];
+	const selectedPlaceholder = placeholders.find(
+		(member) => member.memberId === selectedPlaceholderId,
+	);
 
 	const joinTrip = useMutation({
 		...trpc.trip.join.mutationOptions(),
@@ -67,7 +79,13 @@ export default function JoinTripScreen() {
 		if (!canSubmitCode) {
 			return;
 		}
-		joinTrip.mutate({ code, displayName: trimmedName });
+		joinTrip.mutate({
+			code,
+			displayName: trimmedName,
+			...(selectedPlaceholder === undefined
+				? {}
+				: { linkMemberId: selectedPlaceholder.memberId }),
+		});
 	}
 
 	function submitInvite(): void {
@@ -162,9 +180,10 @@ export default function JoinTripScreen() {
 													autoCapitalize="characters"
 													autoCorrect={false}
 													maxLength={6}
-													onChangeText={(value) =>
-														setCode(normalizeJoinCodeDraft(value))
-													}
+													onChangeText={(value) => {
+														setCode(normalizeJoinCodeDraft(value));
+														setSelectedPlaceholderId(null);
+													}}
 													placeholder="ABCD23"
 													placeholderTextColor={theme.textSecondary}
 													returnKeyType="next"
@@ -182,6 +201,86 @@ export default function JoinTripScreen() {
 													Six characters; excludes 0, O, 1, and I.
 												</ThemedText>
 											</View>
+
+											{isCompleteJoinCode(code) ? (
+												<View style={styles.field}>
+													<ThemedText type="smallBold">
+														Are you one of these offline members?
+													</ThemedText>
+													{previewQuery.isPending ? (
+														<ThemedText type="small" themeColor="textSecondary">
+															Looking up offline members…
+														</ThemedText>
+													) : null}
+													{previewQuery.isError ? (
+														<ThemedText type="small" themeColor="textSecondary">
+															Offline members could not be loaded. You can still
+															join as a new member.
+														</ThemedText>
+													) : null}
+													{placeholders.length === 0 &&
+													previewQuery.isSuccess ? (
+														<ThemedText type="small" themeColor="textSecondary">
+															No offline members are waiting to be claimed.
+														</ThemedText>
+													) : null}
+													{placeholders.length === 0
+														? null
+														: placeholders.map((member) => {
+																const selected =
+																	member.memberId === selectedPlaceholderId;
+																return (
+																	<Pressable
+																		key={member.memberId}
+																		accessibilityRole="button"
+																		accessibilityState={{ selected }}
+																		onPress={() => {
+																			setSelectedPlaceholderId(member.memberId);
+																			if (displayName.trim().length === 0) {
+																				setDisplayName(member.displayName);
+																			}
+																		}}
+																		style={[
+																			styles.placeholderChoice,
+																			{
+																				backgroundColor: selected
+																					? theme.backgroundSelected
+																					: theme.background,
+																				borderColor: selected
+																					? theme.accent
+																					: theme.backgroundSelected,
+																			},
+																		]}
+																	>
+																		<ThemedText
+																			type="small"
+																			style={
+																				selected
+																					? { color: theme.accent }
+																					: undefined
+																			}
+																		>
+																			{member.displayName}
+																		</ThemedText>
+																	</Pressable>
+																);
+															})}
+													{placeholders.length > 0 ? (
+														<Pressable
+															accessibilityRole="button"
+															onPress={() => setSelectedPlaceholderId(null)}
+															style={({ pressed }) => pressed && styles.pressed}
+														>
+															<ThemedText
+																type="link"
+																themeColor="textSecondary"
+															>
+																No, join as a new member
+															</ThemedText>
+														</Pressable>
+													) : null}
+												</View>
+											) : null}
 
 											<View style={styles.field}>
 												<ThemedText type="smallBold">Your name</ThemedText>
@@ -207,8 +306,21 @@ export default function JoinTripScreen() {
 												/>
 											</View>
 
+											{selectedPlaceholder === undefined ? null : (
+												<ThemedText type="small" themeColor="textSecondary">
+													You are asking the host to link this join to{" "}
+													{selectedPlaceholder.displayName}. The host must
+													approve. Until then you join as a new member; the
+													offline member’s history stays unchanged.
+												</ThemedText>
+											)}
+
 											<AuthButton
-												label="Join trip"
+												label={
+													selectedPlaceholder === undefined
+														? "Join trip"
+														: `Request to claim ${selectedPlaceholder.displayName}`
+												}
 												onPress={submitCode}
 												busy={joinTrip.isPending}
 												disabled={!canSubmitCode}
@@ -331,6 +443,12 @@ const styles = StyleSheet.create({
 	sectionTitle: { flex: 1, gap: Spacing.half },
 	sectionBody: { gap: Spacing.three, marginTop: Spacing.three },
 	field: { gap: Spacing.one },
+	placeholderChoice: {
+		borderWidth: 1,
+		borderRadius: Spacing.two,
+		paddingHorizontal: Spacing.three,
+		paddingVertical: Spacing.two,
+	},
 	input: {
 		minHeight: 48,
 		borderWidth: 1,

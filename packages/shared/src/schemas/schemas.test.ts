@@ -46,12 +46,16 @@ import {
 	tripGetInputSchema,
 	tripJoinCodeResponseSchema,
 	tripJoinInputSchema,
+	tripJoinPreviewInputSchema,
+	tripJoinPreviewResponseSchema,
 	tripLinkMemberInputSchema,
 	tripListResponseSchema,
 	tripMemberInviteCreateResponseSchema,
 	tripMemberLinkRequestSchema,
 	tripMemberRenameInputSchema,
 	tripMemberRenameResponseSchema,
+	tripRecoveryCandidatesInputSchema,
+	tripRecoveryCandidatesResponseSchema,
 	tripResolveMemberLinkRequestInputSchema,
 	validateReceiptExtraction,
 } from "./index";
@@ -814,6 +818,33 @@ describe("trip join contracts", () => {
 
 describe("member management contracts", () => {
 	const token = "ABCD23";
+
+	test("normalizes a join preview code and parses placeholders", () => {
+		expect(v.parse(tripJoinPreviewInputSchema, { code: " abcd23 " })).toEqual({
+			code: "ABCD23",
+		});
+		expect(
+			v.parse(tripJoinPreviewResponseSchema, {
+				tripName: "Lisbon",
+				currency: "EUR",
+				placeholders: [{ memberId: "member_1", displayName: "Alice" }],
+			}),
+		).toMatchObject({
+			placeholders: [{ memberId: "member_1", displayName: "Alice" }],
+		});
+	});
+
+	test("parses recovery candidate lists", () => {
+		expect(
+			v.parse(tripRecoveryCandidatesInputSchema, { tripId: "trip_1" }),
+		).toEqual({ tripId: "trip_1" });
+		expect(
+			v.parse(tripRecoveryCandidatesResponseSchema, {
+				sources: [{ memberId: "member_1", displayName: "Old" }],
+				targets: [{ memberId: "member_2", displayName: "New" }],
+			}),
+		).toMatchObject({ sources: [{ memberId: "member_1" }] });
+	});
 
 	test("parses the two join credentials and a link request", () => {
 		expect(
