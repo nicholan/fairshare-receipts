@@ -80,6 +80,13 @@ writes, the remaining member UI, OCR, and deployment remain future work.
     screen with item claimant names and per-person totals. Added 3 shared,
     2 router, and 4 API integration tests (including a guest-merge ownership
     test).
+  - **ADR-0013 completion (2026-12-08).** Added `trip.getJoinPreview`
+    (normalized code, per-IP/per-code limits, unclaimed placeholders only) and
+    the join-screen placeholder selector; choosing one sends `linkMemberId` and
+    creates the existing pending host-approval request. Added host-only
+    `trip.listRecoveryCandidates` (active non-host guest sources and
+    non-placeholder targets) and the Members-page recovery-link flow with a
+    destructive-action confirmation. Added 2 shared, 3 router, and 2 API tests.
   - **Signed-out gate and home cleanup (2026-12-07).** Hiding the native
     tab bar when no guest/account session exists; a root route guard redirects
     protected deep links to Home while allowing `/auth/sign-in`,
@@ -271,8 +278,9 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 ## Git State
 
 - Branch `main`; `origin/main` is at `b353f82` (item assignment and quick split
-  were pushed). Quick-split history/global tabs, saved receipt detail, and their
-  docs are the four local commits ahead of `origin/main`.
+  were pushed). Quick-split history/global tabs, saved receipt detail,
+  ADR-0013 completion, and their docs are the eight local commits ahead of
+  `origin/main`.
 - This session shipped, in order: Android arm64 build hardening, receipt
   list/update + mobile review, modal width fix, split-payment entry, trip
   balances, member rename, ADR-0013, item assignment, quick split, signed-out
@@ -284,12 +292,12 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 - `bun run lint` — passed, 212 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 399 tests:
-  - 127 `bun:test` cases in `packages/shared` (6 files)
-  - 63 `bun:test` cases in `packages/trpc` (2 files)
-  - 149 Vitest cases in `apps/api` (15 files)
+- `bun run test` — passed 406 tests:
+  - 129 `bun:test` cases in `packages/shared` (6 files)
+  - 66 `bun:test` cases in `packages/trpc` (2 files)
+  - 151 Vitest cases in `apps/api` (15 files)
   - 60 `bun:test` cases in `apps/mobile` (13 files)
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/quick-split`, `/quick-split/[splitId]`, `/trip/[tripId]/balances`, `/trip/[tripId]/members`, and `/receipt/*` routes.
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-08; includes the `/quick-split`, `/quick-split/[splitId]`, `/trip/[tripId]/balances`, `/trip/[tripId]/members`, and `/receipt/*` routes.
 - `cd packages/db && bunx drizzle-kit check` — passed after the quick-split migration.
 - `bunx wrangler d1 migrations apply fairshare-db --local` applied `0006_quick_splits.sql`; `0000`–`0006` are applied to local D1 only.
 - `git diff --check` — passed before the implementation commit.
@@ -331,12 +339,11 @@ writes, the remaining member UI, OCR, and deployment remain future work.
   loaded per confirmed receipt, roughly three D1 round trips per receipt.
 - **Balance UI is not device-tested.** The endpoint has API integration tests
   and the web export passes; the new screen needs a device smoke test.
-- **ADR-0013 UI is partially implemented.** Backend (placeholders, invites,
-  approval, recovery, assignment), the dedicated Members page/bottom tab, host
-  add/invite/approve, invite-code join, item assignment, and the Quick receipt
-  calculator/history are built. Still pending: generic-code placeholder
-  selection UI and recovery-link UI. The new member/navigation/assignment/
-  quick-split UI is not device-tested for this revision.
+- **ADR-0013 is implemented; device smoke remains.** Offline placeholders,
+  personal invites, generic-code placeholder selection + host approval,
+  host-only recovery linking, item assignment, and optional claiming are all
+  wired end to end. The member/navigation/assignment/quick-split UI is not
+  device-tested for this revision.
 - **Saved quick split detail is read-only.** The Account history opens the
   receipt header, items, claimant names, and per-person totals, but there is no
   edit or delete yet. A split is a non-authoritative snapshot and never affects
@@ -346,8 +353,8 @@ writes, the remaining member UI, OCR, and deployment remain future work.
   plus the per-IP join limit is the mitigation for the smaller code space.
 - **Offline placeholder flow is covered by API tests.** A placeholder can be a
   payer and claimant, confirmed, and included in balances without joining; the
-  UI now labels claiming as optional. Device smoke after a recovery merge and
-  the generic-code selection path remain.
+  UI labels claiming as optional. Device smoke after a recovery merge and the
+  generic-code selection path remains.
 - **No image upload/R2, settlement write, or OCR path.**
 - **Signed-out gate is not device-tested.** The tab bar is hidden via
   `NativeTabs hidden`; verify on device that the bar does not flash during
@@ -363,17 +370,16 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 ## Next Steps
 
-1. Finish ADR-0013 UI: generic-code placeholder selection and recovery-link
-   UI.
-2. Device-smoke the Quick receipt/Trips/Account tabs, quick-split save/history/
-   detail, item assignment, member management, rename, split-payment, and balance
-   screens, including a placeholder link and a recovery merge.
-3. Design settlement writes and lifecycle, including how a recorded settlement
+1. Device-smoke the Quick receipt/Trips/Account tabs, quick-split save/history/
+   detail, generic-code placeholder selection/host approval, recovery merge,
+   item assignment, member management, rename, split-payment, and balance
+   screens.
+2. Design settlement writes and lifecycle, including how a recorded settlement
    interacts with receipt confirmation, balances, and later claim/share
    changes.
-4. Implement OCR → parser → quality gate → vision-LLM escalation and the
+3. Implement OCR → parser → quality gate → vision-LLM escalation and the
    labeled-corpus evaluation harness.
-5. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
+4. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
    resolution; then, only with explicit authorization, configure remote D1/R2,
    replace the `database_id` placeholder, apply migrations remotely, set
    `RATE_LIMIT_PEPPER`, and deploy.

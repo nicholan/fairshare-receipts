@@ -1,7 +1,7 @@
 # ADR-0013 — Placeholder members, host-approved/per-member invites, recovery linking, and item assignment
 
 - **Date:** 2026-12-07
-- **Status:** Accepted
+- **Status:** Accepted (implemented 2026-12-08)
 - **Supersedes:** the placeholder deferral in ADR-0010 (not its host/session rules)
 
 ## Context
@@ -135,7 +135,7 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
   financial model. Guest snapshots move to the account on a guest→account
   merge.
 
-## Implementation status (2026-12-07)
+## Implementation status (2026-12-08)
 
 - Migration `0005` adds `trip_members.placeholder`, `member_invites`,
   `member_link_requests`, and `member_link_events`.
@@ -150,13 +150,19 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
   with a native Share action, pending link-request approval/denial, and a
   two-card join screen (trip code with display name; personal invite without a
   name). The receipt review screen now has a host/enabled-creator item
-  assignment panel backed by `claim.assign`.
+  assignment panel backed by `claim.assign`. The generic-code join screen
+  lists unclaimed placeholders from `trip.getJoinPreview`; selecting one sends
+  `linkMemberId` and creates a pending request for host approval.
 - The single-receipt quick-split calculator is implemented as a local-first
   screen: local people, items, per-item assignments, tax/tip, per-person totals,
   and the unclaimed bucket, all via `splitReceipt`. ADR-0014 adds optional
   account-scoped history saving; the calculator works without it.
-- Still to build: generic-code placeholder selection UI and recovery-link UI.
-  Rename shipped separately.
+- Host recovery is complete: `trip.listRecoveryCandidates` supplies old guest
+  sources and new-member targets (hosts and placeholders excluded), and the
+  Members page links them through `trip.linkMember` after a destructive-action
+  confirmation.
+- Remaining follow-up: device smoke and the existing settlement/identity
+  work; no ADR-0013 functionality is outstanding.
 
 ## Consequences
 
@@ -167,11 +173,12 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
   trip join code also remains six characters, but personal codes expire after
   10 minutes and are single-use.
 - New procedures: `trip.addMember`, `trip.renameMember`,
-  `trip.createMemberInvite`, `trip.listMemberLinkRequests`,
-  `trip.resolveMemberLinkRequest`, `claim.assign`; `trip.join` gains
-  `memberInviteCode` and `linkMemberId`.
-- Trip member DTOs gain `isPlaceholder`; join results may expose a pending
-  link request for the generic-code flow.
+  `trip.createMemberInvite`, `trip.getJoinPreview`,
+  `trip.listMemberLinkRequests`, `trip.resolveMemberLinkRequest`,
+  `trip.listRecoveryCandidates`, `trip.linkMember`, and `claim.assign`;
+  `trip.join` gains `memberInviteCode` and `linkMemberId`.
+- Trip member DTOs gain `isPlaceholder`; pending generic-code link requests are
+  visible to the host on the Members page.
 - Balances, receipt claims, payment-share validation, and membership
   authorization must treat placeholders as active members without granting
   them authentication.

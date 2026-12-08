@@ -20,8 +20,10 @@ invite lets them claim the member later. Hosts manage members on a dedicated
 Members page reached from the Receipts / Balances / Members tab bar; they can
 add placeholder members, generate and share single-use six-character personal
 invites (10-minute expiry), approve generic-code link requests, and rename
-members. Join has two expanding cards: the six-character trip code (with a
-display name) and the personal invite code (no display name needed).
+members. Join has two expanding cards: the six-character trip code (with a display name
+and an optional offline-member selection for host approval) and the personal
+invite code (no display name needed). Hosts also get a recovery-link card for
+merging an old guest membership into a new member.
 
 A signed-out visitor, with no guest or account session, stays on the
 Account/front page: the native tab bar is hidden and the route guard redirects
