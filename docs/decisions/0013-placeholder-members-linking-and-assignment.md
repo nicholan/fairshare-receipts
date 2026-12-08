@@ -43,6 +43,10 @@ append-only `item_claim_events`, and confirmed-only balances.
 
 ### Two invite modes
 
+- **Offline by default.** A placeholder can be used immediately for item
+  assignment, payment shares, and balances without joining or claiming. The
+  host, or anyone else in the trip, must never wait for a placeholder to
+  activate; claiming is an optional future step.
 - **Generic join code + host approval.** A joiner using the trip's join code
   joins normally (a new member row). They may select a placeholder, which
   creates a pending `member_link_requests` row; the host lists and approves or

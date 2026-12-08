@@ -449,7 +449,9 @@ export default function ReceiptDetailScreen() {
 																<View style={styles.assignRow}>
 																	<ThemedText type="small">
 																		{member.displayName}
-																		{member.isPlaceholder ? " (unclaimed)" : ""}
+																		{member.isPlaceholder
+																			? " (not joined)"
+																			: ""}
 																		{member.memberId === receipt.viewerMemberId
 																			? " (you)"
 																			: ""}

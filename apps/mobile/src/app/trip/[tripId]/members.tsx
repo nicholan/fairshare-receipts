@@ -371,7 +371,7 @@ export default function TripMembersScreen() {
 																	type="small"
 																	themeColor="textSecondary"
 																>
-																	Unclaimed
+																	Not joined
 																</ThemedText>
 															) : null}
 															{member.isHost ? (
@@ -418,8 +418,9 @@ export default function TripMembersScreen() {
 						<ThemedView type="backgroundElement" style={styles.card}>
 							<ThemedText type="smallBold">Add members</ThemedText>
 							<ThemedText type="small" themeColor="textSecondary">
-								Add people before they join. You can assign their items after
-								the receipt is confirmed.
+								Offline members do not need the app. Assign their items and
+								payment now; they can claim the member later with an optional
+								invite.
 							</ThemedText>
 							<View style={styles.addMemberRow}>
 								<TextInput
@@ -454,7 +455,7 @@ export default function TripMembersScreen() {
 
 							{placeholders.length === 0 ? null : (
 								<>
-									<ThemedText type="smallBold">Unclaimed members</ThemedText>
+									<ThemedText type="smallBold">Offline members</ThemedText>
 									{placeholders.map((member) => (
 										<View key={member.memberId} style={styles.placeholderRow}>
 											<ThemedText type="small">{member.displayName}</ThemedText>
@@ -469,7 +470,9 @@ export default function TripMembersScreen() {
 												}
 												style={({ pressed }) => pressed && styles.pressed}
 											>
-												<ThemedText type="linkPrimary">Get invite</ThemedText>
+												<ThemedText type="linkPrimary">
+													Optional invite
+												</ThemedText>
 											</Pressable>
 										</View>
 									))}
@@ -485,7 +488,8 @@ export default function TripMembersScreen() {
 										{memberInvite.code}
 									</ThemedText>
 									<ThemedText type="small" themeColor="textSecondary">
-										Single use. Expires at{" "}
+										Optional: lets this person claim the member and its history.
+										Single use, expires at{" "}
 										{formatInviteTime(memberInvite.expiresAt)}. Send it
 										privately.
 									</ThemedText>
@@ -515,7 +519,7 @@ export default function TripMembersScreen() {
 							)}
 							{pendingLinks.length === 0 ? null : (
 								<>
-									<ThemedText type="smallBold">Link requests</ThemedText>
+									<ThemedText type="smallBold">Claim requests</ThemedText>
 									{pendingLinks.map((request) => (
 										<View key={request.requestId} style={styles.linkRequestRow}>
 											<ThemedText type="small" style={styles.linkRequestText}>

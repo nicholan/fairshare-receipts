@@ -1,6 +1,7 @@
 import type {
 	ItemClaimSetResponse,
 	ReceiptDetail,
+	TripBalance,
 	TripDetail,
 	TripJoinCodeResponse,
 	TripLinkMemberResponse,
@@ -364,6 +365,67 @@ describe("placeholder members and invites", () => {
 				})
 			).status,
 		).toBe(409);
+	});
+
+	test("an offline placeholder does not block confirmation or balances", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const guest = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		await joinWithCode(app, guest.token, host.token, trip.id, "Guest");
+		const alice = await addMember(app, host.token, trip.id, "Alice");
+		const receipt = await createReceipt(app, host.token, trip.id);
+
+		expect(
+			(
+				await trpcPost(app, host.token, "receipt.setPaymentShares", {
+					receiptId: receipt.id,
+					shares: [
+						{ memberId: trip.viewerMemberId, amountCents: 1000 },
+						{ memberId: alice.memberId, amountCents: 1000 },
+					],
+				})
+			).status,
+		).toBe(200);
+		expect(
+			(
+				await trpcPost(app, host.token, "receipt.confirm", {
+					receiptId: receipt.id,
+				})
+			).status,
+		).toBe(200);
+		const itemId = receipt.items[0]?.id;
+		if (itemId === undefined) {
+			throw new Error("Expected an item");
+		}
+		expect(
+			(await assignClaim(app, host.token, itemId, alice.memberId)).status,
+		).toBe(200);
+
+		// Alice never joins or claims the placeholder; the guest can still use
+		// the trip and see the host-assigned balance.
+		const balance = await readSuccess<TripBalance>(
+			await trpcGet(app, guest.token, "balance.getTrip", {
+				tripId: trip.id,
+			}),
+		);
+		expect(balance.confirmedReceiptCount).toBe(1);
+		expect(
+			balance.members.find((member) => member.memberId === alice.memberId),
+		).toMatchObject({
+			displayName: "Alice",
+			paidCents: 1000,
+			owedCents: 2000,
+			netCents: -1000,
+		});
+		expect(
+			balance.members.find((member) => member.memberId === trip.viewerMemberId),
+		).toMatchObject({ paidCents: 1000, owedCents: 0, netCents: 1000 });
+		expect(
+			(await getTrip(app, host.token, trip.id)).members.find(
+				(member) => member.memberId === alice.memberId,
+			),
+		).toMatchObject({ isPlaceholder: true });
 	});
 
 	test("host recovery links an orphaned guest to a new membership", async () => {
