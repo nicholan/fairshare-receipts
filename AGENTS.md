@@ -14,7 +14,7 @@ FairShare Receipts is a Bun monorepo for collaborative receipt splitting: scan a
 - `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; auth REST routes and the tRPC fetch mount exist, with trip, receipt create/get/list/update/confirm, payment-share, claim assignment, balance, quick-split history, guest device-link, member-management, and member-rename procedures wired to D1.
 - `packages/trpc` — Pure tRPC v11 router, context ports, and error formatter; type-only root export, runtime router subpath (`@fairshare/trpc`).
 - `packages/shared` — Pure TypeScript types, Valibot schemas, and domain/math helpers (money, split, debts, trip/receipt/claim DTOs).
-- `packages/db` — Drizzle schema, queries, and migrations (nineteen tables; identity, session, rate-limit, trip creation/read, member placeholders/invites/linking, quick-split history snapshots, receipt creation/confirmation, receipt list summaries, guarded draft replacement, confirmed-receipt balance reads, payment-share, claim/audit, and cross-trip integrity query helpers implemented; migrations `0000`–`0007`).
+- `packages/db` — Drizzle schema, queries, and migrations (nineteen tables; identity, session, rate-limit, trip creation/read, member placeholders/invites/linking, quick-split history snapshots, receipt creation/confirmation, receipt list summaries, guarded draft replacement, confirmed-receipt balance reads, payment-share, claim/audit, and cross-trip integrity query helpers implemented; migrations `0000`–`0008`).
 - `docs/` — Architecture baseline and ADRs.
 - `.agent/` — Session handoff state (`HANDOFF.md`, committed at the end of each session) and its template.
 

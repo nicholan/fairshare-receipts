@@ -81,6 +81,13 @@ and one canonical membership.
   `/auth/sessions/revoke` and `/auth/sessions/revoke-others` revoke owned
   sessions. The Account tab exposes the device list and sign-out actions. The
   local session cap (10 per principal) still applies.
+- Migration `0008` adds `sessions.revoked_remotely`. A remote sign-out is durable:
+  `/auth/exchange` refuses to recreate a local session from the same Supabase
+  session id, so a revoked account device cannot silently re-authenticate itself.
+  Explicit local sign-out keeps the existing re-exchange behavior. The mobile
+  client also revalidates its local session when the app returns to the
+  foreground, so a remotely revoked guest device signs out without waiting for
+  its next domain request.
 - A device created through a guest token has a local session but no Supabase
   session; if that local session expires, the guest needs a new device token or
   host recovery. This is acceptable until guests have a durable auth method.

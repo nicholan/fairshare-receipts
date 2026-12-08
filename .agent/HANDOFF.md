@@ -84,7 +84,10 @@ writes, the remaining member UI, OCR, and deployment remain future work.
     `/auth/sessions/revoke`, and `/auth/sessions/revoke-others`, with an Account
     Devices card, per-session revocation, and sign-out-others. Guest device
     tokens now have a per-principal creation limit and are deleted when used or
-    expired by the scheduled cleanup. Added 2 API and 2 shared tests.
+    expired by the scheduled cleanup. Remote revocation is durable via
+    `sessions.revoked_remotely`; `/auth/exchange` refuses to resurrect a
+    remotely revoked Supabase session, and the mobile client revalidates on
+    foreground. Added 3 API and 2 shared session tests.
   - **Guest device links and recovery (2026-12-08, ADR-0015).** Added migration
     `0007` (`guest_device_tokens`) and one-time full-account guest device tokens
     (`/auth/guest-device-token`, `/auth/guest-device-link`) that create a second
@@ -298,8 +301,9 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 - Branch `main`; `origin/main` is at `b353f82` (item assignment and quick split
   were pushed). Quick-split history/global tabs, saved receipt detail,
-  ADR-0013 completion, guest device links/recovery, session management, and
-  their docs are the twelve local commits ahead of `origin/main`.
+  ADR-0013 completion, guest device links/recovery, session management, durable
+  remote revocation, and their docs are the fourteen local commits ahead of
+  `origin/main`.
 - This session shipped, in order: Android arm64 build hardening, receipt
   list/update + mobile review, modal width fix, split-payment entry, trip
   balances, member rename, ADR-0013, item assignment, quick split, signed-out
@@ -311,14 +315,14 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 - `bun run lint` — passed, 216 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 419 tests:
+- `bun run test` — passed 420 tests:
   - 133 `bun:test` cases in `packages/shared` (6 files)
   - 66 `bun:test` cases in `packages/trpc` (2 files)
-  - 160 Vitest cases in `apps/api` (16 files)
+  - 161 Vitest cases in `apps/api` (16 files)
   - 60 `bun:test` cases in `apps/mobile` (13 files)
 - `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-08; includes `/auth/link-device`, `/quick-split`, `/quick-split/[splitId]`, `/trip/[tripId]/balances`, `/trip/[tripId]/members`, and `/receipt/*`.
-- `cd packages/db && bunx drizzle-kit check` — passed after the guest-device-token migration.
-- `bunx wrangler d1 migrations apply fairshare-db --local` applied `0007_guest_device_tokens.sql`; `0000`–`0007` are applied to local D1 only.
+- `cd packages/db && bunx drizzle-kit check` — passed after the remote-revocation migration.
+- `bunx wrangler d1 migrations apply fairshare-db --local` applied `0008_session_remote_revocation.sql`; `0000`–`0008` are applied to local D1 only.
 - `git diff --check` — passed before the implementation commit.
 - `bun run lint`, `bun run typecheck` — re-run and passed on 2026-12-07 after
   the Android build change.
