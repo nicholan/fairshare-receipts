@@ -5,6 +5,7 @@ import {
 	type Database,
 	findIdentity,
 	getAccount,
+	isSupabaseSessionRemotelyRevoked,
 	type MergeGuestResult,
 	mergeGuestIntoAccount,
 	type Principal,
@@ -74,6 +75,19 @@ export async function exchangeSupabaseToken(
 		email: claims.email,
 		now: input.now,
 	});
+	if (
+		await isSupabaseSessionRemotelyRevoked(db, {
+			principalId: principal.id,
+			supabaseSessionId: claims.sessionId,
+		})
+	) {
+		throw new ApiError(
+			401,
+			"unauthorized",
+			"This session was signed out from another device",
+		);
+	}
+
 	await syncVerifiedEmail(db, {
 		principal,
 		subject: claims.subject,

@@ -445,7 +445,7 @@ export async function revokeOwnedSession(
 ): Promise<boolean> {
 	const revoked = await db
 		.update(sessions)
-		.set({ revokedAt: input.revokedAt })
+		.set({ revokedAt: input.revokedAt, revokedRemotely: true })
 		.where(
 			and(
 				eq(sessions.id, input.sessionId),
@@ -455,6 +455,29 @@ export async function revokeOwnedSession(
 		)
 		.returning({ id: sessions.id });
 	return revoked.length > 0;
+}
+
+/** True when this Supabase session was explicitly signed out remotely. */
+export async function isSupabaseSessionRemotelyRevoked(
+	db: Database,
+	input: {
+		readonly principalId: string;
+		readonly supabaseSessionId: string;
+	},
+): Promise<boolean> {
+	const [row] = await db
+		.select({ id: sessions.id })
+		.from(sessions)
+		.where(
+			and(
+				eq(sessions.principalId, input.principalId),
+				eq(sessions.supabaseSessionId, input.supabaseSessionId),
+				eq(sessions.revokedRemotely, true),
+				isNotNull(sessions.revokedAt),
+			),
+		)
+		.limit(1);
+	return row !== undefined;
 }
 
 /** Revokes every other active session for a principal. */
@@ -468,7 +491,7 @@ export async function revokeOtherSessions(
 ): Promise<string[]> {
 	const revoked = await db
 		.update(sessions)
-		.set({ revokedAt: input.revokedAt })
+		.set({ revokedAt: input.revokedAt, revokedRemotely: true })
 		.where(
 			and(
 				eq(sessions.principalId, input.principalId),
@@ -576,7 +599,11 @@ export async function deleteExpiredSessions(
 			or(
 				lte(sessions.expiresAt, cutoff),
 				lte(sessions.absoluteExpiresAt, cutoff),
-				and(isNotNull(sessions.revokedAt), lte(sessions.revokedAt, cutoff)),
+				and(
+					isNotNull(sessions.revokedAt),
+					lte(sessions.revokedAt, cutoff),
+					eq(sessions.revokedRemotely, false),
+				),
 			),
 		)
 		.returning({ id: sessions.id });

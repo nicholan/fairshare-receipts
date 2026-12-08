@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `revoked_remotely` integer DEFAULT false NOT NULL;

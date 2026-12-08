@@ -19,6 +19,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { AppState } from "react-native";
 import { safeParse } from "valibot";
 
 import {
@@ -855,6 +856,37 @@ export function AuthProvider({
 		didBootstrapRef.current = true;
 		void bootstrap();
 	}, [bootstrap]);
+
+	// Re-check the local session when the app returns to the foreground. This
+	// makes a remote session revocation visible without waiting for the next
+	// domain request, and still allows a normal Supabase refresh when the local
+	// session expired.
+	useEffect(() => {
+		if (state.status !== "guest" && state.status !== "account") {
+			return;
+		}
+		const subscription = AppState.addEventListener("change", (next) => {
+			if (next !== "active") {
+				return;
+			}
+			void (async () => {
+				const localToken = await readLocalSessionToken();
+				const local = await getLocalSession(localToken, authTransport);
+				if (local !== null) {
+					applySession(
+						{
+							principal: local.principal,
+							session: local.session,
+						},
+						authEpochRef.current,
+					);
+					return;
+				}
+				await refreshLocalSession();
+			})().catch(() => undefined);
+		});
+		return () => subscription.remove();
+	}, [applySession, refreshLocalSession, state.status]);
 
 	// Deliberately no Supabase SIGNED_OUT -> local-session listener. The D1
 	// session is authoritative and outlives Supabase token refreshes; only the

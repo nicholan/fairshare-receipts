@@ -99,7 +99,14 @@ export default function HomeScreen() {
 						setSessionsBusy(true);
 						setSessionsError(null);
 						void revokeSession(session.id)
-							.then(loadSessions)
+							.then(async () => {
+								setSessions((current) =>
+									current === null
+										? null
+										: current.filter((entry) => entry.id !== session.id),
+								);
+								await loadSessions();
+							})
 							.catch((sessionError: unknown) =>
 								setSessionsError(describeAuthError(sessionError)),
 							)

@@ -100,6 +100,13 @@ export const sessions = sqliteTable(
 			mode: "timestamp_ms",
 		}).notNull(),
 		revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+		/**
+		 * A remote sign-out is durable: exchange must not recreate a local
+		 * session from the same Supabase session id.
+		 */
+		revokedRemotely: integer("revoked_remotely", { mode: "boolean" })
+			.notNull()
+			.default(false),
 	},
 	(table) => [
 		uniqueIndex("sessions_token_hash_unique").on(table.tokenHash),

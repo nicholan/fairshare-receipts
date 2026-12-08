@@ -9,7 +9,11 @@ import { describe, expect, test } from "vitest";
 
 import {
 	createTestApp,
+	exchangeRequest,
+	readExchange,
 	requireSessionIdCookie,
+	requireToken,
+	signSupabaseToken,
 	TEST_WEB_ORIGIN,
 } from "./auth-helpers";
 import { createSession } from "./trpc-helpers";
@@ -313,6 +317,102 @@ describe("session management", () => {
 				await app.request(
 					"/auth/session",
 					{ headers: { Authorization: `Bearer ${guest.token}` } },
+					env,
+				)
+			).status,
+		).toBe(200);
+	});
+});
+
+describe("durable remote revocation", () => {
+	test("a revoked Supabase-backed session cannot re-exchange itself", async () => {
+		const app = createTestApp();
+		const subject = crypto.randomUUID();
+		const firstSupabaseSession = crypto.randomUUID();
+		const secondSupabaseSession = crypto.randomUUID();
+
+		const firstExchange = await app.request(
+			"/auth/exchange",
+			exchangeRequest(
+				await signSupabaseToken({
+					sub: subject,
+					sessionId: firstSupabaseSession,
+				}),
+			).init,
+			env,
+		);
+		const firstToken = requireToken(await readExchange(firstExchange));
+		const secondExchange = await app.request(
+			"/auth/exchange",
+			exchangeRequest(
+				await signSupabaseToken({
+					sub: subject,
+					sessionId: secondSupabaseSession,
+				}),
+			).init,
+			env,
+		);
+		const secondToken = requireToken(await readExchange(secondExchange));
+
+		const listResponse = await app.request(
+			"/auth/sessions",
+			{ headers: { Authorization: `Bearer ${firstToken}` } },
+			env,
+		);
+		const sessions = v.parse(
+			authSessionListResponseSchema,
+			await listResponse.json(),
+		).sessions;
+		const other = sessions.find((session) => !session.current);
+		if (other === undefined) {
+			throw new Error("Expected a second session");
+		}
+
+		expect(
+			(
+				await app.request(
+					"/auth/sessions/revoke",
+					{
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${firstToken}`,
+							"Content-Type": "application/json",
+						},
+						body: JSON.stringify({ sessionId: other.id }),
+					},
+					env,
+				)
+			).status,
+		).toBe(204);
+
+		expect(
+			(
+				await app.request(
+					"/auth/session",
+					{ headers: { Authorization: `Bearer ${secondToken}` } },
+					env,
+				)
+			).status,
+		).toBe(401);
+
+		// The normal client recovery path must not resurrect the revoked device.
+		const resurrect = await app.request(
+			"/auth/exchange",
+			exchangeRequest(
+				await signSupabaseToken({
+					sub: subject,
+					sessionId: secondSupabaseSession,
+				}),
+			).init,
+			env,
+		);
+		expect(resurrect.status).toBe(401);
+
+		expect(
+			(
+				await app.request(
+					"/auth/session",
+					{ headers: { Authorization: `Bearer ${firstToken}` } },
 					env,
 				)
 			).status,
