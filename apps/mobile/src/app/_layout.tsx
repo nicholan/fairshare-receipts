@@ -57,6 +57,10 @@ export default function RootLayout() {
 								name="auth/sign-in"
 								options={{ presentation: "modal" }}
 							/>
+							<Stack.Screen
+								name="auth/link-device"
+								options={{ presentation: "modal" }}
+							/>
 						</Stack>
 					</TrpcProvider>
 				</AuthProvider>

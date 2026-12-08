@@ -6,6 +6,8 @@ import {
 	authExchangeInputSchema,
 	authExchangeResponseSchema,
 	authSessionResponseSchema,
+	guestDeviceLinkInputSchema,
+	guestDeviceTokenCreateResponseSchema,
 	magicLinkEmailSchema,
 } from "./index";
 
@@ -146,5 +148,39 @@ describe("apiErrorSchema", () => {
 				},
 			}).success,
 		).toBe(false);
+	});
+});
+
+describe("guest device link contracts", () => {
+	const token = "a".repeat(43);
+
+	test("accepts a 32-byte base64url token and transports", () => {
+		expect(
+			v.parse(guestDeviceLinkInputSchema, {
+				token,
+				transport: "bearer",
+			}),
+		).toEqual({ token, transport: "bearer" });
+		expect(
+			v.parse(guestDeviceTokenCreateResponseSchema, {
+				token,
+				expiresAt: "2026-12-08T12:10:00.000Z",
+			}),
+		).toMatchObject({ token });
+	});
+
+	test("rejects short tokens and unknown transports", () => {
+		expect(() =>
+			v.parse(guestDeviceLinkInputSchema, {
+				token: "short",
+				transport: "bearer",
+			}),
+		).toThrow();
+		expect(() =>
+			v.parse(guestDeviceLinkInputSchema, {
+				token,
+				transport: "header",
+			}),
+		).toThrow();
 	});
 });

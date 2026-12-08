@@ -501,6 +501,29 @@ export const memberLinkEvents = sqliteTable(
 );
 
 /**
+ * One-time credentials that let an existing guest device add another device to
+ * the same guest principal. Only the hash is stored; redemption issues a new
+ * local session for the same principal.
+ */
+export const guestDeviceTokens = sqliteTable(
+	"guest_device_tokens",
+	{
+		id: text("id").primaryKey(),
+		principalId: text("principal_id")
+			.notNull()
+			.references(() => principals.id, { onDelete: "cascade" }),
+		tokenHash: text("token_hash").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+		usedAt: integer("used_at", { mode: "timestamp_ms" }),
+	},
+	(table) => [
+		uniqueIndex("guest_device_tokens_hash_unique").on(table.tokenHash),
+		index("guest_device_tokens_principal_id_idx").on(table.principalId),
+	],
+);
+
+/**
  * Account-scoped snapshots of the local quick-split calculator. `payload`
  * stores the validated input and computed per-person shares so history stays
  * stable even if the calculator's allocation rules change later.
@@ -615,6 +638,9 @@ export type NewMemberLinkRequest = typeof memberLinkRequests.$inferInsert;
 
 export type MemberLinkEvent = typeof memberLinkEvents.$inferSelect;
 export type NewMemberLinkEvent = typeof memberLinkEvents.$inferInsert;
+
+export type GuestDeviceToken = typeof guestDeviceTokens.$inferSelect;
+export type NewGuestDeviceToken = typeof guestDeviceTokens.$inferInsert;
 
 export type QuickSplit = typeof quickSplits.$inferSelect;
 export type NewQuickSplit = typeof quickSplits.$inferInsert;

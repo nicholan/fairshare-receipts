@@ -2,6 +2,7 @@ import {
 	type AuthMergeResult,
 	type AuthPrincipal,
 	type AuthSession,
+	type GuestDeviceTokenCreateResponse,
 	magicLinkEmailSchema,
 } from "@fairshare/shared";
 import type { AuthError, Session, SupabaseClient } from "@supabase/supabase-js";
@@ -20,10 +21,12 @@ import {
 import { safeParse } from "valibot";
 
 import {
+	createGuestDeviceToken as createGuestDeviceTokenRequest,
 	exchangeSupabaseToken,
 	fetchWithLocalSession,
 	getLocalSession,
 	logoutLocalSession,
+	redeemGuestDeviceToken as redeemGuestDeviceTokenRequest,
 } from "./api";
 import { type AuthCallbackParams, planAuthCallback } from "./callback-params";
 import { getAuthConfig } from "./config";
@@ -85,6 +88,10 @@ export interface AuthContextValue extends AuthState {
 	) => Promise<OAuthResult>;
 	readonly completeAuthCallback: (params: AuthCallbackParams) => Promise<void>;
 	readonly signOut: () => Promise<void>;
+	/** Create a one-time token for adding another device to this guest account. */
+	readonly createGuestDeviceToken: () => Promise<GuestDeviceTokenCreateResponse>;
+	/** Redeem a guest device token on this device (bearer or cookie transport). */
+	readonly redeemGuestDeviceToken: (token: string) => Promise<void>;
 	readonly retry: () => void;
 	/**
 	 * Restores a still-valid local session after a callback failed (for example
@@ -704,6 +711,72 @@ export function AuthProvider({
 		}
 	}, [applySession, beginAuthEpoch]);
 
+	const createGuestDeviceToken = useCallback(async () => {
+		if (state.principal?.kind !== "guest") {
+			throw new AuthFlowError(
+				"Only guest accounts can create a device-link code.",
+			);
+		}
+		const localToken = await readLocalSessionToken();
+		return createGuestDeviceTokenRequest({
+			localToken,
+			transport: authTransport,
+		});
+	}, [state.principal]);
+
+	const redeemGuestDeviceToken = useCallback(
+		async (token: string): Promise<void> => {
+			const epoch = beginAuthEpoch();
+			const response = await redeemGuestDeviceTokenRequest({
+				token,
+				transport: authTransport,
+			});
+			if (epoch !== authEpochRef.current) {
+				return;
+			}
+
+			if (authTransport === "bearer") {
+				if (response.token === undefined) {
+					throw new AuthFlowError(
+						"The API did not return a local session. Please try again.",
+					);
+				}
+				await writeLocalSessionToken(response.token);
+				applySession(
+					{
+						principal: response.principal,
+						session: response.session,
+						merge: null,
+						email: null,
+					},
+					epoch,
+				);
+				return;
+			}
+
+			const confirmed = await getLocalSession(null, authTransport);
+			if (
+				confirmed === null ||
+				confirmed.principal.id !== response.principal.id ||
+				confirmed.principal.kind !== response.principal.kind
+			) {
+				throw new AuthFlowError(
+					"Your browser did not store the session cookie. Use HTTPS (or localhost) and allow cookies for this site, then try again.",
+				);
+			}
+			applySession(
+				{
+					principal: confirmed.principal,
+					session: confirmed.session,
+					merge: null,
+					email: null,
+				},
+				epoch,
+			);
+		},
+		[applySession, beginAuthEpoch],
+	);
+
 	const signOut = useCallback(async (): Promise<void> => {
 		// Invalidate any in-flight exchange or bootstrap before revoking.
 		beginAuthEpoch();
@@ -776,6 +849,8 @@ export function AuthProvider({
 			signInWithOAuth,
 			completeAuthCallback,
 			signOut,
+			createGuestDeviceToken,
+			redeemGuestDeviceToken,
 			retry,
 			restoreLocalSession,
 			authorizedFetch,
@@ -790,6 +865,8 @@ export function AuthProvider({
 			sendMagicLink,
 			signInWithOAuth,
 			signOut,
+			createGuestDeviceToken,
+			redeemGuestDeviceToken,
 			state,
 		],
 	);

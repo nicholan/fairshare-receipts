@@ -50,7 +50,7 @@ export async function issueSession(
 	db: Database,
 	input: {
 		readonly principalId: string;
-		readonly supabaseSessionId: string;
+		readonly supabaseSessionId: string | null;
 		readonly now: Date;
 		readonly policy: SessionPolicy;
 	},

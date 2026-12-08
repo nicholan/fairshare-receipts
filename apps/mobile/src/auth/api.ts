@@ -6,6 +6,8 @@ import {
 	apiErrorSchema,
 	authExchangeResponseSchema,
 	authSessionResponseSchema,
+	type GuestDeviceTokenCreateResponse,
+	guestDeviceTokenCreateResponseSchema,
 } from "@fairshare/shared";
 import { safeParse } from "valibot";
 
@@ -68,6 +70,74 @@ export async function exchangeSupabaseToken(input: {
 		throw await readApiError(response);
 	}
 
+	const parsed = safeParse(
+		authExchangeResponseSchema,
+		await readJson(response),
+	);
+	if (!parsed.success) {
+		throw invalidResponse();
+	}
+	if (input.transport === "bearer" && parsed.output.token === undefined) {
+		throw invalidResponse();
+	}
+	if (input.transport === "cookie" && parsed.output.token !== undefined) {
+		throw invalidResponse();
+	}
+	return parsed.output;
+}
+
+/**
+ * Creates a one-time token that lets another device add a concurrent session
+ * for the same guest principal. Guest-only; the server rejects accounts.
+ */
+export async function createGuestDeviceToken(input: {
+	readonly localToken: string | null;
+	readonly transport: AuthTransport;
+}): Promise<GuestDeviceTokenCreateResponse> {
+	const response = await send(
+		"/auth/guest-device-token",
+		{
+			method: "POST",
+			headers: withLocalAuthorization(input.localToken),
+		},
+		input.transport === "cookie",
+	);
+	if (!response.ok) {
+		throw await readApiError(response);
+	}
+	const parsed = safeParse(
+		guestDeviceTokenCreateResponseSchema,
+		await readJson(response),
+	);
+	if (!parsed.success) {
+		throw invalidResponse();
+	}
+	return parsed.output;
+}
+
+/**
+ * Redeems a guest device token and returns the new local session. The token is
+ * single-use; the existing device's session is unaffected.
+ */
+export async function redeemGuestDeviceToken(input: {
+	readonly token: string;
+	readonly transport: AuthTransport;
+}): Promise<AuthExchangeResponse> {
+	const response = await send(
+		"/auth/guest-device-link",
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				token: input.token,
+				transport: input.transport,
+			}),
+		},
+		input.transport === "cookie",
+	);
+	if (!response.ok) {
+		throw await readApiError(response);
+	}
 	const parsed = safeParse(
 		authExchangeResponseSchema,
 		await readJson(response),

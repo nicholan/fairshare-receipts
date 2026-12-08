@@ -7,6 +7,7 @@ const PUBLIC_PATHS = new Set([
 	"/auth/sign-in",
 	"/auth/callback",
 	"/auth/captcha",
+	"/auth/link-device",
 ]);
 
 export function isPublicAuthPath(pathname: string): boolean {

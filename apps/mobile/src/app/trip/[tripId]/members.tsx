@@ -57,9 +57,16 @@ export default function TripMembersScreen() {
 		readonly memberName: string;
 		readonly code: string;
 		readonly expiresAt: string;
+		readonly isRecovery: boolean;
 	} | null>(null);
 	const [recoverySourceId, setRecoverySourceId] = useState<string | null>(null);
 	const [recoveryTargetId, setRecoveryTargetId] = useState<string | null>(null);
+	const [placeholderSourceId, setPlaceholderSourceId] = useState<string | null>(
+		null,
+	);
+	const [placeholderTargetId, setPlaceholderTargetId] = useState<string | null>(
+		null,
+	);
 
 	const sessionReady = status === "guest" || status === "account";
 	const tripQuery = useQuery({
@@ -111,6 +118,7 @@ export default function TripMembersScreen() {
 				memberName: member?.displayName ?? "member",
 				code: invite.code,
 				expiresAt: invite.expiresAt,
+				isRecovery: member?.isPlaceholder === false,
 			});
 		},
 	});
@@ -150,6 +158,8 @@ export default function TripMembersScreen() {
 		onSuccess: () => {
 			setRecoverySourceId(null);
 			setRecoveryTargetId(null);
+			setPlaceholderSourceId(null);
+			setPlaceholderTargetId(null);
 			if (tripId !== null) {
 				void queryClient.invalidateQueries({
 					queryKey: trpc.trip.get.queryKey({ tripId }),
@@ -281,6 +291,38 @@ export default function TripMembersScreen() {
 				{ text: "Cancel", style: "cancel" },
 				{
 					text: "Link members",
+					style: "destructive",
+					onPress: () =>
+						linkMember.mutate({
+							tripId: trip.id,
+							sourceMemberId: source.memberId,
+							targetMemberId: target.memberId,
+						}),
+				},
+			],
+		);
+	}
+
+	function confirmPlaceholderMerge(): void {
+		if (trip === undefined) {
+			return;
+		}
+		const source = placeholders.find(
+			(member) => member.memberId === placeholderSourceId,
+		);
+		const target = recoveryTargets.find(
+			(member) => member.memberId === placeholderTargetId,
+		);
+		if (source === undefined || target === undefined) {
+			return;
+		}
+		Alert.alert(
+			"Merge this placeholder?",
+			`${source.displayName}'s item claims and payment shares move to ${target.displayName}. The placeholder is removed. This cannot be undone.`,
+			[
+				{ text: "Cancel", style: "cancel" },
+				{
+					text: "Merge placeholder",
 					style: "destructive",
 					onPress: () =>
 						linkMember.mutate({
@@ -483,10 +525,7 @@ export default function TripMembersScreen() {
 						</ThemedView>
 					)}
 
-					{isHost &&
-					trip !== undefined &&
-					recoverySources.length > 0 &&
-					recoveryTargets.length > 1 ? (
+					{isHost && trip !== undefined && recoverySources.length > 0 ? (
 						<ThemedView type="backgroundElement" style={styles.card}>
 							<ThemedText type="smallBold">Recover a member</ThemedText>
 							<ThemedText type="small" themeColor="textSecondary">
@@ -499,31 +538,53 @@ export default function TripMembersScreen() {
 								{recoverySources.map((member) => {
 									const selected = member.memberId === recoverySourceId;
 									return (
-										<Pressable
+										<View
 											key={member.memberId}
-											accessibilityRole="button"
-											accessibilityState={{ selected }}
-											onPress={() => {
-												setRecoverySourceId(member.memberId);
-												if (member.memberId === recoveryTargetId) {
-													setRecoveryTargetId(null);
-												}
-											}}
-											style={({ pressed }) => [
-												styles.recoveryOption,
-												{
-													backgroundColor: selected
-														? theme.backgroundSelected
-														: theme.background,
-													borderColor: selected
-														? theme.accent
-														: theme.backgroundSelected,
-												},
-												pressed && styles.pressed,
-											]}
+											style={styles.recoverySourceRow}
 										>
-											<ThemedText type="small">{member.displayName}</ThemedText>
-										</Pressable>
+											<Pressable
+												accessibilityRole="button"
+												accessibilityState={{ selected }}
+												onPress={() => {
+													setRecoverySourceId(member.memberId);
+													if (member.memberId === recoveryTargetId) {
+														setRecoveryTargetId(null);
+													}
+												}}
+												style={({ pressed }) => [
+													styles.recoveryOption,
+													styles.recoveryOptionFlex,
+													{
+														backgroundColor: selected
+															? theme.backgroundSelected
+															: theme.background,
+														borderColor: selected
+															? theme.accent
+															: theme.backgroundSelected,
+													},
+													pressed && styles.pressed,
+												]}
+											>
+												<ThemedText type="small">
+													{member.displayName}
+												</ThemedText>
+											</Pressable>
+											<Pressable
+												accessibilityRole="button"
+												disabled={createMemberInvite.isPending}
+												onPress={() =>
+													createMemberInvite.mutate({
+														tripId: trip.id,
+														memberId: member.memberId,
+													})
+												}
+												style={({ pressed }) => pressed && styles.pressed}
+											>
+												<ThemedText type="linkPrimary">
+													Recovery invite
+												</ThemedText>
+											</Pressable>
+										</View>
 									);
 								})}
 							</View>
@@ -575,6 +636,92 @@ export default function TripMembersScreen() {
 									{recoveryError}
 								</ThemedText>
 							)}
+							{linkMemberError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{linkMemberError}
+								</ThemedText>
+							)}
+						</ThemedView>
+					) : null}
+
+					{isHost &&
+					trip !== undefined &&
+					placeholders.length > 0 &&
+					recoveryTargets.length > 0 ? (
+						<ThemedView type="backgroundElement" style={styles.card}>
+							<ThemedText type="smallBold">Merge a placeholder</ThemedText>
+							<ThemedText type="small" themeColor="textSecondary">
+								Someone joined as a new member without selecting their
+								placeholder. Move the placeholder’s claims and payment shares to
+								their membership.
+							</ThemedText>
+							<ThemedText type="smallBold">Placeholder</ThemedText>
+							<View style={styles.recoveryList}>
+								{placeholders.map((member) => {
+									const selected = member.memberId === placeholderSourceId;
+									return (
+										<Pressable
+											key={member.memberId}
+											accessibilityRole="button"
+											accessibilityState={{ selected }}
+											onPress={() => setPlaceholderSourceId(member.memberId)}
+											style={({ pressed }) => [
+												styles.recoveryOption,
+												{
+													backgroundColor: selected
+														? theme.backgroundSelected
+														: theme.background,
+													borderColor: selected
+														? theme.accent
+														: theme.backgroundSelected,
+												},
+												pressed && styles.pressed,
+											]}
+										>
+											<ThemedText type="small">{member.displayName}</ThemedText>
+										</Pressable>
+									);
+								})}
+							</View>
+							<ThemedText type="smallBold">Member to keep</ThemedText>
+							<View style={styles.recoveryList}>
+								{recoveryTargets.map((member) => {
+									const selected = member.memberId === placeholderTargetId;
+									return (
+										<Pressable
+											key={member.memberId}
+											accessibilityRole="button"
+											accessibilityState={{ selected }}
+											onPress={() => setPlaceholderTargetId(member.memberId)}
+											style={({ pressed }) => [
+												styles.recoveryOption,
+												{
+													backgroundColor: selected
+														? theme.backgroundSelected
+														: theme.background,
+													borderColor: selected
+														? theme.accent
+														: theme.backgroundSelected,
+												},
+												pressed && styles.pressed,
+											]}
+										>
+											<ThemedText type="small">{member.displayName}</ThemedText>
+										</Pressable>
+									);
+								})}
+							</View>
+							<AuthButton
+								label="Merge placeholder"
+								onPress={confirmPlaceholderMerge}
+								variant="secondary"
+								disabled={
+									placeholderSourceId === null ||
+									placeholderTargetId === null ||
+									linkMember.isPending
+								}
+								busy={linkMember.isPending}
+							/>
 							{linkMemberError === null ? null : (
 								<ThemedText type="small" style={styles.errorText}>
 									{linkMemberError}
@@ -859,6 +1006,12 @@ const styles = StyleSheet.create({
 		borderRadius: Spacing.two,
 		paddingHorizontal: Spacing.three,
 		paddingVertical: Spacing.two,
+	},
+	recoveryOptionFlex: { flex: 1 },
+	recoverySourceRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: Spacing.two,
 	},
 	placeholderRow: {
 		flexDirection: "row",

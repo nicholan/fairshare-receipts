@@ -42,6 +42,7 @@ import {
 	type QuickSplit,
 	type Receipt,
 	reactivateTripMember,
+	relinkTripMemberPrincipal,
 	removeItemClaim,
 	renameTripMember,
 	replaceReceiptPaymentShares,
@@ -414,11 +415,14 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		});
 		if (
 			member === null ||
-			!member.placeholder ||
 			member.principalId === null ||
 			member.removedAt !== null ||
 			member.mergedIntoMemberId !== null
 		) {
+			return { ok: false as const, reason: "invalid_code" as const };
+		}
+		const memberPrincipal = await getPrincipal(db, member.principalId);
+		if (memberPrincipal === null || memberPrincipal.kind !== "guest") {
 			return { ok: false as const, reason: "invalid_code" as const };
 		}
 
@@ -428,17 +432,31 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		});
 
 		if (existing === null) {
-			const linked = await linkPlaceholderToPrincipal(db, {
-				eventId: createId(),
-				tripId: invite.tripId,
-				placeholderMemberId: member.id,
-				principalId: caller.id,
-				placeholderPrincipalId: member.principalId,
-				actorMemberId: member.id,
-				now: attemptNow,
-			});
-			if (!linked) {
-				return { ok: false as const, reason: "invalid_code" as const };
+			if (member.placeholder) {
+				const linked = await linkPlaceholderToPrincipal(db, {
+					eventId: createId(),
+					tripId: invite.tripId,
+					placeholderMemberId: member.id,
+					principalId: caller.id,
+					placeholderPrincipalId: member.principalId,
+					actorMemberId: member.id,
+					now: attemptNow,
+				});
+				if (!linked) {
+					return { ok: false as const, reason: "invalid_code" as const };
+				}
+			} else {
+				const linked = await relinkTripMemberPrincipal(db, {
+					eventId: createId(),
+					tripId: invite.tripId,
+					memberId: member.id,
+					principalId: caller.id,
+					actorMemberId: member.id,
+					now: attemptNow,
+				});
+				if (!linked) {
+					return { ok: false as const, reason: "invalid_code" as const };
+				}
 			}
 		} else if (existing.id !== member.id) {
 			if (existing.removedAt !== null) {
@@ -453,7 +471,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				sourceMemberId: member.id,
 				targetMemberId: existing.id,
 				actorMemberId: existing.id,
-				kind: "invite",
+				kind: member.placeholder ? "invite" : "recovery",
 				now: attemptNow,
 			});
 		}
@@ -818,10 +836,15 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			});
 			if (
 				member === null ||
-				!member.placeholder ||
+				member.isHost ||
+				member.principalId === null ||
 				member.removedAt !== null ||
 				member.mergedIntoMemberId !== null
 			) {
+				return { ok: false as const, reason: "invalid_member" as const };
+			}
+			const memberPrincipal = await getPrincipal(db, member.principalId);
+			if (memberPrincipal === null || memberPrincipal.kind !== "guest") {
 				return { ok: false as const, reason: "invalid_member" as const };
 			}
 

@@ -1,8 +1,11 @@
-import { formatCents } from "@fairshare/shared";
+import {
+	formatCents,
+	type GuestDeviceTokenCreateResponse,
+} from "@fairshare/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/auth-context";
@@ -26,6 +29,7 @@ export default function HomeScreen() {
 		error,
 		captchaSiteKey,
 		continueAsGuest,
+		createGuestDeviceToken,
 		signOut,
 		retry,
 	} = useAuth();
@@ -45,6 +49,46 @@ export default function HomeScreen() {
 	const [captchaToken, setCaptchaToken] = useState<string | null>(null);
 	const [captchaResetKey, setCaptchaResetKey] = useState(0);
 	const [confirmGuestSignOut, setConfirmGuestSignOut] = useState(false);
+	const [deviceToken, setDeviceToken] =
+		useState<GuestDeviceTokenCreateResponse | null>(null);
+	const [deviceTokenError, setDeviceTokenError] = useState<string | null>(null);
+	const [deviceTokenBusy, setDeviceTokenBusy] = useState(false);
+
+	function formatDeviceTime(expiresAt: string): string {
+		const date = new Date(expiresAt);
+		if (Number.isNaN(date.getTime())) {
+			return "shortly";
+		}
+		return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+	}
+
+	async function createDeviceLink(): Promise<void> {
+		if (deviceTokenBusy) {
+			return;
+		}
+		setDeviceTokenBusy(true);
+		setDeviceTokenError(null);
+		try {
+			setDeviceToken(await createGuestDeviceToken());
+		} catch (tokenError) {
+			setDeviceTokenError(describeAuthError(tokenError));
+		} finally {
+			setDeviceTokenBusy(false);
+		}
+	}
+
+	async function shareDeviceLink(): Promise<void> {
+		if (deviceToken === null) {
+			return;
+		}
+		try {
+			await Share.share({
+				message: `Link this device to my FairShare guest account. Device link code: ${deviceToken.token}. It expires at ${formatDeviceTime(deviceToken.expiresAt)} and works once.`,
+			});
+		} catch {
+			// Sharing can be cancelled or unsupported; the code stays visible.
+		}
+	}
 
 	function resetCaptcha(): void {
 		setCaptchaToken(null);
@@ -157,6 +201,12 @@ export default function HomeScreen() {
 								variant="secondary"
 								disabled={busy !== null}
 							/>
+							<AuthButton
+								label="Have a device link code?"
+								onPress={() => router.push("/auth/link-device")}
+								variant="secondary"
+								disabled={busy !== null}
+							/>
 							{actionError === null ? null : (
 								<ThemedText type="small" style={styles.errorText}>
 									{actionError}
@@ -180,12 +230,20 @@ export default function HomeScreen() {
 								</ThemedText>
 
 								{isGuest ? (
-									<AuthButton
-										label="Save my trips with an account"
-										onPress={() => router.push("/auth/sign-in")}
-										variant="secondary"
-										disabled={busy !== null}
-									/>
+									<>
+										<AuthButton
+											label="Save my trips with an account"
+											onPress={() => router.push("/auth/sign-in")}
+											variant="secondary"
+											disabled={busy !== null}
+										/>
+										<AuthButton
+											label="Link another device"
+											onPress={() => void createDeviceLink()}
+											variant="secondary"
+											busy={deviceTokenBusy}
+										/>
+									</>
 								) : null}
 
 								{confirmGuestSignOut ? (
@@ -226,6 +284,34 @@ export default function HomeScreen() {
 									/>
 								)}
 							</ThemedView>
+
+							{isGuest && deviceToken !== null ? (
+								<ThemedView type="backgroundElement" style={styles.card}>
+									<ThemedText type="smallBold">Device link code</ThemedText>
+									<ThemedText type="small" themeColor="textSecondary">
+										This gives the other device full access to all trips in this
+										guest account. It expires at{" "}
+										{formatDeviceTime(deviceToken.expiresAt)} and works once.
+									</ThemedText>
+									<ThemedText
+										selectable
+										type="code"
+										style={styles.deviceTokenCode}
+									>
+										{deviceToken.token}
+									</ThemedText>
+									<AuthButton
+										label="Share device link"
+										onPress={() => void shareDeviceLink()}
+										variant="secondary"
+									/>
+								</ThemedView>
+							) : null}
+							{deviceTokenError === null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{deviceTokenError}
+								</ThemedText>
+							)}
 
 							{merge !== null && merge.conflictMemberIds.length > 0 ? (
 								<ThemedView type="backgroundElement" style={styles.card}>
@@ -359,6 +445,10 @@ const styles = StyleSheet.create({
 	},
 	confirm: {
 		gap: Spacing.two,
+	},
+	deviceTokenCode: {
+		fontSize: 14,
+		flexWrap: "wrap",
 	},
 	errorText: {
 		color: "#C3392C",

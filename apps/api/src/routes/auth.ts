@@ -1,8 +1,15 @@
-import { revokeSession } from "@fairshare/db";
+import {
+	consumeGuestDeviceToken,
+	createGuestDeviceToken,
+	getPrincipal,
+	revokeSession,
+} from "@fairshare/db";
 import {
 	type AuthExchangeResponse,
 	type AuthSessionResponse,
 	authExchangeInputSchema,
+	type GuestDeviceTokenCreateResponse,
+	guestDeviceLinkInputSchema,
 } from "@fairshare/shared";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -15,7 +22,12 @@ import { type ExchangeResult, exchangeSupabaseToken } from "../auth/exchange";
 import type { SupabaseTokenVerifier } from "../auth/jwt";
 import { requireAuthContext } from "../auth/middleware";
 import { assertAllowedOrigin } from "../auth/origin";
-import { resolveSession, type SessionPolicy } from "../auth/session";
+import {
+	issueSession,
+	resolveSession,
+	type SessionPolicy,
+} from "../auth/session";
+import { generateSessionToken, hashSessionToken } from "../auth/tokens";
 import { ApiError } from "../http/errors";
 import {
 	checkRateLimit,
@@ -27,6 +39,9 @@ import type { AppContext, AppEnv } from "../types";
 
 /** An access token is small; this also bounds unauthenticated JSON parsing. */
 const AUTH_EXCHANGE_MAX_BODY_BYTES = 16 * 1024;
+
+/** Guest device tokens are one-time and short-lived. */
+const GUEST_DEVICE_TOKEN_TTL_MS = 10 * 60 * 1000;
 
 export interface AuthRouteDeps {
 	readonly now: () => Date;
@@ -121,6 +136,119 @@ export function createAuthRoutes(deps: AuthRouteDeps): Hono<AppEnv> {
 				{ ...response, token: result.token } satisfies AuthExchangeResponse,
 				200,
 			);
+		},
+	);
+
+	router.post("/guest-device-token", async (c) => {
+		const auth = requireAuthContext(c);
+		if (auth.principal.kind !== "guest") {
+			throw new ApiError(
+				403,
+				"forbidden",
+				"Only guest accounts can create device-link tokens",
+			);
+		}
+		const now = deps.now();
+		const token = generateSessionToken();
+		const expiresAt = new Date(now.getTime() + GUEST_DEVICE_TOKEN_TTL_MS);
+		await createGuestDeviceToken(c.get("db"), {
+			id: crypto.randomUUID(),
+			principalId: auth.principal.id,
+			tokenHash: await hashSessionToken(token),
+			now,
+			expiresAt,
+		});
+		return c.json(
+			{
+				token,
+				expiresAt: expiresAt.toISOString(),
+			} satisfies GuestDeviceTokenCreateResponse,
+			200,
+		);
+	});
+
+	router.post(
+		"/guest-device-link",
+		bodyLimit({
+			maxSize: AUTH_EXCHANGE_MAX_BODY_BYTES,
+			onError: () => {
+				throw new ApiError(
+					413,
+					"payload_too_large",
+					"Request body is too large",
+				);
+			},
+		}),
+		async (c) => {
+			const now = deps.now();
+			const decision = await checkRateLimit(c.get("db"), {
+				scope: "auth.guestDeviceLink",
+				identifier: clientIdentifier(c.req.raw),
+				config: deps.exchangeRateLimit,
+				now,
+				pepper: c.env.RATE_LIMIT_PEPPER,
+			});
+			if (!decision.allowed) {
+				throw new ApiError(
+					429,
+					"rate_limited",
+					"Too many device-link attempts; try again later",
+					{ retryAfterSeconds: decision.retryAfterSeconds },
+				);
+			}
+
+			const body = await parseJsonBody(c, guestDeviceLinkInputSchema);
+			if (body.transport === "cookie" || readSessionCookie(c) !== null) {
+				assertAllowedOrigin(c, deps.getAllowedOrigins(c));
+			}
+
+			const principalId = await consumeGuestDeviceToken(c.get("db"), {
+				tokenHash: await hashSessionToken(body.token),
+				now,
+			});
+			if (principalId === null) {
+				throw new ApiError(
+					401,
+					"unauthorized",
+					"That device link is not valid or has expired",
+				);
+			}
+			const principal = await getPrincipal(c.get("db"), principalId);
+			if (principal === null || principal.kind !== "guest") {
+				throw new ApiError(
+					401,
+					"unauthorized",
+					"That device link is not valid or has expired",
+				);
+			}
+
+			const issued = await issueSession(c.get("db"), {
+				principalId: principal.id,
+				supabaseSessionId: null,
+				now,
+				policy: deps.policy,
+			});
+			const response = {
+				principal: { id: principal.id, kind: principal.kind },
+				session: {
+					expiresAt: issued.session.expiresAt.toISOString(),
+					absoluteExpiresAt: issued.session.absoluteExpiresAt.toISOString(),
+				},
+				merge: null,
+			} satisfies AuthExchangeResponse;
+
+			if (body.transport === "cookie") {
+				const maxAgeSeconds = Math.max(
+					1,
+					Math.floor(
+						(issued.session.absoluteExpiresAt.getTime() - now.getTime()) / 1000,
+					),
+				);
+				writeSessionCookie(c, issued.token, maxAgeSeconds);
+				return c.json(response, 200);
+			}
+
+			return c.json({ ...response, token: issued.token }, 200);
 		},
 	);
 

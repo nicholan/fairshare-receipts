@@ -358,6 +358,72 @@ describe("placeholder members and invites", () => {
 		expect(reused.status).toBe(404);
 	});
 
+	test("a claimed guest can be recovered onto a new guest device", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const oldGuest = await createSession(app);
+		const newGuest = await createSession(app);
+		const account = await createSession(app, {
+			isAnonymous: false,
+			email: `recovery-${crypto.randomUUID()}@example.com`,
+			emailVerified: true,
+		});
+		const trip = await createTrip(app, host.token);
+		const original = await joinWithCode(
+			app,
+			oldGuest.token,
+			host.token,
+			trip.id,
+			"Alex",
+		);
+		const accountMember = await joinWithCode(
+			app,
+			account.token,
+			host.token,
+			trip.id,
+			"Account",
+		);
+
+		expect(
+			(
+				await trpcPost(app, host.token, "trip.createMemberInvite", {
+					tripId: trip.id,
+					memberId: accountMember.viewerMemberId,
+				})
+			).status,
+		).toBe(400);
+
+		const invite = await createInvite(
+			app,
+			host.token,
+			trip.id,
+			original.viewerMemberId,
+		);
+		const reconnected = await joinWithInvite(app, newGuest.token, invite.code);
+		expect(reconnected.viewerMemberId).toBe(original.viewerMemberId);
+
+		expect(
+			(await trpcGet(app, oldGuest.token, "trip.get", { tripId: trip.id }))
+				.status,
+		).toBe(404);
+		expect(
+			(await trpcGet(app, newGuest.token, "trip.get", { tripId: trip.id }))
+				.status,
+		).toBe(200);
+
+		expect(
+			(
+				await trpcPost(
+					app,
+					newGuest.token,
+					"trip.join",
+					{ memberInviteCode: invite.code, displayName: "Alex" },
+					{ "CF-Connecting-IP": nextIp() },
+				)
+			).status,
+		).toBe(404);
+	});
+
 	test("generic-code linking requires host approval and merges claims", async () => {
 		const app = createTestApp();
 		const host = await createSession(app);
@@ -503,6 +569,53 @@ describe("placeholder members and invites", () => {
 				(member) => member.memberId === alice.memberId,
 			),
 		).toMatchObject({ isPlaceholder: true });
+	});
+
+	test("host merges a placeholder into a member who joined as new", async () => {
+		const app = createTestApp();
+		const host = await createSession(app);
+		const guest = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		const joined = await joinWithCode(
+			app,
+			guest.token,
+			host.token,
+			trip.id,
+			"New member",
+		);
+		const placeholder = await addMember(app, host.token, trip.id, "Offline");
+		const receipt = await createReceipt(app, host.token, trip.id);
+		await confirmReceipt(app, host.token, receipt);
+		const itemId = receipt.items[0]?.id;
+		if (itemId === undefined) {
+			throw new Error("Expected an item");
+		}
+		expect(
+			(await assignClaim(app, host.token, itemId, placeholder.memberId)).status,
+		).toBe(200);
+
+		const linked = await readSuccess<TripLinkMemberResponse>(
+			await trpcPost(app, host.token, "trip.linkMember", {
+				tripId: trip.id,
+				sourceMemberId: placeholder.memberId,
+				targetMemberId: joined.viewerMemberId,
+			}),
+		);
+		expect(linked.sourceMemberId).toBe(placeholder.memberId);
+
+		const claimView = await readSuccess<ReceiptDetail>(
+			await trpcGet(app, guest.token, "receipt.get", {
+				receiptId: receipt.id,
+			}),
+		);
+		expect(
+			claimView.claims.find((claim) => claim.itemId === itemId),
+		).toMatchObject({ memberId: joined.viewerMemberId });
+		expect(
+			(await getTrip(app, host.token, trip.id)).members.some(
+				(member) => member.memberId === placeholder.memberId,
+			),
+		).toBe(false);
 	});
 
 	test("host recovery links an orphaned guest to a new membership", async () => {

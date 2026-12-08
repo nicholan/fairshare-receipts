@@ -30,6 +30,48 @@ export async function countTripMembers(
 	return row?.count ?? 0;
 }
 
+/**
+ * Re-links a claimed guest member to a new principal (host recovery invite).
+ * The old principal and its other trips are untouched; its session simply no
+ * longer resolves to this member. Returns false if the member disappeared.
+ */
+export async function relinkTripMemberPrincipal(
+	db: Database,
+	input: {
+		readonly eventId: string;
+		readonly tripId: string;
+		readonly memberId: string;
+		readonly principalId: string;
+		readonly actorMemberId: string;
+		readonly now: Date;
+	},
+): Promise<boolean> {
+	const [updated] = await db.batch([
+		db
+			.update(tripMembers)
+			.set({ principalId: input.principalId })
+			.where(
+				and(
+					eq(tripMembers.id, input.memberId),
+					eq(tripMembers.tripId, input.tripId),
+					isNull(tripMembers.removedAt),
+					isNull(tripMembers.mergedIntoMemberId),
+				),
+			)
+			.returning({ id: tripMembers.id }),
+		db.insert(memberLinkEvents).values({
+			id: input.eventId,
+			tripId: input.tripId,
+			sourceMemberId: input.memberId,
+			targetMemberId: input.memberId,
+			actorMemberId: input.actorMemberId,
+			kind: "recovery",
+			createdAt: input.now,
+		}),
+	]);
+	return updated.length > 0;
+}
+
 /** Principal kind for each membership; used for host-only recovery options. */
 export async function listTripMemberKinds(
 	db: Database,

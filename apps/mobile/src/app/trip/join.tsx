@@ -202,83 +202,59 @@ export default function JoinTripScreen() {
 												</ThemedText>
 											</View>
 
-											{isCompleteJoinCode(code) ? (
+											{placeholders.length > 0 ? (
 												<View style={styles.field}>
 													<ThemedText type="smallBold">
 														Are you one of these offline members?
 													</ThemedText>
-													{previewQuery.isPending ? (
-														<ThemedText type="small" themeColor="textSecondary">
-															Looking up offline members…
-														</ThemedText>
-													) : null}
-													{previewQuery.isError ? (
-														<ThemedText type="small" themeColor="textSecondary">
-															Offline members could not be loaded. You can still
-															join as a new member.
-														</ThemedText>
-													) : null}
-													{placeholders.length === 0 &&
-													previewQuery.isSuccess ? (
-														<ThemedText type="small" themeColor="textSecondary">
-															No offline members are waiting to be claimed.
-														</ThemedText>
-													) : null}
-													{placeholders.length === 0
-														? null
-														: placeholders.map((member) => {
-																const selected =
-																	member.memberId === selectedPlaceholderId;
-																return (
-																	<Pressable
-																		key={member.memberId}
-																		accessibilityRole="button"
-																		accessibilityState={{ selected }}
-																		onPress={() => {
-																			setSelectedPlaceholderId(member.memberId);
-																			if (displayName.trim().length === 0) {
-																				setDisplayName(member.displayName);
-																			}
-																		}}
-																		style={[
-																			styles.placeholderChoice,
-																			{
-																				backgroundColor: selected
-																					? theme.backgroundSelected
-																					: theme.background,
-																				borderColor: selected
-																					? theme.accent
-																					: theme.backgroundSelected,
-																			},
-																		]}
-																	>
-																		<ThemedText
-																			type="small"
-																			style={
-																				selected
-																					? { color: theme.accent }
-																					: undefined
-																			}
-																		>
-																			{member.displayName}
-																		</ThemedText>
-																	</Pressable>
-																);
-															})}
-													{placeholders.length > 0 ? (
-														<Pressable
-															accessibilityRole="button"
-															onPress={() => setSelectedPlaceholderId(null)}
-															style={({ pressed }) => pressed && styles.pressed}
-														>
-															<ThemedText
-																type="link"
-																themeColor="textSecondary"
+													{placeholders.map((member) => {
+														const selected =
+															member.memberId === selectedPlaceholderId;
+														return (
+															<Pressable
+																key={member.memberId}
+																accessibilityRole="button"
+																accessibilityState={{ selected }}
+																onPress={() => {
+																	setSelectedPlaceholderId(member.memberId);
+																	if (displayName.trim().length === 0) {
+																		setDisplayName(member.displayName);
+																	}
+																}}
+																style={[
+																	styles.placeholderChoice,
+																	{
+																		backgroundColor: selected
+																			? theme.backgroundSelected
+																			: theme.background,
+																		borderColor: selected
+																			? theme.accent
+																			: theme.backgroundSelected,
+																	},
+																]}
 															>
-																No, join as a new member
-															</ThemedText>
-														</Pressable>
-													) : null}
+																<ThemedText
+																	type="small"
+																	style={
+																		selected
+																			? { color: theme.accent }
+																			: undefined
+																	}
+																>
+																	{member.displayName}
+																</ThemedText>
+															</Pressable>
+														);
+													})}
+													<Pressable
+														accessibilityRole="button"
+														onPress={() => setSelectedPlaceholderId(null)}
+														style={({ pressed }) => pressed && styles.pressed}
+													>
+														<ThemedText type="link" themeColor="textSecondary">
+															No, join as a new member
+														</ThemedText>
+													</Pressable>
 												</View>
 											) : null}
 

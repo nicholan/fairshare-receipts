@@ -26,6 +26,25 @@ export const authSessionSchema = v.object({
 
 export const authTransportSchema = v.picklist(["cookie", "bearer"]);
 
+/** 32 random bytes as unpadded base64url. */
+export const guestDeviceTokenSchema = v.pipe(
+	v.string(),
+	v.regex(
+		/^[A-Za-z0-9_-]{43}$/,
+		"Device token must be 43 base64url characters",
+	),
+);
+
+export const guestDeviceTokenCreateResponseSchema = v.strictObject({
+	token: guestDeviceTokenSchema,
+	expiresAt: isoTimestampSchema,
+});
+
+export const guestDeviceLinkInputSchema = v.strictObject({
+	token: guestDeviceTokenSchema,
+	transport: authTransportSchema,
+});
+
 /**
  * Email input for the client magic-link flow. Supabase sends and verifies the
  * link; this schema only normalizes what the user typed so the client can give
@@ -84,6 +103,14 @@ export type AuthMergeResult = v.InferOutput<typeof authMergeResultSchema>;
 
 export type AuthExchangeResponse = v.InferOutput<
 	typeof authExchangeResponseSchema
+>;
+
+export type GuestDeviceTokenCreateResponse = v.InferOutput<
+	typeof guestDeviceTokenCreateResponseSchema
+>;
+
+export type GuestDeviceLinkInput = v.InferOutput<
+	typeof guestDeviceLinkInputSchema
 >;
 
 export type AuthSessionResponse = v.InferOutput<
