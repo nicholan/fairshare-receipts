@@ -80,6 +80,16 @@ writes, the remaining member UI, OCR, and deployment remain future work.
     screen with item claimant names and per-person totals. Added 3 shared,
     2 router, and 4 API integration tests (including a guest-merge ownership
     test).
+  - **Guest device links and recovery (2026-12-08, ADR-0015).** Added migration
+    `0007` (`guest_device_tokens`) and one-time full-account guest device tokens
+    (`/auth/guest-device-token`, `/auth/guest-device-link`) that create a second
+    concurrent local session for the same guest principal. The Account tab can
+    create/share the token and `/auth/link-device` redeems it. Member invites now
+    target claimed guest members too; redemption re-links the member to a new
+    guest principal (trip-scoped replacement), with account/host members
+    excluded. The Members page exposes recovery invites for claimed guests and a
+    host placeholder-merge action. The join placeholder selector is hidden when
+    empty. Added 3 API, 2 shared, and 2 API recovery/merge tests.
   - **ADR-0013 completion (2026-12-08).** Added `trip.getJoinPreview`
     (normalized code, per-IP/per-code limits, unclaimed placeholders only) and
     the join-screen placeholder selector; choosing one sends `linkMemberId` and
@@ -251,6 +261,10 @@ writes, the remaining member UI, OCR, and deployment remain future work.
   balances) with the Receipts/Balances/Members bottom tab.
 - `apps/mobile/src/app/trip/[tripId]/members.tsx` — member list, add member,
   personal invites, link approvals, join-code invite, and rename.
+- `packages/db/drizzle/0007_guest_device_tokens.sql`, `src/queries/guest-device-tokens.ts` — concurrent guest sessions and one-time tokens.
+- `apps/api/src/routes/auth.ts`, `src/auth/session.ts` — guest device-token create/redeem and nullable Supabase session id.
+- `apps/mobile/src/app/auth/link-device.tsx`, `src/auth/api.ts`, `src/auth/auth-context.tsx` — device-link redemption UI/API/client state.
+- `apps/mobile/src/app/(tabs)/index.tsx` — guest device-link creation and sharing.
 - `apps/mobile/src/components/trip-tab-bar.tsx` — Receipts/Balances/Members bottom navigation.
 - `apps/mobile/src/components/app-tabs.tsx` — hides the native tab bar while
   signed out.
@@ -279,8 +293,8 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 - Branch `main`; `origin/main` is at `b353f82` (item assignment and quick split
   were pushed). Quick-split history/global tabs, saved receipt detail,
-  ADR-0013 completion, and their docs are the eight local commits ahead of
-  `origin/main`.
+  ADR-0013 completion, guest device links/recovery, and their docs are the ten
+  local commits ahead of `origin/main`.
 - This session shipped, in order: Android arm64 build hardening, receipt
   list/update + mobile review, modal width fix, split-payment entry, trip
   balances, member rename, ADR-0013, item assignment, quick split, signed-out
@@ -290,16 +304,16 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 ## Verification
 
-- `bun run lint` — passed, 212 files checked (Biome).
+- `bun run lint` — passed, 216 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 406 tests:
-  - 129 `bun:test` cases in `packages/shared` (6 files)
+- `bun run test` — passed 414 tests:
+  - 131 `bun:test` cases in `packages/shared` (6 files)
   - 66 `bun:test` cases in `packages/trpc` (2 files)
-  - 151 Vitest cases in `apps/api` (15 files)
+  - 157 Vitest cases in `apps/api` (16 files)
   - 60 `bun:test` cases in `apps/mobile` (13 files)
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-08; includes the `/quick-split`, `/quick-split/[splitId]`, `/trip/[tripId]/balances`, `/trip/[tripId]/members`, and `/receipt/*` routes.
-- `cd packages/db && bunx drizzle-kit check` — passed after the quick-split migration.
-- `bunx wrangler d1 migrations apply fairshare-db --local` applied `0006_quick_splits.sql`; `0000`–`0006` are applied to local D1 only.
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-08; includes `/auth/link-device`, `/quick-split`, `/quick-split/[splitId]`, `/trip/[tripId]/balances`, `/trip/[tripId]/members`, and `/receipt/*`.
+- `cd packages/db && bunx drizzle-kit check` — passed after the guest-device-token migration.
+- `bunx wrangler d1 migrations apply fairshare-db --local` applied `0007_guest_device_tokens.sql`; `0000`–`0007` are applied to local D1 only.
 - `git diff --check` — passed before the implementation commit.
 - `bun run lint`, `bun run typecheck` — re-run and passed on 2026-12-07 after
   the Android build change.
@@ -344,6 +358,8 @@ writes, the remaining member UI, OCR, and deployment remain future work.
   host-only recovery linking, item assignment, and optional claiming are all
   wired end to end. The member/navigation/assignment/quick-split UI is not
   device-tested for this revision.
+- **Guest device-token sessions have no Supabase session.** They are valid local sessions for 30 idle/90 absolute days but cannot be refreshed from Supabase when they expire; the guest needs a new device token or host recovery. Session-list/revocation UI is still follow-up work.
+- **Host recovery is trip-scoped replacement.** A host can move a claimed guest member to a new guest device, but cannot restore the guest's other trips; full-device linking is self-service only.
 - **Saved quick split detail is read-only.** The Account history opens the
   receipt header, items, claimant names, and per-person totals, but there is no
   edit or delete yet. A split is a non-authoritative snapshot and never affects
@@ -370,10 +386,11 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 ## Next Steps
 
-1. Device-smoke the Quick receipt/Trips/Account tabs, quick-split save/history/
-   detail, generic-code placeholder selection/host approval, recovery merge,
-   item assignment, member management, rename, split-payment, and balance
-   screens.
+1. Device-smoke the Quick receipt/Trips/Account tabs, guest device link (create
+   on Account, redeem at `/auth/link-device`, verify both sessions), recovery
+   invites for claimed guests, host placeholder merge, quick-split save/history/
+   detail, generic-code placeholder selection/host approval, item assignment,
+   member management, rename, split-payment, and balance screens.
 2. Design settlement writes and lifecycle, including how a recorded settlement
    interacts with receipt confirmation, balances, and later claim/share
    changes.

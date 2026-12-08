@@ -54,11 +54,12 @@ append-only `item_claim_events`, and confirmed-only balances.
   joiner is an ordinary new member; the placeholder's financial history is not
   transferred.
 - **Per-member invite code.** The host creates a single-use, six-character code
-  for one placeholder, using the same 32-character unambiguous alphabet as join
-  codes. Only a SHA-256 hash is stored, with `expires_at` (10 minutes),
-  `used_at`, and revocation. Presenting the code to `trip.join` auto-links
-  without host approval; this is the explicit delegation for that member. The
-  raw code is returned once to the host.
+  for a guest-backed member, using the same 32-character unambiguous alphabet as
+  join codes. Only a SHA-256 hash is stored, with `expires_at` (10 minutes),
+  `used_at`, and revocation. For a placeholder, presenting the code claims it;
+  for an already-claimed guest member, it moves that membership to the new guest
+  principal (trip-scoped recovery). Account-backed and host members are
+  rejected. ADR-0015 covers the separate full-account guest device token.
   - The six-character space (32⁶ ≈ 1.1 × 10⁹) is paired with a **10-minute
     expiry** and the existing per-IP join rate limit. A host-shared invite is
     used within minutes, so a short window is a better trade-off than asking
@@ -160,7 +161,8 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
 - Host recovery is complete: `trip.listRecoveryCandidates` supplies old guest
   sources and new-member targets (hosts and placeholders excluded), and the
   Members page links them through `trip.linkMember` after a destructive-action
-  confirmation.
+  confirmation. A separate merge-placeholder action handles someone who joined
+  as a new member without selecting their placeholder.
 - Remaining follow-up: device smoke and the existing settlement/identity
   work; no ADR-0013 functionality is outstanding.
 

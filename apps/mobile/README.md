@@ -23,7 +23,11 @@ invites (10-minute expiry), approve generic-code link requests, and rename
 members. Join has two expanding cards: the six-character trip code (with a display name
 and an optional offline-member selection for host approval) and the personal
 invite code (no display name needed). Hosts also get a recovery-link card for
-merging an old guest membership into a new member.
+merging an old guest membership into a new member, a recovery invite for claimed
+guest members, and a merge-placeholder action for someone who joined as a new
+member without selecting it. A guest can create a one-time device-link code on
+the Account tab and redeem it from `/auth/link-device` to use the same guest
+account on another device concurrently.
 
 A signed-out visitor, with no guest or account session, stays on the
 Account/front page: the native tab bar is hidden and the route guard redirects
