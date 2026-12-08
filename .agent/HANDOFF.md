@@ -2,19 +2,21 @@
 
 ## Goal
 
-FairShare Receipts — the receipt loop is implemented: server-side
-`receipt.create`, `receipt.get`, `receipt.list`, `receipt.update`, and
-`receipt.confirm` on the accepted ADR-0012 payment-share and claim model, plus
-mobile receipt create/edit/review, split-payment shares, trip balances,
-member rename, self-claims, and moderation removal. ADR-0013's backend and
-host-side member management are implemented: placeholder members, per-member
-invite tokens, generic-code approval, guest recovery linking, and
-post-confirmation assignment, plus optional quick-split history. Settlement
-writes, the remaining member UI, OCR, and deployment remain future work.
+FairShare Receipts — the manual receipt loop, trip balances, member
+management, and quick-split history are implemented. ADR-0013 (offline
+placeholders, generic-code claiming, host approval, recovery/merge, rename,
+item assignment) and ADR-0015 (concurrent guest device links, member-scoped
+recovery, durable session revocation) are complete. Settlement writes, OCR,
+account lifecycle cleanup, and deployment remain future work.
 
 ## Status
 
 - Completed this session:
+  - **Session close-out (2026-12-08).** Device smoke passed for concurrent guest
+    device linking, guest-account merging, placeholder recovery/merge, and
+    session revocation. Fixed single-device sign-out by making remote
+    revocation durable through migration `0008`; all ADR-0013/0015 work is
+    complete. Settlements are the next domain milestone.
   - **Receipt loop (2026-12-07).** Added `receipt.list` and `receipt.update`
     contracts, guarded D1 queries, services, routers, and tests. The mobile app
     now lists a trip's receipts, creates and edits drafts with shared-contract
@@ -67,8 +69,7 @@ writes, the remaining member UI, OCR, and deployment remain future work.
     expose a host/enabled-creator assignment panel backed by `claim.assign`,
     including placeholders. Added the local-first Quick receipt calculator
     (people, items, per-item assignments, tax/tip, unclaimed bucket, per-person
-    totals) with 4 mobile calculation tests. Remaining ADR-0013 UI: generic-code
-    placeholder selection and recovery linking.
+    totals) with 4 mobile calculation tests.
   - **Quick split history and global tabs (2026-12-07, ADR-0014).** Migration
     `0006` adds `quick_splits`; `quickSplit.save` recomputes and stores an
     account-scoped snapshot, `quickSplit.list` returns the newest 50,
@@ -270,6 +271,8 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 - `apps/mobile/src/app/trip/[tripId]/members.tsx` — member list, add member,
   personal invites, link approvals, join-code invite, and rename.
 - `packages/db/drizzle/0007_guest_device_tokens.sql`, `src/queries/guest-device-tokens.ts` — concurrent guest sessions and one-time tokens.
+- `packages/db/drizzle/0008_session_remote_revocation.sql` — durable remote
+  session revocation (`sessions.revoked_remotely`).
 - `apps/api/src/routes/auth.ts`, `src/auth/session.ts` — guest device-token create/redeem and nullable Supabase session id.
 - `apps/mobile/src/app/auth/link-device.tsx`, `src/auth/api.ts`, `src/auth/auth-context.tsx` — device-link redemption UI/API/client state.
 - `apps/mobile/src/app/(tabs)/index.tsx` — guest device-link creation and sharing.
@@ -302,7 +305,7 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 - Branch `main`; `origin/main` is at `b353f82` (item assignment and quick split
   were pushed). Quick-split history/global tabs, saved receipt detail,
   ADR-0013 completion, guest device links/recovery, session management, durable
-  remote revocation, and their docs are the fourteen local commits ahead of
+  remote revocation, and their docs are the fifteen local commits ahead of
   `origin/main`.
 - This session shipped, in order: Android arm64 build hardening, receipt
   list/update + mobile review, modal width fix, split-payment entry, trip
@@ -360,13 +363,21 @@ writes, the remaining member UI, OCR, and deployment remain future work.
   and settlement-aware figures await the settlement lifecycle.
 - **Balance reads are sequential per receipt.** Items, claims, and shares are
   loaded per confirmed receipt, roughly three D1 round trips per receipt.
-- **Balance UI is not device-tested.** The endpoint has API integration tests
-  and the web export passes; the new screen needs a device smoke test.
+- **Balance UI is device-tested.** The endpoint has API integration tests, the
+  web export passes, and the balance/member flows passed device smoke on
+  2026-12-08.
 - **ADR-0013 is implemented and device-smoke-tested.** Offline placeholders,
   personal invites, generic-code placeholder selection + host approval,
   host-only recovery linking, item assignment, optional claiming, guest device
   links, and guest-account merging passed device smoke on 2026-12-08.
-- **Guest device-token sessions have no Supabase session.** They are valid local sessions for 30 idle/90 absolute days but cannot be refreshed from Supabase when they expire; the guest needs a new device token or host recovery. The Account tab now lists active sessions and can revoke one or all other devices.
+- **Guest device-token sessions have no Supabase session.** They are valid
+  local sessions for 30 idle/90 absolute days but cannot be refreshed from
+  Supabase when they expire; the guest needs a new device token or host
+  recovery. The Account tab lists active sessions and can revoke one or all
+  other devices.
+- **Remote revocation durability starts at migration `0008`.** Sessions revoked
+  before that migration lack `revoked_remotely`; recreate and revoke a session
+  to exercise the durable path.
 - **Host recovery is trip-scoped replacement.** A host can move a claimed guest member to a new guest device, but cannot restore the guest's other trips; full-device linking is self-service only.
 - **Saved quick split detail is read-only.** The Account history opens the
   receipt header, items, claimant names, and per-person totals, but there is no
@@ -380,10 +391,9 @@ writes, the remaining member UI, OCR, and deployment remain future work.
   without joining; the UI labels claiming as optional, and recovery/merge was
   exercised on device.
 - **No image upload/R2, settlement write, or OCR path.**
-- **Signed-out gate is not device-tested.** The tab bar is hidden via
-  `NativeTabs hidden`; verify on device that the bar does not flash during
-  session restore and that the back gesture from a protected deep link lands on
-  Home.
+- **Signed-out gate is device-smoke-tested.** The tab bar is hidden via
+  `NativeTabs hidden`; the protected deep-link and Account/front-page behavior
+  were exercised on device on 2026-12-08.
 - **Web content under the top navigation bar.** Reported on 2026-12-07: some web
   elements render beneath the top nav; needs a top inset. Deferred — layout
   only.
@@ -394,9 +404,9 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 ## Next Steps
 
-1. Design settlement writes and lifecycle, including how a recorded settlement
-   interacts with receipt confirmation, balances, and later claim/share
-   changes.
+1. Design settlement writes and lifecycle as **ADR-0016**, including how a
+   recorded settlement interacts with receipt confirmation, balances, and later
+   claim/share changes.
 2. Implement OCR → parser → quality gate → vision-LLM escalation and the
    labeled-corpus evaluation harness.
 3. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
@@ -441,7 +451,13 @@ clears payment shares when the total changes. The mobile receipt create/edit/
 review/claim screens, trip receipt list, split-payment entry, and trip balance
 screen are built. `balance.getTrip` uses confirmed receipts only, maps paid/owed
 amounts to principals, reports unclaimed money separately, and does not apply
-recorded settlements yet. Settlement writes and OCR remain. Migration `0004` is the latest and is applied to local D1 only. The merge-aware query layer is implemented: use
+recorded settlements yet. Settlement writes and OCR remain. ADR-0013/0014/0015
+are implemented. Migration `0008` is the latest and is applied to local D1 only.
+Guest device tokens create additional local sessions for the same guest
+principal (concurrent devices); host-issued member invites are trip-scoped
+replacements and must never target account-backed or host members. Remote
+session revocation is durable and must stay that way: never let `/auth/exchange`
+resurrect a `revoked_remotely` session. The merge-aware query layer is implemented: use
 `listTripMemberPrincipals` + `toPrincipalContributions` for balances, and call
 `checkItemClaimIntegrity` / `checkSettlementIntegrity` before any claim or
 settlement write. Do not deploy or run remote migrations without explicit
