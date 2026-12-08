@@ -13,8 +13,11 @@ moderates claims. Global bottom tabs are Quick receipt, Trips, and Account.
 Each trip has Receipts / Balances / Members bottom tabs;
 switching tabs replaces the current trip route, so the back gesture returns to
 the trips list instead of walking tab history. The Balances tab
-(`/trip/[tripId]/balances`) shows net positions, suggested transfers, and the
-unclaimed bucket from confirmed receipts. Offline members do not need the app: the host can add them, assign their
+(`/trip/[tripId]/balances`) shows net positions, suggested transfers, the
+unclaimed bucket from confirmed receipts, and the recorded-payment history.
+The host or the payer can record a suggested transfer (amount prefilled and
+editable up to the outstanding amount), and the host can soft-void a mistaken
+payment; both update the outstanding plan immediately (ADR-0016). Offline members do not need the app: the host can add them, assign their
 receipt items and payment, and leave them unclaimed; an optional personal
 invite lets them claim the member later. Hosts manage members on a dedicated
 Members page reached from the Receipts / Balances / Members tab bar; they can
@@ -43,8 +46,11 @@ split is stored as an account-scoped snapshot (ADR-0014) and appears in the
 Account tab's Quick split history. The optional receipt name, merchant, and
 purchase date are saved too. Opening a saved split shows the receipt header,
 every item, who claimed each item, per-person totals, and unclaimed money. The
-calculator itself still works entirely without saving. Generic-code placeholder selection and recovery UI are not built
-yet. Settlement writes are also pending.
+calculator itself still works entirely without saving. Generic-code
+placeholder selection, host-approved linking, guest recovery, and placeholder
+merging are implemented. Payments are recorded on the Balances screen through
+`settlement.record`; only the host sees the void action, and the server enforces
+both authorization and the outstanding-amount cap.
 
 ## Commands
 
@@ -61,7 +67,7 @@ bun run install:android # adb install the debug APK over USB
 bun run start:web      # Expo web bound to the LAN
 bun run start:mobile   # Expo dev-client server bound to the LAN
 bun run typecheck
-bun run test           # bun:test for auth helpers, tRPC fetch/error mapping, join-code input, receipt draft parsing, retry policy, and cache defaults
+bun run test           # bun:test for auth helpers, tRPC fetch/error mapping, join-code input, receipt draft parsing, settlement amount/eligibility helpers, retry policy, and cache defaults
 ```
 
 `build:android` writes

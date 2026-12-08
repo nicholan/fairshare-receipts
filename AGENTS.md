@@ -10,11 +10,11 @@ FairShare Receipts is a Bun monorepo for collaborative receipt splitting: scan a
 
 ## Repository Layout
 
-- `apps/mobile` — Expo / React Native client and navigation; auth, quick-receipt calculator/history, trip, receipt, and balance screens.
-- `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; auth REST routes and the tRPC fetch mount exist, with trip, receipt create/get/list/update/confirm, payment-share, claim assignment, balance, quick-split history, guest device-link, member-management, and member-rename procedures wired to D1.
+- `apps/mobile` — Expo / React Native client and navigation; auth, quick-receipt calculator/history, trip, receipt, balance, and payment-recording screens.
+- `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; auth REST routes and the tRPC fetch mount exist, with trip, receipt create/get/list/update/confirm, payment-share, claim assignment, balance, settlement record/void, quick-split history, guest device-link, member-management, and member-rename procedures wired to D1.
 - `packages/trpc` — Pure tRPC v11 router, context ports, and error formatter; type-only root export, runtime router subpath (`@fairshare/trpc`).
-- `packages/shared` — Pure TypeScript types, Valibot schemas, and domain/math helpers (money, split, debts, trip/receipt/claim DTOs).
-- `packages/db` — Drizzle schema, queries, and migrations (nineteen tables; identity, session, rate-limit, trip creation/read, member placeholders/invites/linking, quick-split history snapshots, receipt creation/confirmation, receipt list summaries, guarded draft replacement, confirmed-receipt balance reads, payment-share, claim/audit, and cross-trip integrity query helpers implemented; migrations `0000`–`0008`).
+- `packages/shared` — Pure TypeScript types, Valibot schemas, and domain/math helpers (money, split, debts, applied settlement netting, trip/receipt/claim/settlement DTOs).
+- `packages/db` — Drizzle schema, queries, and migrations (nineteen tables; identity, session, rate-limit, trip creation/read, member placeholders/invites/linking, quick-split history snapshots, receipt creation/confirmation, receipt list summaries, guarded draft replacement, confirmed-receipt balance reads, payment-share, claim/audit, settlement ledger reads/writes with soft void, and cross-trip integrity query helpers implemented; migrations `0000`–`0009`).
 - `docs/` — Architecture baseline and ADRs.
 - `.agent/` — Session handoff state (`HANDOFF.md`, committed at the end of each session) and its template.
 
@@ -31,7 +31,7 @@ Inspect the relevant `package.json` script when a command's effects are unclear.
 ## Context Loading
 
 - Read this file in full before changing code; it is the only instruction file that applies to every task, and `apps/mobile/AGENTS.md` applies when touching the mobile app. Do not preload the rest of `docs/`.
-- Read the code, schemas, migrations, and tests you are about to change. Load reference material only for the area involved: `docs/architecture.md` sections and the matching ADRs (money and splitting → ADR-0001/0002/0003/0006, debts → ADR-0004, extraction → ADR-0005, transport/package boundaries → ADR-0009, trip creation/placeholders → ADR-0010, join policy → ADR-0011, payment shares/claims/moderation → ADR-0012, persistence → architecture §7). Read more broadly for cross-cutting changes to money representation, the extraction contract, the persistence schema, or auth.
+- Read the code, schemas, migrations, and tests you are about to change. Load reference material only for the area involved: `docs/architecture.md` sections and the matching ADRs (money and splitting → ADR-0001/0002/0003/0006, debts → ADR-0004, extraction → ADR-0005, transport/package boundaries → ADR-0009, trip creation/placeholders → ADR-0010, join policy → ADR-0011, payment shares/claims/moderation → ADR-0012, settlements → ADR-0016, persistence → architecture §7). Read more broadly for cross-cutting changes to money representation, the extraction contract, the persistence schema, or auth.
 - Load `.agent/HANDOFF.md` when starting or resuming a session, not before every edit; it is session state, not a rulebook.
 
 ## Engineering Invariants
@@ -42,6 +42,14 @@ Inspect the relevant `package.json` script when a command's effects are unclear.
 - Keep currency identity explicit wherever amounts from different currencies could meet. Never aggregate or net different currencies without an explicit, documented conversion policy.
 - Be deliberate about rounding and leftover cents. Follow an existing documented policy; if none exists, identify the ambiguity and propose a deterministic policy rather than silently choosing one.
 - Check integer bounds and serialization/storage compatibility when changing amount representations.
+
+### Settlements
+
+- `settlements` rows are append-only facts about money transferred outside the app. Never edit or delete one; a correction is a host-only soft void (`voided_at`, `voided_by_member_id`) that preserves the row and its history.
+- Only the host or the payer may record a settlement. Both sides must be active trip members that resolve to different effective principals.
+- Amounts are positive integer EUR cents. Partial payments are allowed, but the amount may not exceed either the payer's outstanding net debt or the payee's outstanding net credit at write time. That cap is a server-side read-check-write; client validation is only an aid.
+- Balance reads apply non-voided settlements to principal-keyed nets after the receipt-derived paid/owed amounts, then simplify debts. Never rewrite a receipt, claim, or payment share to represent a settlement.
+- Recorded settlements must not freeze receipt confirmation, draft replacement, claims, or payment shares. ADR-0016 retired the ADR-0012 settlement freeze; do not reintroduce it.
 
 ### Receipt extraction pipeline
 
