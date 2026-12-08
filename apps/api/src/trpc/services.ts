@@ -18,6 +18,7 @@ import {
 	getItemClaim,
 	getMemberLinkRequest,
 	getPrincipal,
+	getQuickSplitForPrincipal,
 	getReceipt,
 	getReceiptItem,
 	getTripMember,
@@ -60,10 +61,13 @@ import {
 	MAX_TRIP_MEMBERS,
 	MAX_TRIP_RECEIPTS,
 	paymentSharesSumToTotal,
+	type QuickSplitDetail,
+	type QuickSplitGetInput,
 	type QuickSplitListResponse,
 	type QuickSplitPayload,
 	type QuickSplitSaveInput,
 	type QuickSplitSummary,
+	quickSplitPayloadSchema,
 	type ReceiptCreateInput,
 	type ReceiptDetail,
 	type ReceiptGetInput,
@@ -99,6 +103,7 @@ import type {
 	TripJoinResult,
 	TripService,
 } from "@fairshare/trpc";
+import * as v from "valibot";
 import {
 	checkRateLimit,
 	DEFAULT_JOIN_CODE_RATE_LIMIT,
@@ -1664,6 +1669,11 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				});
 			}
 			const payload: QuickSplitPayload = {
+				merchant:
+					input.merchant !== undefined && input.merchant.length > 0
+						? input.merchant
+						: null,
+				purchasedAt: input.purchasedAt ?? null,
 				members,
 				items: input.items,
 				taxCents: input.taxCents,
@@ -1693,6 +1703,41 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		async list(caller: AuthPrincipal): Promise<QuickSplitListResponse> {
 			const rows = await listQuickSplitsForPrincipal(db, caller.id);
 			return { splits: rows.map(toQuickSplitSummary) };
+		},
+
+		async get(input: QuickSplitGetInput, caller: AuthPrincipal) {
+			const row = await getQuickSplitForPrincipal(db, {
+				id: input.splitId,
+				ownerPrincipalId: caller.id,
+			});
+			if (row === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			let payload: QuickSplitPayload;
+			try {
+				payload = v.parse(
+					quickSplitPayloadSchema,
+					JSON.parse(row.payload) as unknown,
+				);
+			} catch {
+				throw new Error(`Saved quick split ${row.id} has an invalid payload`);
+			}
+			const split: QuickSplitDetail = {
+				id: row.id,
+				title: row.title,
+				currency: "EUR",
+				merchant: payload.merchant ?? null,
+				purchasedAt: payload.purchasedAt ?? null,
+				createdAt: row.createdAt.toISOString(),
+				members: payload.members,
+				items: payload.items,
+				taxCents: payload.taxCents,
+				tipCents: payload.tipCents,
+				unclaimedItemsCents: payload.unclaimedItemsCents,
+				unclaimedExtrasCents: payload.unclaimedExtrasCents,
+				totalCents: payload.totalCents,
+			};
+			return { ok: true as const, split };
 		},
 	};
 

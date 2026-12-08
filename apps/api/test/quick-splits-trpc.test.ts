@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import type {
+	QuickSplitDetail,
 	QuickSplitListResponse,
 	QuickSplitSummary,
 } from "@fairshare/shared";
@@ -17,6 +18,8 @@ import { createSession, readSuccess, trpcGet, trpcPost } from "./trpc-helpers";
 function saveInput(title?: string) {
 	return {
 		...(title === undefined ? {} : { title }),
+		merchant: "Cafe",
+		purchasedAt: "2026-12-07",
 		members: [
 			{ id: "member_a", name: "Alex" },
 			{ id: "member_b", name: "Bo" },
@@ -63,6 +66,46 @@ describe("quickSplit", () => {
 			await trpcGet(app, owner.token, "quickSplit.list"),
 		);
 		expect(history.splits).toEqual([saved]);
+
+		const detail = await readSuccess<QuickSplitDetail>(
+			await trpcGet(app, owner.token, "quickSplit.get", {
+				splitId: saved.id,
+			}),
+		);
+		expect(detail).toMatchObject({
+			title: "Dinner",
+			merchant: "Cafe",
+			purchasedAt: "2026-12-07",
+			totalCents: 1300,
+		});
+		expect(detail.items[0]).toMatchObject({
+			description: "Pizza",
+			claimantIds: ["member_a", "member_b"],
+		});
+		expect(detail.members).toEqual([
+			{
+				id: "member_a",
+				name: "Alex",
+				itemsCents: 600,
+				extrasCents: 50,
+				totalCents: 650,
+			},
+			{
+				id: "member_b",
+				name: "Bo",
+				itemsCents: 600,
+				extrasCents: 50,
+				totalCents: 650,
+			},
+		]);
+
+		expect(
+			(
+				await trpcGet(app, other.token, "quickSplit.get", {
+					splitId: saved.id,
+				})
+			).status,
+		).toBe(404);
 
 		const otherHistory = await readSuccess<QuickSplitListResponse>(
 			await trpcGet(app, other.token, "quickSplit.list"),

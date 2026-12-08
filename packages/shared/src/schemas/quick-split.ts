@@ -1,12 +1,12 @@
 import * as v from "valibot";
 
-import type { Cents } from "../money";
 import {
 	centsSchema,
 	currencyCodeSchema,
 	idSchema,
 	isoTimestampSchema,
 } from "./common";
+import { purchasedAtSchema, receiptMerchantSchema } from "./receipt";
 
 export const MAX_QUICK_SPLIT_MEMBERS = 20;
 export const MAX_QUICK_SPLIT_ITEMS = 100;
@@ -57,6 +57,8 @@ export const quickSplitSaveInputSchema = v.pipe(
 			v.minLength(1, "Add at least one item"),
 			v.maxLength(MAX_QUICK_SPLIT_ITEMS, "Too many items"),
 		),
+		merchant: v.optional(receiptMerchantSchema),
+		purchasedAt: v.optional(purchasedAtSchema),
 		taxCents: centsSchema,
 		tipCents: centsSchema,
 	}),
@@ -94,6 +96,34 @@ export const quickSplitSaveInputSchema = v.pipe(
 	),
 );
 
+export const quickSplitGetInputSchema = v.strictObject({
+	splitId: idSchema,
+});
+
+export const quickSplitDetailSchema = v.strictObject({
+	id: idSchema,
+	title: v.pipe(v.string(), v.maxLength(80)),
+	currency: currencyCodeSchema,
+	merchant: v.nullable(v.pipe(v.string(), v.maxLength(120))),
+	purchasedAt: v.nullable(purchasedAtSchema),
+	createdAt: isoTimestampSchema,
+	members: v.array(
+		v.strictObject({
+			id: idSchema,
+			name: v.pipe(v.string(), v.minLength(1), v.maxLength(40)),
+			itemsCents: centsSchema,
+			extrasCents: centsSchema,
+			totalCents: centsSchema,
+		}),
+	),
+	items: v.array(quickSplitItemInputSchema),
+	taxCents: centsSchema,
+	tipCents: centsSchema,
+	unclaimedItemsCents: centsSchema,
+	unclaimedExtrasCents: centsSchema,
+	totalCents: centsSchema,
+});
+
 export const quickSplitSummarySchema = v.strictObject({
 	id: idSchema,
 	title: v.pipe(v.string(), v.maxLength(80)),
@@ -120,23 +150,38 @@ export type QuickSplitSaveInput = v.InferOutput<
 	typeof quickSplitSaveInputSchema
 >;
 
+export type QuickSplitGetInput = v.InferOutput<typeof quickSplitGetInputSchema>;
+
 export type QuickSplitSummary = v.InferOutput<typeof quickSplitSummarySchema>;
 
 export type QuickSplitListResponse = v.InferOutput<
 	typeof quickSplitListResponseSchema
 >;
 
-/** Snapshot persisted with a saved split; not part of the public list DTO. */
-export interface QuickSplitPayload {
-	readonly members: readonly (QuickSplitMemberInput & {
-		readonly itemsCents: Cents;
-		readonly extrasCents: Cents;
-		readonly totalCents: Cents;
-	})[];
-	readonly items: readonly QuickSplitItemInput[];
-	readonly taxCents: Cents;
-	readonly tipCents: Cents;
-	readonly unclaimedItemsCents: Cents;
-	readonly unclaimedExtrasCents: Cents;
-	readonly totalCents: Cents;
-}
+/**
+ * Snapshot persisted with a saved split; not part of the public list DTO.
+ * Merchant/purchasedAt are optional so pre-existing payloads still parse.
+ */
+export const quickSplitPayloadSchema = v.strictObject({
+	merchant: v.optional(v.nullable(receiptMerchantSchema)),
+	purchasedAt: v.optional(v.nullable(purchasedAtSchema)),
+	members: v.array(
+		v.strictObject({
+			id: idSchema,
+			name: v.pipe(v.string(), v.minLength(1), v.maxLength(40)),
+			itemsCents: centsSchema,
+			extrasCents: centsSchema,
+			totalCents: centsSchema,
+		}),
+	),
+	items: v.array(quickSplitItemInputSchema),
+	taxCents: centsSchema,
+	tipCents: centsSchema,
+	unclaimedItemsCents: centsSchema,
+	unclaimedExtrasCents: centsSchema,
+	totalCents: centsSchema,
+});
+
+export type QuickSplitPayload = v.InferOutput<typeof quickSplitPayloadSchema>;
+
+export type QuickSplitDetail = v.InferOutput<typeof quickSplitDetailSchema>;

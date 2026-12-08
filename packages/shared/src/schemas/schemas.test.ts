@@ -19,6 +19,7 @@ import {
 	joinCodeSchema,
 	paymentShareSchema,
 	paymentSharesSumToTotal,
+	quickSplitDetailSchema,
 	quickSplitListResponseSchema,
 	quickSplitSaveInputSchema,
 	quickSplitSummarySchema,
@@ -1071,10 +1072,25 @@ describe("quick split persistence contracts", () => {
 		tipCents: toCents(0),
 	};
 
-	test("parses a save request and trims the optional title", () => {
+	test("parses a save request with receipt metadata", () => {
 		expect(
-			v.parse(quickSplitSaveInputSchema, { ...input, title: "  Dinner  " }),
-		).toMatchObject({ title: "Dinner" });
+			v.parse(quickSplitSaveInputSchema, {
+				...input,
+				title: "  Dinner  ",
+				merchant: "  Cafe  ",
+				purchasedAt: "2026-12-07",
+			}),
+		).toMatchObject({
+			title: "Dinner",
+			merchant: "Cafe",
+			purchasedAt: "2026-12-07",
+		});
+		expect(() =>
+			v.parse(quickSplitSaveInputSchema, {
+				...input,
+				purchasedAt: "not-a-date",
+			}),
+		).toThrow();
 		expect(v.parse(quickSplitSaveInputSchema, input)).toMatchObject({
 			members: input.members,
 		});
@@ -1110,6 +1126,31 @@ describe("quick split persistence contracts", () => {
 				tipCents: toCents(0),
 			}),
 		).toThrow();
+		expect(
+			v.parse(quickSplitDetailSchema, {
+				id: "split_1",
+				title: "Dinner",
+				currency: "EUR",
+				merchant: "Cafe",
+				purchasedAt: "2026-12-07",
+				createdAt: "2026-12-07T10:00:00.000Z",
+				members: [
+					{
+						id: "member_a",
+						name: "Alex",
+						itemsCents: toCents(600),
+						extrasCents: toCents(50),
+						totalCents: toCents(650),
+					},
+				],
+				items: input.items,
+				taxCents: toCents(100),
+				tipCents: toCents(0),
+				unclaimedItemsCents: toCents(0),
+				unclaimedExtrasCents: toCents(0),
+				totalCents: toCents(1300),
+			}),
+		).toMatchObject({ merchant: "Cafe" });
 		expect(
 			v.parse(quickSplitSummarySchema, {
 				id: "split_1",

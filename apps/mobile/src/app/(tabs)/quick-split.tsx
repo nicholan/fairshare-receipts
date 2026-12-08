@@ -79,6 +79,8 @@ export default function QuickSplitScreen() {
 	const [tax, setTax] = useState("");
 	const [tip, setTip] = useState("");
 	const [title, setTitle] = useState("");
+	const [merchant, setMerchant] = useState("");
+	const [purchasedAt, setPurchasedAt] = useState("");
 	const [savedTotal, setSavedTotal] = useState<Cents | null>(null);
 	const saveSplit = useMutation({
 		...trpc.quickSplit.save.mutationOptions(),
@@ -89,7 +91,15 @@ export default function QuickSplitScreen() {
 			});
 		},
 	});
-	const signature = JSON.stringify({ members, items, tax, tip, title });
+	const signature = JSON.stringify({
+		members,
+		items,
+		tax,
+		tip,
+		title,
+		merchant,
+		purchasedAt,
+	});
 	const savedSignature = useRef(signature);
 	useEffect(() => {
 		const changed = savedSignature.current !== signature;
@@ -141,6 +151,10 @@ export default function QuickSplitScreen() {
 		}
 		saveSplit.mutate({
 			...(title.trim().length === 0 ? {} : { title: title.trim() }),
+			...(merchant.trim().length === 0 ? {} : { merchant: merchant.trim() }),
+			...(purchasedAt.trim().length === 0
+				? {}
+				: { purchasedAt: purchasedAt.trim() }),
 			members: members.map((member, index) => ({
 				id: member.id,
 				name: memberLabel(member, index),
@@ -255,6 +269,74 @@ export default function QuickSplitScreen() {
 							your account history.
 						</ThemedText>
 					</View>
+
+					<ThemedView type="backgroundElement" style={styles.card}>
+						<ThemedText type="smallBold">Receipt information</ThemedText>
+						<View style={styles.field}>
+							<ThemedText type="small" themeColor="textSecondary">
+								Name this receipt (optional)
+							</ThemedText>
+							<TextInput
+								accessibilityLabel="Quick split title"
+								maxLength={80}
+								onChangeText={setTitle}
+								placeholder="Dinner, groceries, …"
+								placeholderTextColor={theme.textSecondary}
+								style={[
+									styles.input,
+									{
+										backgroundColor: theme.background,
+										color: theme.text,
+										borderColor: theme.backgroundSelected,
+									},
+								]}
+								value={title}
+							/>
+						</View>
+						<View style={styles.field}>
+							<ThemedText type="small" themeColor="textSecondary">
+								Merchant or place (optional)
+							</ThemedText>
+							<TextInput
+								accessibilityLabel="Receipt merchant"
+								maxLength={120}
+								onChangeText={setMerchant}
+								placeholder="Cafe, restaurant, shop"
+								placeholderTextColor={theme.textSecondary}
+								style={[
+									styles.input,
+									{
+										backgroundColor: theme.background,
+										color: theme.text,
+										borderColor: theme.backgroundSelected,
+									},
+								]}
+								value={merchant}
+							/>
+						</View>
+						<View style={styles.field}>
+							<ThemedText type="small" themeColor="textSecondary">
+								Purchase date (optional)
+							</ThemedText>
+							<TextInput
+								accessibilityLabel="Receipt purchase date"
+								autoCapitalize="none"
+								maxLength={10}
+								onChangeText={setPurchasedAt}
+								placeholder="YYYY-MM-DD"
+								placeholderTextColor={theme.textSecondary}
+								style={[
+									styles.input,
+									{
+										backgroundColor: theme.background,
+										color: theme.text,
+										borderColor: theme.backgroundSelected,
+									},
+								]}
+								value={purchasedAt}
+							/>
+						</View>
+					</ThemedView>
 
 					<ThemedView type="backgroundElement" style={styles.card}>
 						<ThemedText type="smallBold">People</ThemedText>
@@ -533,27 +615,6 @@ export default function QuickSplitScreen() {
 								{calculation.message}
 							</ThemedText>
 						)}
-						<View style={styles.field}>
-							<ThemedText type="small" themeColor="textSecondary">
-								Name this split (optional)
-							</ThemedText>
-							<TextInput
-								accessibilityLabel="Quick split title"
-								maxLength={80}
-								onChangeText={setTitle}
-								placeholder="Dinner, groceries, …"
-								placeholderTextColor={theme.textSecondary}
-								style={[
-									styles.input,
-									{
-										backgroundColor: theme.background,
-										color: theme.text,
-										borderColor: theme.backgroundSelected,
-									},
-								]}
-								value={title}
-							/>
-						</View>
 						<AuthButton
 							label={savedTotal === null ? "Save to account history" : "Saved"}
 							onPress={saveToHistory}

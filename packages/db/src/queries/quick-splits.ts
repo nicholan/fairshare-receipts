@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 
 import type { QuickSplit } from "../schema";
 import { quickSplits } from "../schema";
@@ -36,6 +36,23 @@ export async function insertQuickSplit(
 		throw new Error("Failed to save quick split");
 	}
 	return row;
+}
+
+export async function getQuickSplitForPrincipal(
+	db: Database,
+	input: { readonly id: string; readonly ownerPrincipalId: string },
+): Promise<QuickSplit | null> {
+	const [row] = await db
+		.select()
+		.from(quickSplits)
+		.where(
+			and(
+				eq(quickSplits.id, input.id),
+				eq(quickSplits.ownerPrincipalId, input.ownerPrincipalId),
+			),
+		)
+		.limit(1);
+	return row ?? null;
 }
 
 export async function listQuickSplitsForPrincipal(

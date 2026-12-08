@@ -255,6 +255,7 @@ function makeServices(
 			},
 		}),
 		list: async () => ({ splits: [] }),
+		get: async () => ({ ok: false, reason: "not_found" }),
 		...extra.quickSplits,
 	};
 	return { trips, receipts, claims, balance, quickSplits };
@@ -1191,6 +1192,9 @@ describe("quick split procedures", () => {
 		await expect(makeCaller().quickSplit.list()).resolves.toEqual({
 			splits: [],
 		});
+		await expect(
+			makeCaller().quickSplit.get({ splitId: "missing" }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
 	});
 
 	test("maps invalid and empty saves to bad requests", async () => {

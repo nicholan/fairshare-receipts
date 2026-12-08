@@ -1,4 +1,6 @@
 import {
+	quickSplitDetailSchema,
+	quickSplitGetInputSchema,
 	quickSplitListResponseSchema,
 	quickSplitSaveInputSchema,
 	quickSplitSummarySchema,
@@ -29,5 +31,19 @@ export const quickSplitRouter = router({
 		.output(quickSplitListResponseSchema)
 		.query(async ({ ctx }) => {
 			return ctx.services.quickSplits.list(ctx.caller);
+		}),
+
+	get: protectedProcedure
+		.input(quickSplitGetInputSchema)
+		.output(quickSplitDetailSchema)
+		.query(async ({ ctx, input }) => {
+			const result = await ctx.services.quickSplits.get(input, ctx.caller);
+			if (result.ok) {
+				return result.split;
+			}
+			throw new TRPCError({
+				code: "NOT_FOUND",
+				message: "Saved quick split not found",
+			});
 		}),
 });

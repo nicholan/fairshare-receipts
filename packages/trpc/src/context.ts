@@ -5,6 +5,8 @@ import type {
 	ItemClaimModerateResponse,
 	ItemClaimSetInput,
 	ItemClaimSetResponse,
+	QuickSplitDetail,
+	QuickSplitGetInput,
 	QuickSplitListResponse,
 	QuickSplitSaveInput,
 	QuickSplitSummary,
@@ -110,6 +112,10 @@ export type TripClaimModerationResult =
 export type QuickSplitSaveResult =
 	| { readonly ok: true; readonly split: QuickSplitSummary }
 	| { readonly ok: false; readonly reason: "invalid" | "empty" };
+
+export type QuickSplitGetResult =
+	| { readonly ok: true; readonly split: QuickSplitDetail }
+	| { readonly ok: false; readonly reason: "not_found" };
 
 export type ReceiptPaymentSharesResult =
 	| { readonly ok: true; readonly paymentShares: ReceiptPaymentSharesResponse }
@@ -300,6 +306,8 @@ export interface QuickSplitService {
 	): Promise<QuickSplitSaveResult>;
 	/** Newest-first saved splits owned by the caller's principal. */
 	list(caller: Caller): Promise<QuickSplitListResponse>;
+	/** Full saved snapshot, including items and claimant ids. */
+	get(input: QuickSplitGetInput, caller: Caller): Promise<QuickSplitGetResult>;
 }
 
 export interface AppServices {

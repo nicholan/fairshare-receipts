@@ -2,7 +2,7 @@ import { formatCents } from "@fairshare/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/auth-context";
@@ -263,7 +263,21 @@ export default function HomeScreen() {
 								</ThemedText>
 							) : null}
 							{historyQuery.data?.splits.map((split) => (
-								<View key={split.id} style={styles.historyRow}>
+								<Pressable
+									key={split.id}
+									accessibilityRole="button"
+									accessibilityLabel={`Open saved receipt ${split.title}`}
+									onPress={() =>
+										router.push({
+											pathname: "/quick-split/[splitId]",
+											params: { splitId: split.id },
+										})
+									}
+									style={({ pressed }) => [
+										styles.historyRow,
+										pressed && styles.pressed,
+									]}
+								>
 									<View style={styles.historyMain}>
 										<ThemedText type="smallBold">{split.title}</ThemedText>
 										<ThemedText type="small" themeColor="textSecondary">
@@ -273,10 +287,15 @@ export default function HomeScreen() {
 											{split.itemCount === 1 ? "item" : "items"}
 										</ThemedText>
 									</View>
-									<ThemedText type="smallBold">
-										{formatCents(split.totalCents)}
-									</ThemedText>
-								</View>
+									<View style={styles.historyAmount}>
+										<ThemedText type="smallBold">
+											{formatCents(split.totalCents)}
+										</ThemedText>
+										<ThemedText type="link" themeColor="textSecondary">
+											Open
+										</ThemedText>
+									</View>
+								</Pressable>
 							))}
 							{isGuest && historyQuery.data !== undefined ? (
 								<ThemedText type="small" themeColor="textSecondary">
@@ -332,6 +351,7 @@ const styles = StyleSheet.create({
 		borderTopColor: "rgba(127,127,127,0.3)",
 	},
 	historyMain: { flex: 1, gap: Spacing.half },
+	historyAmount: { alignItems: "flex-end", gap: Spacing.half },
 	card: {
 		gap: Spacing.three,
 		padding: Spacing.four,
@@ -343,4 +363,5 @@ const styles = StyleSheet.create({
 	errorText: {
 		color: "#C3392C",
 	},
+	pressed: { opacity: 0.7 },
 });
