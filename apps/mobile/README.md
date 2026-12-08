@@ -27,7 +27,8 @@ merging an old guest membership into a new member, a recovery invite for claimed
 guest members, and a merge-placeholder action for someone who joined as a new
 member without selecting it. A guest can create a one-time device-link code on
 the Account tab and redeem it from `/auth/link-device` to use the same guest
-account on another device concurrently.
+account on another device concurrently. The Account tab lists active sessions
+and can sign out one device or all other devices.
 
 A signed-out visitor, with no guest or account session, stays on the
 Account/front page: the native tab bar is hidden and the route guard redirects

@@ -80,6 +80,11 @@ writes, the remaining member UI, OCR, and deployment remain future work.
     screen with item claimant names and per-person totals. Added 3 shared,
     2 router, and 4 API integration tests (including a guest-merge ownership
     test).
+  - **Session management and cleanup (2026-12-08).** Added `/auth/sessions`,
+    `/auth/sessions/revoke`, and `/auth/sessions/revoke-others`, with an Account
+    Devices card, per-session revocation, and sign-out-others. Guest device
+    tokens now have a per-principal creation limit and are deleted when used or
+    expired by the scheduled cleanup. Added 2 API and 2 shared tests.
   - **Guest device links and recovery (2026-12-08, ADR-0015).** Added migration
     `0007` (`guest_device_tokens`) and one-time full-account guest device tokens
     (`/auth/guest-device-token`, `/auth/guest-device-link`) that create a second
@@ -293,8 +298,8 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 - Branch `main`; `origin/main` is at `b353f82` (item assignment and quick split
   were pushed). Quick-split history/global tabs, saved receipt detail,
-  ADR-0013 completion, guest device links/recovery, and their docs are the ten
-  local commits ahead of `origin/main`.
+  ADR-0013 completion, guest device links/recovery, session management, and
+  their docs are the twelve local commits ahead of `origin/main`.
 - This session shipped, in order: Android arm64 build hardening, receipt
   list/update + mobile review, modal width fix, split-payment entry, trip
   balances, member rename, ADR-0013, item assignment, quick split, signed-out
@@ -306,10 +311,10 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 - `bun run lint` — passed, 216 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 414 tests:
-  - 131 `bun:test` cases in `packages/shared` (6 files)
+- `bun run test` — passed 419 tests:
+  - 133 `bun:test` cases in `packages/shared` (6 files)
   - 66 `bun:test` cases in `packages/trpc` (2 files)
-  - 157 Vitest cases in `apps/api` (16 files)
+  - 160 Vitest cases in `apps/api` (16 files)
   - 60 `bun:test` cases in `apps/mobile` (13 files)
 - `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-08; includes `/auth/link-device`, `/quick-split`, `/quick-split/[splitId]`, `/trip/[tripId]/balances`, `/trip/[tripId]/members`, and `/receipt/*`.
 - `cd packages/db && bunx drizzle-kit check` — passed after the guest-device-token migration.
@@ -353,12 +358,11 @@ writes, the remaining member UI, OCR, and deployment remain future work.
   loaded per confirmed receipt, roughly three D1 round trips per receipt.
 - **Balance UI is not device-tested.** The endpoint has API integration tests
   and the web export passes; the new screen needs a device smoke test.
-- **ADR-0013 is implemented; device smoke remains.** Offline placeholders,
+- **ADR-0013 is implemented and device-smoke-tested.** Offline placeholders,
   personal invites, generic-code placeholder selection + host approval,
-  host-only recovery linking, item assignment, and optional claiming are all
-  wired end to end. The member/navigation/assignment/quick-split UI is not
-  device-tested for this revision.
-- **Guest device-token sessions have no Supabase session.** They are valid local sessions for 30 idle/90 absolute days but cannot be refreshed from Supabase when they expire; the guest needs a new device token or host recovery. Session-list/revocation UI is still follow-up work.
+  host-only recovery linking, item assignment, optional claiming, guest device
+  links, and guest-account merging passed device smoke on 2026-12-08.
+- **Guest device-token sessions have no Supabase session.** They are valid local sessions for 30 idle/90 absolute days but cannot be refreshed from Supabase when they expire; the guest needs a new device token or host recovery. The Account tab now lists active sessions and can revoke one or all other devices.
 - **Host recovery is trip-scoped replacement.** A host can move a claimed guest member to a new guest device, but cannot restore the guest's other trips; full-device linking is self-service only.
 - **Saved quick split detail is read-only.** The Account history opens the
   receipt header, items, claimant names, and per-person totals, but there is no
@@ -367,10 +371,10 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 - **Personal invites are now six characters with a 10-minute expiry.** Existing
   12- or 43-character invites are invalid; generate fresh ones. The short window
   plus the per-IP join limit is the mitigation for the smaller code space.
-- **Offline placeholder flow is covered by API tests.** A placeholder can be a
-  payer and claimant, confirmed, and included in balances without joining; the
-  UI labels claiming as optional. Device smoke after a recovery merge and the
-  generic-code selection path remains.
+- **Offline placeholder flow is covered by API tests and device smoke.** A
+  placeholder can be a payer and claimant, confirmed, and included in balances
+  without joining; the UI labels claiming as optional, and recovery/merge was
+  exercised on device.
 - **No image upload/R2, settlement write, or OCR path.**
 - **Signed-out gate is not device-tested.** The tab bar is hidden via
   `NativeTabs hidden`; verify on device that the bar does not flash during
@@ -386,17 +390,12 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 ## Next Steps
 
-1. Device-smoke the Quick receipt/Trips/Account tabs, guest device link (create
-   on Account, redeem at `/auth/link-device`, verify both sessions), recovery
-   invites for claimed guests, host placeholder merge, quick-split save/history/
-   detail, generic-code placeholder selection/host approval, item assignment,
-   member management, rename, split-payment, and balance screens.
-2. Design settlement writes and lifecycle, including how a recorded settlement
+1. Design settlement writes and lifecycle, including how a recorded settlement
    interacts with receipt confirmation, balances, and later claim/share
    changes.
-3. Implement OCR → parser → quality gate → vision-LLM escalation and the
+2. Implement OCR → parser → quality gate → vision-LLM escalation and the
    labeled-corpus evaluation harness.
-4. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
+3. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
    resolution; then, only with explicit authorization, configure remote D1/R2,
    replace the `database_id` placeholder, apply migrations remotely, set
    `RATE_LIMIT_PEPPER`, and deploy.

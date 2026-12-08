@@ -163,8 +163,8 @@ Linking is host-only (approval or token-validated), audited, and idempotent.
   Members page links them through `trip.linkMember` after a destructive-action
   confirmation. A separate merge-placeholder action handles someone who joined
   as a new member without selecting their placeholder.
-- Remaining follow-up: device smoke and the existing settlement/identity
-  work; no ADR-0013 functionality is outstanding.
+- Guest device links, recovery, and account merging passed device smoke on
+  2026-12-08. No ADR-0013 functionality is outstanding.
 
 ## Consequences
 
