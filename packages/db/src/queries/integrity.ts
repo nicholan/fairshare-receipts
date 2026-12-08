@@ -1,6 +1,6 @@
-import { eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 
-import { settlements, tripMembers } from "../schema";
+import { tripMembers } from "../schema";
 import { chunkValues } from "./batching";
 import type { Database } from "./identity";
 import { getReceiptItem } from "./receipts";
@@ -147,8 +147,9 @@ export async function checkItemClaimIntegrity(
  * exact trip. `settlements` stores `trip_id` plus two member foreign keys, but
  * no SQL constraint ties the three together.
  *
- * Removed members are not rejected: recording an old settlement is a separate
- * policy decision that the mutation must make.
+ * Removed, merged, and same-principal members are not rejected here: those are
+ * mutation policy decisions the API service applies (ADR-0016). This check is
+ * read-only and is called before a settlement insert, not as authorization.
  */
 export async function checkSettlementIntegrity(
 	db: Database,
@@ -179,21 +180,4 @@ export async function checkSettlementIntegrity(
 	}
 
 	return { ok: true, tripId: input.tripId };
-}
-
-/**
- * Reports whether a trip has any recorded settlement. ADR-0012 uses this as a
- * freeze guard: once a settlement exists, claim and payment-share mutations are
- * rejected until a separate settlement lifecycle can preserve that history.
- */
-export async function hasTripSettlements(
-	db: Database,
-	tripId: string,
-): Promise<boolean> {
-	const [row] = await db
-		.select({ id: settlements.id })
-		.from(settlements)
-		.where(eq(settlements.tripId, tripId))
-		.limit(1);
-	return row !== undefined;
 }

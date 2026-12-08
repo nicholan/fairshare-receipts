@@ -310,17 +310,6 @@ export const receiptItemsUpdateSchema = v.object({
 	discountCents: v.optional(centsSchema, ZERO_CENTS),
 });
 
-/**
- * Member ids here are per-trip identities. Balance/cross-trip aggregation must
- * map them to the stable principal id before calling `simplifyAcrossTrips`.
- */
-export const settlementRecordInputSchema = v.object({
-	tripId: idSchema,
-	fromMemberId: idSchema,
-	toMemberId: idSchema,
-	amountCents: centsSchema,
-});
-
 export type TripCreateInput = v.InferOutput<typeof tripCreateInputSchema>;
 
 export type TripGetInput = v.InferOutput<typeof tripGetInputSchema>;
@@ -437,8 +426,4 @@ export type ItemClaimModerateResponse = v.InferOutput<
 
 export type ReceiptItemsUpdateInput = v.InferOutput<
 	typeof receiptItemsUpdateSchema
->;
-
-export type SettlementRecordInput = v.InferOutput<
-	typeof settlementRecordInputSchema
 >;

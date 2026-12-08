@@ -18,6 +18,9 @@ import type {
 	ReceiptPaymentSharesResponse,
 	ReceiptPaymentSharesSetInput,
 	ReceiptUpdateInput,
+	SettlementRecordInput,
+	SettlementSummary,
+	SettlementVoidInput,
 	TripAddMemberInput,
 	TripBalance,
 	TripBalanceGetInput,
@@ -142,7 +145,6 @@ export type ReceiptPaymentSharesResult =
 				| "not_found"
 				| "forbidden"
 				| "receipt_confirmed"
-				| "settlements_exist"
 				| "invalid_member"
 				| "amount_mismatch";
 	  };
@@ -163,7 +165,6 @@ export type ReceiptUpdateResult =
 				| "forbidden"
 				| "invalid_amounts"
 				| "receipt_confirmed"
-				| "settlements_exist"
 				| "conflict";
 	  };
 
@@ -174,7 +175,6 @@ export type ReceiptConfirmResult =
 			readonly reason:
 				| "not_found"
 				| "forbidden"
-				| "settlements_exist"
 				| "amount_mismatch"
 				| "reconciliation_mismatch";
 	  };
@@ -187,18 +187,14 @@ export type ItemClaimAssignResult =
 				| "not_found"
 				| "forbidden"
 				| "invalid_member"
-				| "receipt_not_confirmed"
-				| "settlements_exist";
+				| "receipt_not_confirmed";
 	  };
 
 export type ItemClaimSetResult =
 	| { readonly ok: true; readonly claim: ItemClaimSetResponse }
 	| {
 			readonly ok: false;
-			readonly reason:
-				| "not_found"
-				| "receipt_not_confirmed"
-				| "settlements_exist";
+			readonly reason: "not_found" | "receipt_not_confirmed";
 	  };
 
 export type ItemClaimModerateResult =
@@ -209,9 +205,24 @@ export type ItemClaimModerateResult =
 				| "not_found"
 				| "forbidden"
 				| "invalid_member"
-				| "receipt_not_confirmed"
-				| "settlements_exist";
+				| "receipt_not_confirmed";
 	  };
+
+export type SettlementRecordResult =
+	| { readonly ok: true; readonly settlement: SettlementSummary }
+	| {
+			readonly ok: false;
+			readonly reason:
+				| "not_found"
+				| "forbidden"
+				| "invalid_member"
+				| "same_principal"
+				| "amount_exceeds_balance";
+	  };
+
+export type SettlementVoidResult =
+	| { readonly ok: true; readonly settlement: SettlementSummary }
+	| { readonly ok: false; readonly reason: "not_found" | "forbidden" };
 
 export interface TripService {
 	create(input: TripCreateInput, caller: Caller): Promise<TripDetail>;
@@ -303,11 +314,24 @@ export interface ReceiptService {
 }
 
 export interface BalanceService {
-	/** Any active trip member may read receipt-derived trip balances. */
+	/** Any active trip member may read balances with applied settlements. */
 	getTrip(
 		input: TripBalanceGetInput,
 		caller: Caller,
 	): Promise<TripBalance | null>;
+}
+
+export interface SettlementService {
+	/** Host or payer records one payment between active trip members. */
+	record(
+		input: SettlementRecordInput,
+		caller: Caller,
+	): Promise<SettlementRecordResult>;
+	/** Host-only soft void; the row and its history are retained. */
+	void(
+		input: SettlementVoidInput,
+		caller: Caller,
+	): Promise<SettlementVoidResult>;
 }
 
 export interface ClaimService {
@@ -343,6 +367,7 @@ export interface AppServices {
 	readonly receipts: ReceiptService;
 	readonly claims: ClaimService;
 	readonly balance: BalanceService;
+	readonly settlement: SettlementService;
 }
 
 export interface Context {

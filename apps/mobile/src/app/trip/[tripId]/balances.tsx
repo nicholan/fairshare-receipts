@@ -1,11 +1,15 @@
 import { formatCents, type TripBalance, toCents } from "@fairshare/shared";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useState } from "react";
 import {
+	Alert,
+	Platform,
 	Pressable,
 	RefreshControl,
 	ScrollView,
 	StyleSheet,
+	TextInput,
 	View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -17,6 +21,11 @@ import { ThemedView } from "@/components/themed-view";
 import { TripTabBar } from "@/components/trip-tab-bar";
 import { MaxContentWidth, Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
+import {
+	canRecordSettlement,
+	parseSettlementAmount,
+	settlementAmountInput,
+} from "@/settlements/payment";
 import { describeDomainError } from "@/trpc/errors";
 import { useTRPC } from "@/trpc/provider";
 
@@ -65,6 +74,122 @@ export default function BalanceScreen() {
 	function refresh(): void {
 		void balanceQuery.refetch();
 		void tripQuery.refetch();
+	}
+
+	const [paymentTransfer, setPaymentTransfer] = useState<
+		TripBalance["transfers"][number] | null
+	>(null);
+	const [paymentAmount, setPaymentAmount] = useState("");
+	const [paymentError, setPaymentError] = useState<string | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+	const viewerMember =
+		viewerMemberId === null
+			? undefined
+			: tripQuery.data?.members.find(
+					(member) => member.memberId === viewerMemberId,
+				);
+	const isHost = viewerMember?.isHost === true;
+
+	const recordPayment = useMutation({
+		...trpc.settlement.record.mutationOptions(),
+		onSuccess: () => {
+			setPaymentError(null);
+			setNotice("Payment recorded.");
+			closePayment();
+			refresh();
+		},
+		onError: (error) => {
+			setNotice(null);
+			setPaymentError(describeDomainError(error));
+		},
+	});
+	const voidPayment = useMutation({
+		...trpc.settlement.void.mutationOptions(),
+		onSuccess: () => {
+			setPaymentError(null);
+			setNotice("Payment voided.");
+			refresh();
+		},
+		onError: (error) => {
+			setNotice(null);
+			setPaymentError(describeDomainError(error));
+		},
+	});
+
+	function canRecord(transfer: TripBalance["transfers"][number]): boolean {
+		return canRecordSettlement({
+			viewerMemberId,
+			isHost,
+			fromMemberId: transfer.fromMemberId,
+		});
+	}
+
+	function party(displayName: string, memberId: string): string {
+		return viewerMemberId !== null && memberId === viewerMemberId
+			? "You"
+			: displayName;
+	}
+
+	function openPayment(transfer: TripBalance["transfers"][number]): void {
+		setPaymentTransfer(transfer);
+		setPaymentAmount(settlementAmountInput(transfer.amountCents));
+		setPaymentError(null);
+		setNotice(null);
+	}
+
+	function closePayment(): void {
+		setPaymentTransfer(null);
+		setPaymentAmount("");
+		setPaymentError(null);
+	}
+
+	function submitPayment(): void {
+		if (paymentTransfer === null || tripId === null) {
+			return;
+		}
+
+		const parsed = parseSettlementAmount({
+			text: paymentAmount,
+			maxCents: paymentTransfer.amountCents,
+		});
+		if (!parsed.ok) {
+			setPaymentError(parsed.message);
+			return;
+		}
+
+		setPaymentError(null);
+		recordPayment.mutate({
+			tripId,
+			fromMemberId: paymentTransfer.fromMemberId,
+			toMemberId: paymentTransfer.toMemberId,
+			amountCents: parsed.amountCents,
+		});
+	}
+
+	function confirmVoid(settlement: TripBalance["settlements"][number]): void {
+		const from = party(settlement.fromDisplayName, settlement.fromMemberId);
+		const to = party(settlement.toDisplayName, settlement.toMemberId);
+		const message = `${formatCents(settlement.amountCents)} from ${from} to ${to} will stop counting toward the balance. The record stays in the history.`;
+		const voidIt = (): void => {
+			voidPayment.mutate({ settlementId: settlement.id });
+		};
+
+		// React Native Web does not implement Alert; use the browser prompt there.
+		if (Platform.OS === "web") {
+			if (window.confirm(`Void this payment?\n\n${message}`)) {
+				voidIt();
+			}
+			return;
+		}
+
+		Alert.alert("Void this payment?", message, [
+			{ text: "Cancel", style: "cancel" },
+			{
+				text: "Void payment",
+				style: "destructive",
+				onPress: voidIt,
+			},
+		]);
 	}
 
 	return (
@@ -195,14 +320,18 @@ export default function BalanceScreen() {
 										to anyone yet.
 									</ThemedText>
 								)}
-								{balance.settlementsRecorded ? (
-									<ThemedText type="small" style={styles.errorText}>
-										A settlement is recorded. These figures still reflect
-										confirmed receipts only; settlement editing is not built
-										yet.
-									</ThemedText>
-								) : null}
 							</ThemedView>
+
+							{notice === null ? null : (
+								<ThemedText type="small" themeColor="textSecondary">
+									{notice}
+								</ThemedText>
+							)}
+							{paymentError === null || paymentTransfer !== null ? null : (
+								<ThemedText type="small" style={styles.errorText}>
+									{paymentError}
+								</ThemedText>
+							)}
 
 							{balance.confirmedReceiptCount === 0 ? (
 								<ThemedView type="backgroundElement" style={styles.card}>
@@ -244,19 +373,93 @@ export default function BalanceScreen() {
 														key={`${transfer.fromMemberId}-${transfer.toMemberId}`}
 														style={styles.transferRow}
 													>
-														<ThemedText type="small">{sentence}</ThemedText>
-														<ThemedText type="smallBold">
-															{formatCents(transfer.amountCents)}
-														</ThemedText>
+														<View style={styles.memberMain}>
+															<ThemedText type="small">{sentence}</ThemedText>
+															<ThemedText type="smallBold">
+																{formatCents(transfer.amountCents)}
+															</ThemedText>
+														</View>
+														{canRecord(transfer) ? (
+															<Pressable
+																accessibilityRole="button"
+																onPress={() => openPayment(transfer)}
+																style={({ pressed }) =>
+																	pressed && styles.pressed
+																}
+															>
+																<ThemedText type="link">
+																	Record payment
+																</ThemedText>
+															</Pressable>
+														) : null}
 													</View>
 												);
 											})
 										)}
 										<ThemedText type="small" themeColor="textSecondary">
-											Suggested transfers only; nothing is recorded until
-											settlement writes are built.
+											Suggested transfers only. Recording a payment updates the
+											outstanding balance.
 										</ThemedText>
 									</ThemedView>
+
+									{paymentTransfer === null ? null : (
+										<ThemedView type="backgroundElement" style={styles.card}>
+											<ThemedText type="smallBold">Record a payment</ThemedText>
+											<ThemedText type="small" themeColor="textSecondary">
+												{memberName(
+													balance,
+													paymentTransfer.fromMemberId,
+													viewerMemberId,
+												)}{" "}
+												pays{" "}
+												{memberName(
+													balance,
+													paymentTransfer.toMemberId,
+													viewerMemberId,
+												)}{" "}
+												· up to{" "}
+												{formatCents(toCents(paymentTransfer.amountCents))}{" "}
+												outstanding
+											</ThemedText>
+											<TextInput
+												value={paymentAmount}
+												onChangeText={setPaymentAmount}
+												keyboardType="decimal-pad"
+												inputMode="decimal"
+												placeholder="0.00"
+												accessibilityLabel="Payment amount in euros"
+												style={[
+													styles.input,
+													{
+														color: theme.text,
+														borderColor: theme.backgroundSelected,
+													},
+												]}
+												placeholderTextColor={theme.textSecondary}
+											/>
+											{paymentError === null ? null : (
+												<ThemedText type="small" style={styles.errorText}>
+													{paymentError}
+												</ThemedText>
+											)}
+											<View style={styles.actions}>
+												<AuthButton
+													label={
+														recordPayment.isPending
+															? "Recording…"
+															: "Record payment"
+													}
+													busy={recordPayment.isPending}
+													onPress={submitPayment}
+												/>
+												<AuthButton
+													label="Cancel"
+													variant="secondary"
+													onPress={closePayment}
+												/>
+											</View>
+										</ThemedView>
+									)}
 
 									<ThemedView type="backgroundElement" style={styles.card}>
 										<ThemedText type="smallBold">Net positions</ThemedText>
@@ -296,6 +499,61 @@ export default function BalanceScreen() {
 											);
 										})}
 									</ThemedView>
+
+									{balance.settlements.length === 0 ? null : (
+										<ThemedView type="backgroundElement" style={styles.card}>
+											<ThemedText type="smallBold">
+												Recorded payments
+											</ThemedText>
+											{balance.settlements.map((settlement) => {
+												const from = party(
+													settlement.fromDisplayName,
+													settlement.fromMemberId,
+												);
+												const to = party(
+													settlement.toDisplayName,
+													settlement.toMemberId,
+												);
+												const isVoided = settlement.voidedAt !== null;
+												return (
+													<View key={settlement.id} style={styles.transferRow}>
+														<View style={styles.memberMain}>
+															<ThemedText
+																type="small"
+																style={isVoided ? styles.voidedText : undefined}
+															>
+																{from} → {to}
+															</ThemedText>
+															<ThemedText
+																type="small"
+																themeColor="textSecondary"
+															>
+																{formatCents(settlement.amountCents)} ·{" "}
+																{settlement.recordedAt.slice(0, 10)}
+																{isVoided ? " · voided" : ""}
+															</ThemedText>
+														</View>
+														{isHost && !isVoided ? (
+															<Pressable
+																accessibilityRole="button"
+																onPress={() => confirmVoid(settlement)}
+																style={({ pressed }) =>
+																	pressed && styles.pressed
+																}
+															>
+																<ThemedText type="link">Void</ThemedText>
+															</Pressable>
+														) : null}
+													</View>
+												);
+											})}
+											{balance.settlementsTruncated ? (
+												<ThemedText type="small" themeColor="textSecondary">
+													Older payments are not shown.
+												</ThemedText>
+											) : null}
+										</ThemedView>
+									)}
 								</>
 							)}
 						</>
@@ -351,6 +609,16 @@ const styles = StyleSheet.create({
 		borderTopColor: "rgba(127,127,127,0.3)",
 	},
 	memberMain: { flex: 1, gap: Spacing.half },
+	input: {
+		minHeight: 48,
+		borderWidth: 1,
+		borderRadius: Spacing.two,
+		paddingHorizontal: Spacing.three,
+		paddingVertical: Spacing.two,
+		fontSize: 16,
+	},
+	actions: { flexDirection: "row", gap: Spacing.three },
+	voidedText: { textDecorationLine: "line-through", opacity: 0.7 },
 	pressed: { opacity: 0.7 },
 	errorText: { color: "#C3392C" },
 });

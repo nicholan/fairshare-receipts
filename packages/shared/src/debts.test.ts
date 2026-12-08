@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+	applySettlements,
 	buildBalances,
 	type ContributionInput,
 	simplifyAcrossTrips,
@@ -29,6 +30,113 @@ describe("buildBalances", () => {
 			buildBalances([
 				{ participantId: "ana", paidCents: toCents(1), owedCents: toCents(1) },
 				{ participantId: "ana", paidCents: toCents(1), owedCents: toCents(1) },
+			]),
+		).toThrow(RangeError);
+	});
+});
+
+describe("applySettlements", () => {
+	const balances = buildBalances([
+		{
+			participantId: "ana",
+			paidCents: toCents(1000),
+			owedCents: toCents(500),
+		},
+		{ participantId: "bo", paidCents: toCents(0), owedCents: toCents(500) },
+	]);
+
+	test("moves a payer's net toward zero and preserves receipt attribution", () => {
+		const netted = applySettlements(balances, [
+			{
+				fromParticipantId: "bo",
+				toParticipantId: "ana",
+				amountCents: toCents(500),
+			},
+		]);
+
+		expect(plain(netted)).toEqual([
+			{
+				participantId: "ana",
+				paidCents: 1000,
+				owedCents: 500,
+				netCents: 0,
+			},
+			{ participantId: "bo", paidCents: 0, owedCents: 500, netCents: 0 },
+		]);
+	});
+
+	test("supports partial payments and conserves the total net", () => {
+		const netted = applySettlements(balances, [
+			{
+				fromParticipantId: "bo",
+				toParticipantId: "ana",
+				amountCents: toCents(200),
+			},
+		]);
+
+		expect(netted.map((balance) => balance.netCents)).toEqual([300, -300]);
+		expect(netted.reduce((total, balance) => total + balance.netCents, 0)).toBe(
+			0,
+		);
+		expect(simplifyDebts(netted).unallocatedCents).toBe(0);
+	});
+
+	test("allows a payment to flip a position into a credit", () => {
+		const netted = applySettlements(balances, [
+			{
+				fromParticipantId: "bo",
+				toParticipantId: "ana",
+				amountCents: toCents(600),
+			},
+		]);
+
+		expect(netted.map((balance) => balance.netCents)).toEqual([-100, 100]);
+	});
+
+	test("rejects self-settlements, unknown participants, and bad amounts", () => {
+		expect(() =>
+			applySettlements(balances, [
+				{
+					fromParticipantId: "ana",
+					toParticipantId: "ana",
+					amountCents: toCents(1),
+				},
+			]),
+		).toThrow(RangeError);
+		expect(() =>
+			applySettlements(balances, [
+				{
+					fromParticipantId: "zoe",
+					toParticipantId: "ana",
+					amountCents: toCents(1),
+				},
+			]),
+		).toThrow(RangeError);
+		expect(() =>
+			applySettlements(balances, [
+				{
+					fromParticipantId: "bo",
+					toParticipantId: "ana",
+					amountCents: toCents(0),
+				},
+			]),
+		).toThrow(RangeError);
+		expect(() =>
+			applySettlements(balances, [
+				{
+					fromParticipantId: "bo",
+					toParticipantId: "ana",
+					amountCents: toCents(-1),
+				},
+			]),
+		).toThrow(RangeError);
+		expect(() =>
+			applySettlements(balances, [
+				{
+					fromParticipantId: "bo",
+					toParticipantId: "ana",
+					amountCents: toCents(1.5),
+				},
 			]),
 		).toThrow(RangeError);
 	});

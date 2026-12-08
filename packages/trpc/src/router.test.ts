@@ -6,6 +6,7 @@ import type {
 	ReceiptListResponse,
 	ReceiptPaymentSharesResponse,
 	ReceiptSummary,
+	SettlementSummary,
 	TripBalance,
 	TripCreateInput,
 	TripDetail,
@@ -20,6 +21,7 @@ import type {
 	ClaimService,
 	QuickSplitService,
 	ReceiptService,
+	SettlementService,
 	TripService,
 } from "./context";
 import {
@@ -165,7 +167,19 @@ const tripBalance: TripBalance = {
 	totalPaidCents: toCents(2000),
 	totalOwedCents: toCents(2000),
 	confirmedReceiptCount: 1,
-	settlementsRecorded: false,
+	settlements: [],
+	settlementsTruncated: false,
+};
+
+const settlementSummary: SettlementSummary = {
+	id: "settlement_1",
+	fromMemberId: "member_2",
+	toMemberId: "member_1",
+	fromDisplayName: "Bo",
+	toDisplayName: "Ana",
+	amountCents: toCents(2000),
+	recordedAt: "2026-12-08T10:00:00.000Z",
+	voidedAt: null,
 };
 
 function makeServices(
@@ -174,6 +188,7 @@ function makeServices(
 		readonly receipts?: Partial<ReceiptService>;
 		readonly claims?: Partial<ClaimService>;
 		readonly balance?: Partial<BalanceService>;
+		readonly settlement?: Partial<SettlementService>;
 		readonly quickSplits?: Partial<QuickSplitService>;
 	} = {},
 ): AppServices {
@@ -253,6 +268,11 @@ function makeServices(
 		getTrip: async ({ tripId }) => (tripId === "trip_1" ? tripBalance : null),
 		...extra.balance,
 	};
+	const settlement: SettlementService = {
+		record: async () => ({ ok: true, settlement: settlementSummary }),
+		void: async () => ({ ok: true, settlement: settlementSummary }),
+		...extra.settlement,
+	};
 	const quickSplits: QuickSplitService = {
 		save: async (input) => ({
 			ok: true,
@@ -270,7 +290,7 @@ function makeServices(
 		get: async () => ({ ok: false, reason: "not_found" }),
 		...extra.quickSplits,
 	};
-	return { trips, receipts, claims, balance, quickSplits };
+	return { trips, receipts, claims, balance, settlement, quickSplits };
 }
 
 function makeCaller(
@@ -581,7 +601,6 @@ describe("receipt procedures", () => {
 	const failures = [
 		["not_found", "NOT_FOUND"],
 		["forbidden", "FORBIDDEN"],
-		["settlements_exist", "CONFLICT"],
 		["amount_mismatch", "CONFLICT"],
 		["reconciliation_mismatch", "CONFLICT"],
 	] as const;
@@ -674,7 +693,6 @@ describe("receipt update procedure", () => {
 		["forbidden", "FORBIDDEN"],
 		["invalid_amounts", "BAD_REQUEST"],
 		["receipt_confirmed", "CONFLICT"],
-		["settlements_exist", "CONFLICT"],
 		["conflict", "CONFLICT"],
 	] as const;
 
@@ -742,7 +760,6 @@ describe("receipt payment-share procedure", () => {
 		["not_found", "NOT_FOUND"],
 		["forbidden", "FORBIDDEN"],
 		["receipt_confirmed", "CONFLICT"],
-		["settlements_exist", "CONFLICT"],
 		["invalid_member", "BAD_REQUEST"],
 		["amount_mismatch", "CONFLICT"],
 	] as const;
@@ -818,7 +835,6 @@ describe("claim procedures", () => {
 	const setFailures = [
 		["not_found", "NOT_FOUND"],
 		["receipt_not_confirmed", "CONFLICT"],
-		["settlements_exist", "CONFLICT"],
 	] as const;
 
 	for (const [reason, code] of setFailures) {
@@ -846,7 +862,6 @@ describe("claim procedures", () => {
 		["forbidden", "FORBIDDEN"],
 		["invalid_member", "BAD_REQUEST"],
 		["receipt_not_confirmed", "CONFLICT"],
-		["settlements_exist", "CONFLICT"],
 	] as const;
 
 	for (const [reason, code] of moderateFailures) {
@@ -864,6 +879,139 @@ describe("claim procedures", () => {
 				makeCaller(caller, services).claim.moderate({
 					itemId: "item_1",
 					memberId: "member_2",
+				}),
+			).rejects.toMatchObject({ code });
+		});
+	}
+});
+
+describe("settlement procedures", () => {
+	test("records a payment for the selected pair", async () => {
+		const received: unknown[] = [];
+		const services = makeServices(
+			{},
+			{
+				settlement: {
+					record: async (input) => {
+						received.push(input);
+						return { ok: true, settlement: settlementSummary };
+					},
+				},
+			},
+		);
+
+		await expect(
+			makeCaller(caller, services).settlement.record({
+				tripId: "trip_1",
+				fromMemberId: "member_2",
+				toMemberId: "member_1",
+				amountCents: 2000,
+			}),
+		).resolves.toEqual(settlementSummary);
+		expect(received).toEqual([
+			{
+				tripId: "trip_1",
+				fromMemberId: "member_2",
+				toMemberId: "member_1",
+				amountCents: 2000,
+			},
+		]);
+	});
+
+	test("rejects a non-positive amount before calling the service", async () => {
+		let called = false;
+		const services = makeServices(
+			{},
+			{
+				settlement: {
+					record: async () => {
+						called = true;
+						return { ok: true, settlement: settlementSummary };
+					},
+				},
+			},
+		);
+
+		await expect(
+			makeCaller(caller, services).settlement.record({
+				tripId: "trip_1",
+				fromMemberId: "member_2",
+				toMemberId: "member_1",
+				amountCents: 0,
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(called).toBe(false);
+	});
+
+	const recordFailures = [
+		["not_found", "NOT_FOUND"],
+		["forbidden", "FORBIDDEN"],
+		["invalid_member", "BAD_REQUEST"],
+		["same_principal", "BAD_REQUEST"],
+		["amount_exceeds_balance", "BAD_REQUEST"],
+	] as const;
+
+	for (const [reason, code] of recordFailures) {
+		test(`maps record ${reason} to ${code}`, async () => {
+			const services = makeServices(
+				{},
+				{
+					settlement: {
+						record: async () => ({ ok: false, reason }),
+					},
+				},
+			);
+
+			await expect(
+				makeCaller(caller, services).settlement.record({
+					tripId: "trip_1",
+					fromMemberId: "member_2",
+					toMemberId: "member_1",
+					amountCents: 2000,
+				}),
+			).rejects.toMatchObject({ code });
+		});
+	}
+
+	test("voids a settlement", async () => {
+		const received: unknown[] = [];
+		const services = makeServices(
+			{},
+			{
+				settlement: {
+					void: async (input) => {
+						received.push(input);
+						return { ok: true, settlement: settlementSummary };
+					},
+				},
+			},
+		);
+
+		await expect(
+			makeCaller(caller, services).settlement.void({
+				settlementId: "settlement_1",
+			}),
+		).resolves.toEqual(settlementSummary);
+		expect(received).toEqual([{ settlementId: "settlement_1" }]);
+	});
+
+	for (const [reason, code] of [
+		["not_found", "NOT_FOUND"],
+		["forbidden", "FORBIDDEN"],
+	] as const) {
+		test(`maps void ${reason} to ${code}`, async () => {
+			const services = makeServices(
+				{},
+				{
+					settlement: {
+						void: async () => ({ ok: false, reason }),
+					},
+				},
+			);
+
+			await expect(
+				makeCaller(caller, services).settlement.void({
+					settlementId: "settlement_1",
 				}),
 			).rejects.toMatchObject({ code });
 		});

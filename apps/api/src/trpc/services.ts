@@ -2,12 +2,14 @@ import {
 	addItemClaim,
 	addTripMember,
 	checkItemClaimIntegrity,
+	checkSettlementIntegrity,
 	confirmReceiptIfConsistent,
 	countTripMembers,
 	createMemberInvite,
 	createMemberLinkRequest,
 	createPlaceholderMember,
 	createReceiptWithItems,
+	createSettlement,
 	createTripWithHost,
 	type Database,
 	findMemberInviteByHash,
@@ -21,8 +23,8 @@ import {
 	getQuickSplitForPrincipal,
 	getReceipt,
 	getReceiptItem,
+	getSettlement,
 	getTripMember,
-	hasTripSettlements,
 	insertQuickSplit,
 	isUniqueConstraintError,
 	linkPlaceholderToPrincipal,
@@ -52,6 +54,7 @@ import {
 	updateReceiptDraft,
 	updateTripClaimModerationMode,
 	updateTripJoinCode,
+	voidSettlement,
 } from "@fairshare/db";
 import {
 	type AuthPrincipal,
@@ -79,6 +82,8 @@ import {
 	type ReceiptPaymentSharesSetInput,
 	type ReceiptUpdateInput,
 	reconcileReceiptAmounts,
+	type SettlementRecordInput,
+	type SettlementVoidInput,
 	splitReceipt,
 	sumCents,
 	type TripAddMemberInput,
@@ -104,6 +109,7 @@ import type {
 	ClaimService,
 	QuickSplitService,
 	ReceiptService,
+	SettlementService,
 	TripJoinResult,
 	TripService,
 } from "@fairshare/trpc";
@@ -114,8 +120,13 @@ import {
 	DEFAULT_JOIN_IP_RATE_LIMIT,
 	type RateLimitConfig,
 } from "../http/rate-limit";
-import { loadTripBalance } from "./balance";
-
+import {
+	loadTripBalance,
+	loadTripLedger,
+	loadTripPeople,
+	netForPrincipal,
+	toSettlementSummary,
+} from "./balance";
 /** ADR-0007 / ADR-0011: join codes expire after 30 days. */
 export const JOIN_CODE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -1319,9 +1330,6 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			if (receipt.confirmedAt !== null) {
 				return { ok: false as const, reason: "receipt_confirmed" as const };
 			}
-			if (await hasTripSettlements(db, receipt.tripId)) {
-				return { ok: false as const, reason: "settlements_exist" as const };
-			}
 
 			const reconciliation = reconcileReceiptAmounts(input);
 			if (reconciliation.computedTotalCents < 0) {
@@ -1358,9 +1366,6 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				}
 				if (latest.confirmedAt !== null) {
 					return { ok: false as const, reason: "receipt_confirmed" as const };
-				}
-				if (await hasTripSettlements(db, receipt.tripId)) {
-					return { ok: false as const, reason: "settlements_exist" as const };
 				}
 				return { ok: false as const, reason: "conflict" as const };
 			}
@@ -1401,10 +1406,6 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				return { ok: true as const, receipt: detail };
 			}
 
-			if (await hasTripSettlements(db, receipt.tripId)) {
-				return { ok: false as const, reason: "settlements_exist" as const };
-			}
-
 			const confirmed = await confirmReceiptIfConsistent(db, {
 				receiptId: receipt.id,
 				now: now(),
@@ -1420,9 +1421,6 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			// The UPDATE affected no rows. Re-read the receipt so the caller gets a
 			// specific reason instead of a generic failure. The SQL re-checked
 			// every invariant atomically; these reads only classify the result.
-			if (await hasTripSettlements(db, receipt.tripId)) {
-				return { ok: false as const, reason: "settlements_exist" as const };
-			}
 			if (
 				!detail.reconciles ||
 				detail.items.length === 0 ||
@@ -1466,9 +1464,6 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			if (receipt.confirmedAt !== null) {
 				return { ok: false as const, reason: "receipt_confirmed" as const };
 			}
-			if (await hasTripSettlements(db, receipt.tripId)) {
-				return { ok: false as const, reason: "settlements_exist" as const };
-			}
 
 			const activeMembers = new Set(
 				await listActiveTripMemberIds(db, receipt.tripId),
@@ -1507,10 +1502,6 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			});
 			if (access === null) {
 				return { ok: false as const, reason: "not_found" as const };
-			}
-
-			if (await hasTripSettlements(db, receipt.tripId)) {
-				return { ok: false as const, reason: "settlements_exist" as const };
 			}
 
 			const integrity = await checkItemClaimIntegrity(db, {
@@ -1597,9 +1588,6 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			}
 			if (!(await canModerateClaims(access, receipt))) {
 				return { ok: false as const, reason: "forbidden" as const };
-			}
-			if (await hasTripSettlements(db, receipt.tripId)) {
-				return { ok: false as const, reason: "settlements_exist" as const };
 			}
 
 			const integrity = await checkItemClaimIntegrity(db, {
@@ -1690,9 +1678,6 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 
 			if (!(await canModerateClaims(access, receipt))) {
 				return { ok: false as const, reason: "forbidden" as const };
-			}
-			if (await hasTripSettlements(db, receipt.tripId)) {
-				return { ok: false as const, reason: "settlements_exist" as const };
 			}
 
 			const integrity = await checkItemClaimIntegrity(db, {
@@ -1887,5 +1872,137 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		},
 	};
 
-	return { trips, receipts, claims, balance, quickSplits };
+	function isActiveTripMember(member: TripMember): boolean {
+		return member.removedAt === null && member.mergedIntoMemberId === null;
+	}
+
+	const settlement: SettlementService = {
+		async record(input: SettlementRecordInput, caller: AuthPrincipal) {
+			const access = await findTripAccess(db, {
+				tripId: input.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const integrity = await checkSettlementIntegrity(db, {
+				tripId: input.tripId,
+				fromMemberId: input.fromMemberId,
+				toMemberId: input.toMemberId,
+			});
+			if (!integrity.ok) {
+				switch (integrity.reason) {
+					case "trip_not_found":
+						return { ok: false as const, reason: "not_found" as const };
+					case "members_identical":
+						return { ok: false as const, reason: "same_principal" as const };
+					case "member_not_found":
+					case "member_not_in_trip":
+						return { ok: false as const, reason: "invalid_member" as const };
+				}
+			}
+
+			const ledger = await loadTripLedger(db, access.trip);
+			const fromMember = ledger.people.memberById.get(input.fromMemberId);
+			const toMember = ledger.people.memberById.get(input.toMemberId);
+			if (
+				fromMember === undefined ||
+				toMember === undefined ||
+				!isActiveTripMember(fromMember) ||
+				!isActiveTripMember(toMember)
+			) {
+				return { ok: false as const, reason: "invalid_member" as const };
+			}
+
+			const fromPrincipal = ledger.people.principalByMember.get(fromMember.id);
+			const toPrincipal = ledger.people.principalByMember.get(toMember.id);
+			const callerPrincipal = ledger.people.principalByMember.get(
+				access.member.id,
+			);
+			if (
+				fromPrincipal === undefined ||
+				toPrincipal === undefined ||
+				callerPrincipal === undefined
+			) {
+				throw new Error("Settlement member is missing a principal mapping");
+			}
+			if (fromPrincipal === toPrincipal) {
+				return { ok: false as const, reason: "same_principal" as const };
+			}
+			if (!access.member.isHost && fromPrincipal !== callerPrincipal) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			// The cap is principal-wide so any creditor/debtor pair is allowed,
+			// not only the exact pair simplifyDebts suggests (ADR-0016). It is a
+			// read-check-write: D1 cannot express the receipt-derived split in a
+			// conditional insert, so a concurrent overpayment can still pass.
+			const fromNet = netForPrincipal(ledger, fromPrincipal);
+			const toNet = netForPrincipal(ledger, toPrincipal);
+			const payerDebtCents = Math.max(-fromNet, 0);
+			const payeeCreditCents = Math.max(toNet, 0);
+			if (
+				input.amountCents > payerDebtCents ||
+				input.amountCents > payeeCreditCents
+			) {
+				return {
+					ok: false as const,
+					reason: "amount_exceeds_balance" as const,
+				};
+			}
+
+			const created = await createSettlement(db, {
+				id: createId(),
+				tripId: access.trip.id,
+				fromMemberId: fromMember.id,
+				toMemberId: toMember.id,
+				amountCents: input.amountCents,
+				recordedAt: now(),
+				createdByMemberId: access.member.id,
+			});
+			return {
+				ok: true as const,
+				settlement: toSettlementSummary(created, ledger.people),
+			};
+		},
+
+		async void(input: SettlementVoidInput, caller: AuthPrincipal) {
+			const existing = await getSettlement(db, input.settlementId);
+			if (existing === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const access = await findTripAccess(db, {
+				tripId: existing.tripId,
+				principalId: caller.id,
+			});
+			if (access === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (!access.member.isHost) {
+				return { ok: false as const, reason: "forbidden" as const };
+			}
+
+			const voided = await voidSettlement(db, {
+				settlementId: existing.id,
+				voidedByMemberId: access.member.id,
+				now: now(),
+			});
+			// A repeated or concurrent void affected no row; return the current
+			// row as an idempotent success without overwriting its metadata.
+			const current = voided ?? (await getSettlement(db, existing.id));
+			if (current === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const people = await loadTripPeople(db, existing.tripId);
+			return {
+				ok: true as const,
+				settlement: toSettlementSummary(current, people),
+			};
+		},
+	};
+
+	return { trips, receipts, claims, balance, settlement, quickSplits };
 }

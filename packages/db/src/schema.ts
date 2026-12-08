@@ -587,6 +587,23 @@ export const settlements = sqliteTable(
 			.references(() => tripMembers.id, { onDelete: "restrict" }),
 		amountCents: integer("amount_cents").notNull(),
 		recordedAt: integer("recorded_at", { mode: "timestamp_ms" }).notNull(),
+		/**
+		 * The member who recorded the payment. Nullable for rows written before
+		 * ADR-0016; new writes always set it. Restrict keeps the audit history.
+		 */
+		createdByMemberId: text("created_by_member_id").references(
+			() => tripMembers.id,
+			{ onDelete: "restrict" },
+		),
+		/**
+		 * Soft void (ADR-0016). The row is never deleted or edited; a voided
+		 * settlement stays in history and is excluded from balance netting.
+		 */
+		voidedAt: integer("voided_at", { mode: "timestamp_ms" }),
+		voidedByMemberId: text("voided_by_member_id").references(
+			() => tripMembers.id,
+			{ onDelete: "restrict" },
+		),
 	},
 	(table) => [
 		index("settlements_trip_id_idx").on(table.tripId),

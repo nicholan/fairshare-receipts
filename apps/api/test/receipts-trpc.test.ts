@@ -470,7 +470,7 @@ describe("receipt confirm", () => {
 		);
 	});
 
-	test("rejects confirmation once a settlement exists", async () => {
+	test("confirms a receipt even when a settlement is already recorded", async () => {
 		const app = createTestApp();
 		const db = makeDb();
 		const host = await createSession(app);
@@ -489,11 +489,12 @@ describe("receipt confirm", () => {
 			toMemberId: guestDetail.viewerMemberId,
 		});
 
+		// ADR-0016 retires the settlement freeze; the confirmed-receipt
+		// invariants are still enforced atomically.
 		const response = await confirmReceipt(app, host.token, receipt.id);
-		expect(response.status).toBe(409);
-		expect(
-			(await readTrpcError(response)).error.data.apiError?.message,
-		).toContain("settlement");
+		expect(response.status).toBe(200);
+		const confirmed = await readSuccess<ReceiptDetail>(response);
+		expect(confirmed.confirmedAt).not.toBeNull();
 		expect(
 			await db
 				.select()
@@ -761,7 +762,7 @@ describe("receipt update", () => {
 		expect(confirmed.status).toBe(200);
 	});
 
-	test("rejects non-creators, outsiders, confirmed receipts, and settlements", async () => {
+	test("rejects non-creators and outsiders but allows a settled draft edit", async () => {
 		const app = createTestApp();
 		const db = makeDb();
 		const host = await createSession(app);
@@ -802,11 +803,9 @@ describe("receipt update", () => {
 			fromMemberId: trip.viewerMemberId,
 			toMemberId: created.viewerMemberId,
 		});
+		// ADR-0016: the settlement ledger no longer freezes draft replacement.
 		const settledEdit = await updateReceipt(app, host.token, settled.id);
-		expect(settledEdit.status).toBe(409);
-		expect(
-			(await readTrpcError(settledEdit)).error.data.apiError?.message,
-		).toContain("settlement");
+		expect(settledEdit.status).toBe(200);
 	});
 
 	test("validates amounts and the update payload", async () => {

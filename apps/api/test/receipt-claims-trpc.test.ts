@@ -305,7 +305,7 @@ describe("payment shares", () => {
 		).toHaveLength(1);
 	});
 
-	test("rejects a mismatched sum, an inactive member, a confirmed receipt, and a settlement", async () => {
+	test("rejects a mismatched sum, an inactive member, and a confirmed receipt", async () => {
 		const app = createTestApp();
 		const db = makeDb();
 		const host = await createSession(app);
@@ -368,16 +368,15 @@ describe("payment shares", () => {
 			fromMemberId: trip.viewerMemberId,
 			toMemberId: guestDetail.viewerMemberId,
 		});
+		// ADR-0016: a recorded settlement is an applied ledger row and no longer
+		// freezes payment-share replacement.
 		const settledResponse = await setShares(
 			app,
 			host.token,
 			settled.receiptId,
 			[{ memberId: trip.viewerMemberId, amountCents: 2000 }],
 		);
-		expect(settledResponse.status).toBe(409);
-		expect(
-			(await readTrpcError(settledResponse)).error.data.apiError?.message,
-		).toContain("settlement");
+		expect(settledResponse.status).toBe(200);
 	});
 
 	test("returns the same not-found response to an outsider and for a missing receipt", async () => {
@@ -581,7 +580,7 @@ describe("self-service claims", () => {
 		).toEqual([]);
 	});
 
-	test("allows multiple claimants and blocks changes after a settlement", async () => {
+	test("allows multiple claimants and further claim changes after a settlement", async () => {
 		const app = createTestApp();
 		const db = makeDb();
 		const host = await createSession(app);
@@ -612,21 +611,23 @@ describe("self-service claims", () => {
 			fromMemberId: trip.viewerMemberId,
 			toMemberId: guestDetail.viewerMemberId,
 		});
-		const blocked = await setOwnClaim(app, host.token, seeded.itemId, false);
-		expect(blocked.status).toBe(409);
-		const blockedModeration = await moderateClaim(
+
+		// ADR-0016: claims are not frozen by an applied settlement row.
+		const unclaimed = await setOwnClaim(app, host.token, seeded.itemId, false);
+		expect(unclaimed.status).toBe(200);
+		const moderated = await moderateClaim(
 			app,
 			host.token,
 			seeded.itemId,
 			guestDetail.viewerMemberId,
 		);
-		expect(blockedModeration.status).toBe(409);
+		expect(moderated.status).toBe(200);
 		expect(
 			await db
 				.select()
 				.from(itemClaims)
 				.where(eq(itemClaims.itemId, seeded.itemId)),
-		).toHaveLength(2);
+		).toEqual([]);
 	});
 
 	test("rejects a client-supplied member id", async () => {

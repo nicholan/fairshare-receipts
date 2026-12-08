@@ -1,18 +1,24 @@
 import {
 	type Database,
-	hasTripSettlements,
 	listConfirmedReceiptsForTrip,
 	listReceiptItemClaims,
 	listReceiptItems,
 	listReceiptPaymentShares,
 	listTripMemberPrincipals,
 	listTripMembers,
+	listTripSettlements,
+	type Settlement,
 	type Trip,
 	type TripMember,
+	type TripMemberPrincipal,
 } from "@fairshare/db";
 import {
+	applySettlements,
 	buildBalances,
 	type Cents,
+	type ParticipantBalance,
+	type ParticipantSettlement,
+	type SettlementSummary,
 	simplifyDebts,
 	splitReceipt,
 	sumCents,
@@ -23,6 +29,9 @@ import {
 	toPrincipalContributions,
 	ZERO_CENTS,
 } from "@fairshare/shared";
+
+/** Newest settlement history returned by the balance read (ADR-0016). */
+export const MAX_BALANCE_SETTLEMENTS = 200;
 
 function compareIds(left: string, right: string): number {
 	return left < right ? -1 : left > right ? 1 : 0;
@@ -58,30 +67,167 @@ function addCents(
 	totals.set(memberId, toCents((totals.get(memberId) ?? ZERO_CENTS) + amount));
 }
 
+/** A trip's members resolved to the principals that own each membership. */
+export interface TripPeople {
+	readonly members: readonly TripMember[];
+	readonly memberById: ReadonlyMap<string, TripMember>;
+	readonly principalByMember: ReadonlyMap<string, string>;
+	readonly representativeByPrincipal: ReadonlyMap<string, TripMember>;
+}
+
+function buildTripPeople(
+	members: readonly TripMember[],
+	principals: readonly TripMemberPrincipal[],
+): TripPeople {
+	const memberById = new Map(members.map((member) => [member.id, member]));
+	const principalByMember = new Map<string, string>();
+	const representativeByPrincipal = new Map<string, TripMember>();
+
+	for (const principal of principals) {
+		principalByMember.set(principal.memberId, principal.principalId);
+
+		const member = memberById.get(principal.memberId);
+		if (member === undefined) {
+			throw new Error(`Unknown trip member ${principal.memberId}`);
+		}
+		const current = representativeByPrincipal.get(principal.principalId);
+		if (current === undefined || compareMembers(member, current) < 0) {
+			representativeByPrincipal.set(principal.principalId, member);
+		}
+	}
+
+	return { members, memberById, principalByMember, representativeByPrincipal };
+}
+
+/** Loads the member/principal mapping shared by the balance read and writes. */
+export async function loadTripPeople(
+	db: Database,
+	tripId: string,
+): Promise<TripPeople> {
+	const members = await listTripMembers(db, tripId);
+	const principals = await listTripMemberPrincipals(db, [tripId]);
+	return buildTripPeople(members, principals);
+}
+
+export function representativeForPrincipal(
+	people: TripPeople,
+	principalId: string,
+): TripMember {
+	const member = people.representativeByPrincipal.get(principalId);
+	if (member === undefined) {
+		throw new Error(`No trip member resolves to principal ${principalId}`);
+	}
+	return member;
+}
+
 /**
- * Computes a trip's receipt-derived balances.
+ * Maps one persisted settlement to its public DTO. Both sides resolve through
+ * the effective principal to the same representative the balance members use,
+ * so the client can match a history row to a member without seeing principal
+ * ids. A historical row whose two members later merge therefore renders as the
+ * surviving member on both sides; its zero net effect is still computed by
+ * principal.
+ */
+export function toSettlementSummary(
+	settlement: Settlement,
+	people: TripPeople,
+): SettlementSummary {
+	const fromPrincipal = people.principalByMember.get(settlement.fromMemberId);
+	if (fromPrincipal === undefined) {
+		throw new Error(
+			`Settlement ${settlement.id} references unknown member ${settlement.fromMemberId}`,
+		);
+	}
+	const toPrincipal = people.principalByMember.get(settlement.toMemberId);
+	if (toPrincipal === undefined) {
+		throw new Error(
+			`Settlement ${settlement.id} references unknown member ${settlement.toMemberId}`,
+		);
+	}
+
+	const from = representativeForPrincipal(people, fromPrincipal);
+	const to = representativeForPrincipal(people, toPrincipal);
+
+	return {
+		id: settlement.id,
+		fromMemberId: from.id,
+		toMemberId: to.id,
+		fromDisplayName: from.displayName,
+		toDisplayName: to.displayName,
+		amountCents: toCents(settlement.amountCents),
+		recordedAt: settlement.recordedAt.toISOString(),
+		voidedAt:
+			settlement.voidedAt === null ? null : settlement.voidedAt.toISOString(),
+	};
+}
+
+export interface TripSettlementHistory {
+	readonly settlements: SettlementSummary[];
+	readonly truncated: boolean;
+}
+
+function toSettlementHistory(
+	settlements: readonly Settlement[],
+	people: TripPeople,
+): TripSettlementHistory {
+	return {
+		settlements: settlements
+			.slice(0, MAX_BALANCE_SETTLEMENTS)
+			.map((settlement) => toSettlementSummary(settlement, people)),
+		truncated: settlements.length > MAX_BALANCE_SETTLEMENTS,
+	};
+}
+
+/** Loads a trip's settlement history without recomputing receipt balances. */
+export async function loadTripSettlementHistory(
+	db: Database,
+	tripId: string,
+): Promise<TripSettlementHistory> {
+	const [settlements, people] = await Promise.all([
+		listTripSettlements(db, tripId),
+		loadTripPeople(db, tripId),
+	]);
+	return toSettlementHistory(settlements, people);
+}
+
+/** Everything the balance read and the settlement write cap need. */
+export interface TripLedger {
+	readonly trip: Trip;
+	readonly people: TripPeople;
+	/** Principal-keyed positions after non-voided settlement netting. */
+	readonly balances: readonly ParticipantBalance[];
+	readonly unclaimedCents: Cents;
+	readonly confirmedReceiptCount: number;
+	readonly settlements: readonly Settlement[];
+}
+
+/**
+ * Computes a trip's ledger.
  *
  * Only confirmed receipts contribute: their items, claims, extras, and payment
  * shares are locked at confirmation. Drafts are ignored. Each receipt is split
  * with `splitReceipt` (even item claims, proportional extras, explicit
  * unclaimed bucket); per-member paid/owed amounts are then mapped to stable
- * principals with `listTripMemberPrincipals` + `toPrincipalContributions`, and
- * `simplifyDebts` produces the suggested transfers.
+ * principals with `listTripMemberPrincipals` + `toPrincipalContributions`.
+ * Non-voided settlements are applied to the principal nets (ADR-0016), and
+ * `simplifyDebts` produces the outstanding suggested transfers.
  *
- * The response keys balances by a representative per-trip member id so the
- * client never sees principal ids. A principal with multiple membership rows
- * (guest→account merge or an unresolved conflict) gets one representative.
+ * Settlement history is returned separately and never rewrites receipt, claim,
+ * or share data.
  *
  * Throws when stored confirmed data violates its invariants; an invalid balance
  * must fail closed rather than silently mis-attribute money.
  */
-export async function loadTripBalance(
+export async function loadTripLedger(
 	db: Database,
 	trip: Trip,
-): Promise<TripBalance> {
-	const members = await listTripMembers(db, trip.id);
-	const memberById = new Map(members.map((member) => [member.id, member]));
-	const principals = await listTripMemberPrincipals(db, [trip.id]);
+): Promise<TripLedger> {
+	const [members, principals, settlements] = await Promise.all([
+		listTripMembers(db, trip.id),
+		listTripMemberPrincipals(db, [trip.id]),
+		listTripSettlements(db, trip.id),
+	]);
+	const people = buildTripPeople(members, principals);
 	const activeMemberIds = members
 		.filter((member) => member.removedAt === null)
 		.map((member) => member.id);
@@ -175,7 +321,28 @@ export async function loadTripBalance(
 		})),
 		contributions,
 	);
-	const balances = buildBalances(principalContributions);
+
+	const settlementInputs: ParticipantSettlement[] = settlements
+		.filter((settlement) => settlement.voidedAt === null)
+		.map((settlement) => {
+			const from = people.principalByMember.get(settlement.fromMemberId);
+			const to = people.principalByMember.get(settlement.toMemberId);
+			if (from === undefined || to === undefined) {
+				throw new Error(
+					`Settlement ${settlement.id} references a member outside trip ${trip.id}`,
+				);
+			}
+			return {
+				fromParticipantId: from,
+				toParticipantId: to,
+				amountCents: toCents(settlement.amountCents),
+			};
+		});
+
+	const balances = applySettlements(
+		buildBalances(principalContributions),
+		settlementInputs,
+	);
 	const debt = simplifyDebts(balances);
 	if (debt.unallocatedCents !== unclaimedCents) {
 		throw new Error(
@@ -183,29 +350,40 @@ export async function loadTripBalance(
 		);
 	}
 
-	const representativeByPrincipal = new Map<string, TripMember>();
-	for (const principal of principals) {
-		const member = memberById.get(principal.memberId);
-		if (member === undefined) {
-			throw new Error(`Unknown trip member ${principal.memberId}`);
-		}
-		const current = representativeByPrincipal.get(principal.principalId);
-		if (current === undefined || compareMembers(member, current) < 0) {
-			representativeByPrincipal.set(principal.principalId, member);
-		}
-	}
+	return {
+		trip,
+		people,
+		balances,
+		unclaimedCents,
+		confirmedReceiptCount: receipts.length,
+		settlements,
+	};
+}
 
-	function representative(principalId: string): TripMember {
-		const member = representativeByPrincipal.get(principalId);
-		if (member === undefined) {
-			throw new Error(`No trip member resolves to principal ${principalId}`);
-		}
-		return member;
-	}
+/** The principal-keyed net position, zero when the principal has none. */
+export function netForPrincipal(
+	ledger: TripLedger,
+	principalId: string,
+): number {
+	const balance = ledger.balances.find(
+		(candidate) => candidate.participantId === principalId,
+	);
+	return balance?.netCents ?? 0;
+}
+
+/**
+ * Maps a computed ledger to the public balance DTO. Members are keyed by a
+ * representative per-trip member id so the client never sees principal ids; a
+ * principal with multiple membership rows gets one representative.
+ */
+export function toTripBalance(ledger: TripLedger): TripBalance {
+	const { balances, people } = ledger;
+	const debt = simplifyDebts(balances);
+	const settlementHistory = toSettlementHistory(ledger.settlements, people);
 
 	const membersOut: TripBalanceMember[] = balances
 		.filter((balance) => {
-			const member = representative(balance.participantId);
+			const member = representativeForPrincipal(people, balance.participantId);
 			return (
 				memberPreference(member) === 0 ||
 				balance.paidCents !== ZERO_CENTS ||
@@ -214,7 +392,7 @@ export async function loadTripBalance(
 			);
 		})
 		.map((balance) => {
-			const member = representative(balance.participantId);
+			const member = representativeForPrincipal(people, balance.participantId);
 			return {
 				memberId: member.id,
 				displayName: member.displayName,
@@ -230,24 +408,34 @@ export async function loadTripBalance(
 		);
 
 	const transfers: TripBalanceTransfer[] = debt.transfers.map((transfer) => ({
-		fromMemberId: representative(transfer.fromParticipantId).id,
-		toMemberId: representative(transfer.toParticipantId).id,
+		fromMemberId: representativeForPrincipal(people, transfer.fromParticipantId)
+			.id,
+		toMemberId: representativeForPrincipal(people, transfer.toParticipantId).id,
 		amountCents: toCents(transfer.amountCents),
 	}));
 
 	return {
-		tripId: trip.id,
-		currency: trip.currency,
+		tripId: ledger.trip.id,
+		currency: ledger.trip.currency,
 		members: membersOut,
 		transfers,
-		unclaimedCents,
+		unclaimedCents: ledger.unclaimedCents,
 		totalPaidCents: sumCents(
 			balances.map((balance) => toCents(balance.paidCents)),
 		),
 		totalOwedCents: sumCents(
 			balances.map((balance) => toCents(balance.owedCents)),
 		),
-		confirmedReceiptCount: receipts.length,
-		settlementsRecorded: await hasTripSettlements(db, trip.id),
+		confirmedReceiptCount: ledger.confirmedReceiptCount,
+		settlements: settlementHistory.settlements,
+		settlementsTruncated: settlementHistory.truncated,
 	};
+}
+
+/** Computes a trip's current balance, including applied settlements. */
+export async function loadTripBalance(
+	db: Database,
+	trip: Trip,
+): Promise<TripBalance> {
+	return toTripBalance(await loadTripLedger(db, trip));
 }

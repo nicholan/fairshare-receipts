@@ -78,6 +78,74 @@ export function buildBalances(
 	return balances;
 }
 
+/** One recorded payment between two principals (ADR-0016). */
+export interface ParticipantSettlement {
+	readonly fromParticipantId: string;
+	readonly toParticipantId: string;
+	readonly amountCents: Cents;
+}
+
+/**
+ * Applies recorded settlements to principal-keyed balances.
+ *
+ * A payer's net moves toward zero by the paid amount and the payee's net moves
+ * down by the received amount. `paidCents` and `owedCents` remain the
+ * receipt-derived attribution, so the caller can still explain why a position
+ * exists; only `netCents` becomes the outstanding amount.
+ *
+ * The caller must exclude voided rows and enforce the per-write recording cap.
+ * This function validates only the shape of the ledger: positive amounts, two
+ * known and distinct participants. Settlement deltas sum to zero, so the total
+ * net — including `simplifyDebts`'s unallocated bucket — is conserved.
+ *
+ * @throws RangeError for an unknown participant, a self-settlement, or a
+ * non-positive amount.
+ */
+export function applySettlements(
+	balances: readonly ParticipantBalance[],
+	settlements: readonly ParticipantSettlement[],
+): ParticipantBalance[] {
+	const known = new Set(balances.map((balance) => balance.participantId));
+	const deltas = new Map<string, number>();
+
+	for (const settlement of settlements) {
+		if (settlement.fromParticipantId === settlement.toParticipantId) {
+			throw new RangeError(
+				`A settlement cannot be between the same participant: ${settlement.fromParticipantId}`,
+			);
+		}
+		if (
+			!known.has(settlement.fromParticipantId) ||
+			!known.has(settlement.toParticipantId)
+		) {
+			throw new RangeError(
+				`Settlement references an unknown participant: ${settlement.fromParticipantId} -> ${settlement.toParticipantId}`,
+			);
+		}
+
+		const amount = toCents(settlement.amountCents);
+		if (amount <= 0) {
+			throw new RangeError("A settlement amount must be positive");
+		}
+
+		deltas.set(
+			settlement.fromParticipantId,
+			(deltas.get(settlement.fromParticipantId) ?? 0) + amount,
+		);
+		deltas.set(
+			settlement.toParticipantId,
+			(deltas.get(settlement.toParticipantId) ?? 0) - amount,
+		);
+	}
+
+	return balances.map((balance) => ({
+		...balance,
+		netCents: toCents(
+			balance.netCents + (deltas.get(balance.participantId) ?? 0),
+		),
+	}));
+}
+
 interface OpenBalance {
 	participantId: string;
 	remaining: number;

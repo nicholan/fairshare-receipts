@@ -10,8 +10,9 @@ import type { Database } from "./identity";
  * `item_claims` remains the authoritative active-state table. Every accepted
  * claim or removal transition is written in one D1 batch with its
  * `item_claim_events` row, so a failed statement does not leave state and
- * history out of sync. The API service performs authorization, the confirmed
- * receipt gate, and the settlement guard before calling these helpers.
+ * history out of sync. The API service performs authorization and the confirmed
+ * receipt gate before calling these helpers. Recorded settlements do not block
+ * claim changes (ADR-0016): the settlement ledger is netted separately.
  *
  * A `claimed` event is inserted unconditionally in the same batch as the claim
  * insert. If a concurrent request already inserted the claim, the unique

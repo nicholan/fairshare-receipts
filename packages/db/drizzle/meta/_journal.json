@@ -64,6 +64,13 @@
       "when": 1796747988284,
       "tag": "0008_session_remote_revocation",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796749541231,
+      "tag": "0009_settlement_ledger",
+      "breakpoints": true
     }
   ]
 }

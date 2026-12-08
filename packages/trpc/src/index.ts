@@ -13,6 +13,7 @@ export type {
 	Context,
 	QuickSplitService,
 	ReceiptService,
+	SettlementService,
 	TripJoinResult,
 	TripService,
 } from "./context";

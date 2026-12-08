@@ -11,12 +11,7 @@ import {
 } from "drizzle-orm";
 
 import type { Receipt, ReceiptItem, ReceiptPaymentShare } from "../schema";
-import {
-	receiptItems,
-	receiptPaymentShares,
-	receipts,
-	settlements,
-} from "../schema";
+import { receiptItems, receiptPaymentShares, receipts } from "../schema";
 import type { Database } from "./identity";
 
 export interface ReceiptItemWithReceipt {
@@ -235,11 +230,14 @@ export async function createReceiptWithItems(
 
 /**
  * Replaces a draft receipt's editable fields and full item list in one D1
- * batch. Every statement is guarded by the same "receipt is unconfirmed and
- * the trip has no settlement" predicate, so a concurrent confirmation (or a
- * settlement) makes the whole batch a no-op instead of leaving new items on a
- * locked receipt. The batch is atomic; the returned boolean reports whether the
- * guard matched.
+ * batch. Every statement is guarded by the same "receipt is unconfirmed"
+ * predicate, so a concurrent confirmation makes the whole batch a no-op
+ * instead of leaving new items on a locked receipt. The batch is atomic; the
+ * returned boolean reports whether the guard matched.
+ *
+ * Recorded settlements do not block a draft edit (ADR-0016): settlements are a
+ * separate ledger and are netted into balances, so a later receipt remains
+ * valid financial history.
  *
  * The service must still validate authorization, trip membership, the
  * non-negative computed total, and whether a total change should clear the
@@ -278,10 +276,6 @@ export async function updateReceiptDraft(
 		SELECT 1 FROM ${receipts}
 		WHERE ${receipts.id} = ${input.receiptId}
 			AND ${receipts.confirmedAt} IS NULL
-			AND NOT EXISTS (
-				SELECT 1 FROM ${settlements}
-				WHERE ${settlements.tripId} = ${receipts.tripId}
-			)
 	)`;
 
 	// One INSERT ... SELECT over a VALUES table keeps the whole item list in a
@@ -319,13 +313,7 @@ export async function updateReceiptDraft(
 			totalCents: input.totalCents,
 			updatedAt: input.now,
 		})
-		.where(
-			and(
-				eq(receipts.id, input.receiptId),
-				isNull(receipts.confirmedAt),
-				sql`NOT EXISTS (SELECT 1 FROM ${settlements} WHERE ${settlements.tripId} = ${receipts.tripId})`,
-			),
-		)
+		.where(and(eq(receipts.id, input.receiptId), isNull(receipts.confirmedAt)))
 		.returning({ id: receipts.id });
 
 	const deleteItems = db
@@ -358,10 +346,12 @@ export async function updateReceiptDraft(
  *
  * This is deliberately one conditional UPDATE rather than a read followed by a
  * write: D1 has no interactive transaction, so the items, extras, payment
- * shares, item existence, positive total, and settlement-free trip must all be
- * checked in the same statement that sets `confirmed_at`. A concurrent edit or
- * settlement therefore makes the update affect zero rows instead of confirming
- * an inconsistent receipt.
+ * shares, item existence, and positive total must all be checked in the same
+ * statement that sets `confirmed_at`. A concurrent edit therefore makes the
+ * update affect zero rows instead of confirming an inconsistent receipt.
+ *
+ * A recorded settlement is not part of the condition (ADR-0016): settlements
+ * are a separate applied ledger, so confirming a later receipt remains valid.
  */
 export async function confirmReceiptIfConsistent(
 	db: Database,
@@ -381,7 +371,6 @@ export async function confirmReceiptIfConsistent(
 				sql`${receipts.totalCents} = ${itemsTotal} + ${receipts.taxCents} + ${receipts.tipCents} + ${receipts.serviceChargeCents} - ${receipts.discountCents}`,
 				sql`${receipts.totalCents} = ${sharesTotal}`,
 				sql`EXISTS (SELECT 1 FROM ${receiptItems} WHERE ${receiptItems.receiptId} = ${receipts.id})`,
-				sql`NOT EXISTS (SELECT 1 FROM ${settlements} WHERE ${settlements.tripId} = ${receipts.tripId})`,
 			),
 		)
 		.returning({ id: receipts.id });

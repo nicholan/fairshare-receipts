@@ -35,6 +35,9 @@ import {
 	receiptUpdateInputSchema,
 	reconcileExtraction,
 	reconcileReceiptAmounts,
+	settlementRecordInputSchema,
+	settlementSummarySchema,
+	settlementVoidInputSchema,
 	signedCentsSchema,
 	tripAddMemberInputSchema,
 	tripBalanceGetInputSchema,
@@ -626,7 +629,8 @@ describe("trip balance contracts", () => {
 		totalPaidCents: toCents(2200),
 		totalOwedCents: toCents(1100),
 		confirmedReceiptCount: 1,
-		settlementsRecorded: false,
+		settlements: [],
+		settlementsTruncated: false,
 	};
 
 	test("parses a balance and an input trip id", () => {
@@ -634,6 +638,33 @@ describe("trip balance contracts", () => {
 		expect(v.parse(tripBalanceGetInputSchema, { tripId: "trip_1" })).toEqual({
 			tripId: "trip_1",
 		});
+	});
+
+	test("carries settlement history and an explicit truncation flag", () => {
+		const withHistory = {
+			...balance,
+			settlements: [
+				{
+					id: "settlement_1",
+					fromMemberId: "member_2",
+					toMemberId: "member_1",
+					fromDisplayName: "Bo",
+					toDisplayName: "Ana",
+					amountCents: toCents(500),
+					recordedAt: "2026-12-08T10:00:00.000Z",
+					voidedAt: null,
+				},
+			],
+			settlementsTruncated: true,
+		};
+
+		expect(v.parse(tripBalanceSchema, withHistory)).toEqual(withHistory);
+		expect(
+			v.safeParse(tripBalanceSchema, {
+				...withHistory,
+				settlementsRecorded: true,
+			}).success,
+		).toBe(false);
 	});
 
 	test("rejects malformed amounts and leaked fields", () => {
@@ -664,6 +695,71 @@ describe("trip balance contracts", () => {
 				tripId: "trip_1",
 				extra: true,
 			}).success,
+		).toBe(false);
+	});
+});
+
+describe("settlement contracts", () => {
+	const summary = {
+		id: "settlement_1",
+		fromMemberId: "member_2",
+		toMemberId: "member_1",
+		fromDisplayName: "Bo",
+		toDisplayName: "Ana",
+		amountCents: toCents(1100),
+		recordedAt: "2026-12-08T10:00:00.000Z",
+		voidedAt: null,
+	};
+
+	test("parses record, void, and summary contracts", () => {
+		const record = {
+			tripId: "trip_1",
+			fromMemberId: "member_2",
+			toMemberId: "member_1",
+			amountCents: toCents(1100),
+		};
+		expect(v.parse(settlementRecordInputSchema, record)).toEqual(record);
+		expect(
+			v.parse(settlementVoidInputSchema, { settlementId: "settlement_1" }),
+		).toEqual({ settlementId: "settlement_1" });
+		expect(v.parse(settlementSummarySchema, summary)).toEqual(summary);
+	});
+
+	test("rejects non-positive amounts and leaked or missing fields", () => {
+		expect(
+			v.safeParse(settlementRecordInputSchema, {
+				tripId: "trip_1",
+				fromMemberId: "member_2",
+				toMemberId: "member_1",
+				amountCents: 0,
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(settlementRecordInputSchema, {
+				tripId: "trip_1",
+				fromMemberId: "member_2",
+				toMemberId: "member_1",
+				amountCents: -1,
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(settlementRecordInputSchema, {
+				tripId: "trip_1",
+				fromMemberId: "member_2",
+				toMemberId: "member_1",
+				amountCents: 100,
+				principalId: "principal_1",
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(settlementSummarySchema, {
+				...summary,
+				principalId: "principal_1",
+			}).success,
+		).toBe(false);
+		expect(
+			v.safeParse(settlementSummarySchema, { ...summary, voidedAt: undefined })
+				.success,
 		).toBe(false);
 	});
 });

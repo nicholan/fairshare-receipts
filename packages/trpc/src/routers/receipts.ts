@@ -12,8 +12,6 @@ import { TRPCError } from "@trpc/server";
 
 import { protectedProcedure, router } from "../trpc";
 
-const SETTLEMENT_FREEZE_MESSAGE =
-	"Claims and payment shares cannot change after a settlement is recorded";
 const PAYMENT_SHARES_MISMATCH_MESSAGE =
 	"Payment shares must sum exactly to the receipt total";
 
@@ -93,11 +91,6 @@ export const receiptRouter = router({
 						code: "CONFLICT",
 						message: "Receipt is confirmed; it cannot be edited",
 					});
-				case "settlements_exist":
-					throw new TRPCError({
-						code: "CONFLICT",
-						message: SETTLEMENT_FREEZE_MESSAGE,
-					});
 				case "conflict":
 					throw new TRPCError({
 						code: "CONFLICT",
@@ -126,11 +119,6 @@ export const receiptRouter = router({
 						code: "FORBIDDEN",
 						message:
 							"Only the host or receipt creator can confirm this receipt",
-					});
-				case "settlements_exist":
-					throw new TRPCError({
-						code: "CONFLICT",
-						message: SETTLEMENT_FREEZE_MESSAGE,
 					});
 				case "amount_mismatch":
 					throw new TRPCError({
@@ -174,11 +162,6 @@ export const receiptRouter = router({
 					throw new TRPCError({
 						code: "CONFLICT",
 						message: "Receipt is confirmed; payment shares cannot be changed",
-					});
-				case "settlements_exist":
-					throw new TRPCError({
-						code: "CONFLICT",
-						message: SETTLEMENT_FREEZE_MESSAGE,
 					});
 				case "invalid_member":
 					throw new TRPCError({

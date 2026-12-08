@@ -170,7 +170,8 @@ describe("balance.getTrip", () => {
 			totalPaidCents: 0,
 			totalOwedCents: 0,
 			confirmedReceiptCount: 0,
-			settlementsRecorded: false,
+			settlements: [],
+			settlementsTruncated: false,
 		});
 		expect(balance.members).toEqual([
 			{
@@ -379,7 +380,7 @@ describe("balance.getTrip", () => {
 		]);
 	});
 
-	test("flags a recorded settlement without rewriting receipt-derived amounts", async () => {
+	test("nets recorded settlements into the outstanding balance", async () => {
 		const app = createTestApp();
 		const db = makeDb();
 		const host = await createSession(app);
@@ -393,20 +394,74 @@ describe("balance.getTrip", () => {
 			"Guest",
 		);
 
-		await createConfirmedReceipt(app, host.token, trip.id);
-		await db.insert(settlements).values({
-			id: nextId("settlement"),
-			tripId: trip.id,
-			fromMemberId: guestDetail.viewerMemberId,
-			toMemberId: trip.viewerMemberId,
-			amountCents: 2000,
-			recordedAt: new Date(),
-		});
+		const receipt = await createConfirmedReceipt(app, host.token, trip.id);
+		const itemId = firstItemId(receipt);
+		expect((await claimItem(app, guest.token, itemId)).status).toBe(200);
+
+		await db.insert(settlements).values([
+			{
+				id: nextId("settlement"),
+				tripId: trip.id,
+				fromMemberId: guestDetail.viewerMemberId,
+				toMemberId: trip.viewerMemberId,
+				amountCents: 500,
+				recordedAt: new Date("2026-12-08T10:00:00.000Z"),
+				createdByMemberId: guestDetail.viewerMemberId,
+			},
+			{
+				// A voided row stays visible but must not affect the netting.
+				id: nextId("settlement"),
+				tripId: trip.id,
+				fromMemberId: guestDetail.viewerMemberId,
+				toMemberId: trip.viewerMemberId,
+				amountCents: 100,
+				recordedAt: new Date("2026-12-08T11:00:00.000Z"),
+				createdByMemberId: guestDetail.viewerMemberId,
+				voidedAt: new Date("2026-12-08T12:00:00.000Z"),
+				voidedByMemberId: trip.viewerMemberId,
+			},
+		]);
 
 		const balance = await readSuccess<TripBalance>(
 			await getBalance(app, host.token, trip.id),
 		);
-		expect(balance.settlementsRecorded).toBe(true);
+
+		const hostRow = balance.members.find(
+			(member) => member.memberId === trip.viewerMemberId,
+		);
+		expect(hostRow).toMatchObject({
+			paidCents: 2000,
+			owedCents: 0,
+			netCents: 1500,
+		});
+		const guestRow = balance.members.find(
+			(member) => member.memberId === guestDetail.viewerMemberId,
+		);
+		expect(guestRow).toMatchObject({
+			paidCents: 0,
+			owedCents: 2000,
+			netCents: -1500,
+		});
+		expect(balance.transfers).toEqual([
+			{
+				fromMemberId: guestDetail.viewerMemberId,
+				toMemberId: trip.viewerMemberId,
+				amountCents: 1500,
+			},
+		]);
 		expect(balance.totalPaidCents).toBe(2000);
+		expect(balance.totalOwedCents).toBe(2000);
+		expect(balance.unclaimedCents).toBe(0);
+		expect(balance.settlements).toHaveLength(2);
+		expect(balance.settlements[0]).toMatchObject({
+			fromMemberId: guestDetail.viewerMemberId,
+			toMemberId: trip.viewerMemberId,
+			fromDisplayName: "Guest",
+			toDisplayName: "Host",
+			amountCents: 100,
+			voidedAt: "2026-12-08T12:00:00.000Z",
+		});
+		expect(balance.settlements[1]).toMatchObject({ amountCents: 500 });
+		expect(balance.settlementsTruncated).toBe(false);
 	});
 });

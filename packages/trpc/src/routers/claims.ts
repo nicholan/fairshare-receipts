@@ -37,12 +37,6 @@ export const claimRouter = router({
 						code: "CONFLICT",
 						message: "Receipt must be confirmed before claims can change",
 					});
-				case "settlements_exist":
-					throw new TRPCError({
-						code: "CONFLICT",
-						message:
-							"Claims and payment shares cannot change after a settlement is recorded",
-					});
 			}
 		}),
 
@@ -62,12 +56,6 @@ export const claimRouter = router({
 					throw new TRPCError({
 						code: "CONFLICT",
 						message: "Receipt must be confirmed before claims can change",
-					});
-				case "settlements_exist":
-					throw new TRPCError({
-						code: "CONFLICT",
-						message:
-							"Claims and payment shares cannot change after a settlement is recorded",
 					});
 			}
 		}),
@@ -99,12 +87,6 @@ export const claimRouter = router({
 					throw new TRPCError({
 						code: "CONFLICT",
 						message: "Receipt must be confirmed before claims can change",
-					});
-				case "settlements_exist":
-					throw new TRPCError({
-						code: "CONFLICT",
-						message:
-							"Claims and payment shares cannot change after a settlement is recorded",
 					});
 			}
 		}),
