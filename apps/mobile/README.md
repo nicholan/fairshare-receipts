@@ -31,8 +31,10 @@ removing another member's item claim, including placeholders. The Quick receipt
 tab splits a single receipt between local names, with per-item assignments,
 tax/tip, per-person totals, and an unclaimed bucket. Saving is optional; a saved
 split is stored as an account-scoped snapshot (ADR-0014) and appears in the
-Account tab's Quick split history. The calculator itself still works entirely
-without saving. Generic-code placeholder selection and recovery UI are not built
+Account tab's Quick split history. The optional receipt name, merchant, and
+purchase date are saved too. Opening a saved split shows the receipt header,
+every item, who claimed each item, per-person totals, and unclaimed money. The
+calculator itself still works entirely without saving. Generic-code placeholder selection and recovery UI are not built
 yet. Settlement writes are also pending.
 
 ## Commands

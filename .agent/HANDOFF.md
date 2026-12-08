@@ -71,11 +71,15 @@ writes, the remaining member UI, OCR, and deployment remain future work.
     placeholder selection and recovery linking.
   - **Quick split history and global tabs (2026-12-07, ADR-0014).** Migration
     `0006` adds `quick_splits`; `quickSplit.save` recomputes and stores an
-    account-scoped snapshot, `quickSplit.list` returns the newest 50, and the
+    account-scoped snapshot, `quickSplit.list` returns the newest 50,
+    `quickSplit.get` returns the full receipt/items/claims detail, and the
     guest→account merge moves ownership. The bottom navigation is now Quick
     receipt / Trips / Account; the Home screen is the Account tab and shows
-    saved quick splits. Added 3 shared, 2 router, and 4 API integration tests
-    (including a guest-merge ownership test).
+    saved quick splits. The calculator now takes an optional split name,
+    merchant, and purchase date; the Account history opens a read-only detail
+    screen with item claimant names and per-person totals. Added 3 shared,
+    2 router, and 4 API integration tests (including a guest-merge ownership
+    test).
   - **Signed-out gate and home cleanup (2026-12-07).** Hiding the native
     tab bar when no guest/account session exists; a root route guard redirects
     protected deep links to Home while allowing `/auth/sign-in`,
@@ -250,8 +254,8 @@ writes, the remaining member UI, OCR, and deployment remain future work.
   assignment panel.
 - `apps/mobile/src/app/(tabs)/quick-split.tsx`, `src/quick-split/calc.ts` and
   test — local-first Quick receipt calculator with optional save.
-- `apps/mobile/src/app/(tabs)/index.tsx` — Account tab with saved quick-split
-  history.
+- `apps/mobile/src/app/(tabs)/index.tsx`, `src/app/quick-split/[splitId].tsx`
+  — Account history and read-only saved receipt detail.
 - `apps/mobile/src/components/app-tabs.tsx` — Quick receipt / Trips / Account
   tabs; `assets/images/tabIcons/{receipt,account}*.png`.
 - `packages/db/drizzle/0006_quick_splits.sql`, `src/queries/quick-splits.ts`,
@@ -267,8 +271,8 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 ## Git State
 
 - Branch `main`; `origin/main` is at `b353f82` (item assignment and quick split
-  were pushed). The quick-split history/global-tabs feature and its docs are
-  the two local commits ahead of `origin/main`.
+  were pushed). Quick-split history/global tabs, saved receipt detail, and their
+  docs are the four local commits ahead of `origin/main`.
 - This session shipped, in order: Android arm64 build hardening, receipt
   list/update + mobile review, modal width fix, split-payment entry, trip
   balances, member rename, ADR-0013, item assignment, quick split, signed-out
@@ -278,14 +282,14 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 ## Verification
 
-- `bun run lint` — passed, 211 files checked (Biome).
+- `bun run lint` — passed, 212 files checked (Biome).
 - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
 - `bun run test` — passed 398 tests:
   - 127 `bun:test` cases in `packages/shared` (6 files)
   - 63 `bun:test` cases in `packages/trpc` (2 files)
   - 148 Vitest cases in `apps/api` (15 files)
   - 60 `bun:test` cases in `apps/mobile` (13 files)
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/quick-split`, `/trip/[tripId]/balances`, `/trip/[tripId]/members`, and `/receipt/*` routes.
+- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-07; includes the `/quick-split`, `/quick-split/[splitId]`, `/trip/[tripId]/balances`, `/trip/[tripId]/members`, and `/receipt/*` routes.
 - `cd packages/db && bunx drizzle-kit check` — passed after the quick-split migration.
 - `bunx wrangler d1 migrations apply fairshare-db --local` applied `0006_quick_splits.sql`; `0000`–`0006` are applied to local D1 only.
 - `git diff --check` — passed before the implementation commit.
@@ -333,9 +337,10 @@ writes, the remaining member UI, OCR, and deployment remain future work.
   calculator/history are built. Still pending: generic-code placeholder
   selection UI and recovery-link UI. The new member/navigation/assignment/
   quick-split UI is not device-tested for this revision.
-- **Saved quick splits are summary-only in the Account tab.** The payload is
-  stored, but there is no detail screen, edit, or delete yet. A split is a
-  non-authoritative snapshot and never affects balances (ADR-0014).
+- **Saved quick split detail is read-only.** The Account history opens the
+  receipt header, items, claimant names, and per-person totals, but there is no
+  edit or delete yet. A split is a non-authoritative snapshot and never affects
+  balances (ADR-0014).
 - **Personal invites are now six characters with a 10-minute expiry.** Existing
   12- or 43-character invites are invalid; generate fresh ones. The short window
   plus the per-IP join limit is the mitigation for the smaller code space.
@@ -359,8 +364,8 @@ writes, the remaining member UI, OCR, and deployment remain future work.
 
 1. Finish ADR-0013 UI: generic-code placeholder selection and recovery-link
    UI.
-2. Device-smoke the Quick receipt/Trips/Account tabs, quick-split save/history,
-   item assignment, member management, rename, split-payment, and balance
+2. Device-smoke the Quick receipt/Trips/Account tabs, quick-split save/history/
+   detail, item assignment, member management, rename, split-payment, and balance
    screens, including a placeholder link and a recovery merge.
 3. Design settlement writes and lifecycle, including how a recorded settlement
    interacts with receipt confirmation, balances, and later claim/share
