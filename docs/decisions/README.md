@@ -24,6 +24,7 @@ An Architecture Decision Record (ADR) captures a decision that should remain und
 | [ADR-0016](0016-settlement-ledger-and-voids.md)                | Recorded settlements are an applied, voidable ledger; the ADR-0012 settlement freeze is retired                            | Accepted (implemented 2026-12-08)                   |
 | [ADR-0017](0017-server-side-google-vision-ocr-upload.md)       | Server-side Google Vision OCR with private R2 scans and a provider-neutral observation contract                            | Accepted (implemented 2026-12-15)                   |
 | [ADR-0018](0018-receipt-review-draft-and-scan-attachment.md)   | Deterministic receipt parsing into a non-authoritative review draft, plus guarded scan attachment on receipt creation      | Accepted (implemented 2026-12-15)                   |
+| [ADR-0019](0019-mobile-receipt-capture-and-review-prefill.md)  | Expo mobile capture, client-side JPEG preparation, and scan prefill/handoff through the existing review editor             | Accepted (implemented 2026-12-15)                   |
 
 ## Conventions
 
