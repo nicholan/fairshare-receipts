@@ -10,7 +10,7 @@ An Architecture Decision Record (ADR) captures a decision that should remain und
 | [ADR-0002](0002-largest-remainder-allocation.md)               | Indivisible amounts use largest-remainder allocation with deterministic tie-breaking                                       | Accepted                                            |
 | [ADR-0003](0003-receipt-split-semantics.md)                    | Even item claims, proportional extras, explicit unclaimed bucket                                                           | Accepted                                            |
 | [ADR-0004](0004-debt-simplification.md)                        | Greedy max-creditor/max-debtor debt simplification, not minimal-transfer optimisation                                      | Accepted                                            |
-| [ADR-0005](0005-receipt-extraction-contract.md)                | One provider-neutral extraction contract with an arithmetic review gate                                                    | Accepted (contract); pipeline open                  |
+| [ADR-0005](0005-receipt-extraction-contract.md)                | One provider-neutral extraction contract with an arithmetic review gate                                                    | Accepted (contract); OCR adapter implemented        |
 | [ADR-0006](0006-eur-only-currency.md)                          | EUR-only currency policy with required, explicit currency                                                                  | Accepted                                            |
 | [ADR-0007](0007-anonymous-first-identity.md)                   | Anonymous-first principals with optional passwordless accounts                                                             | Accepted (model); implementation ADR-0008           |
 | [ADR-0008](0008-supabase-auth-local-sessions.md)               | Supabase Auth verifies credentials; local D1 sessions stay authoritative                                                   | Accepted                                            |
@@ -22,6 +22,7 @@ An Architecture Decision Record (ADR) captures a decision that should remain und
 | [ADR-0014](0014-quick-split-history.md)                        | Quick splits stay local-first; an explicit save stores an account-scoped, non-authoritative snapshot                       | Accepted                                            |
 | [ADR-0015](0015-guest-device-links-and-recovery.md)            | Guest device links create concurrent sessions; host recovery relinks one trip member; remote session revocation is durable | Accepted (implemented 2026-12-08)                   |
 | [ADR-0016](0016-settlement-ledger-and-voids.md)                | Recorded settlements are an applied, voidable ledger; the ADR-0012 settlement freeze is retired                            | Accepted (implemented 2026-12-08)                   |
+| [ADR-0017](0017-server-side-google-vision-ocr-upload.md)       | Server-side Google Vision OCR with private R2 scans and a provider-neutral observation contract                            | Accepted (implemented 2026-12-15)                   |
 
 ## Conventions
 
