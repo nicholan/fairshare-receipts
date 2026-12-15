@@ -11,13 +11,33 @@ ledger, applied balances, host-only voids, retired freeze) are complete. The
 server-side Google Vision OCR upload/processing slice (ADR-0017) is implemented
 and has a successful live smoke using a synthetic receipt. The deterministic
 receipt parser/review draft and guarded scan attachment (ADR-0018) are also
-implemented. The mobile capture/review flow, quality gate, labeled-corpus
-evaluation, LLM escalation, account lifecycle cleanup, and deployment remain
-future work.
+implemented. The mobile capture and review-prefill flow (ADR-0019) is
+implemented. The quality gate, labeled-corpus evaluation, LLM escalation,
+account lifecycle cleanup, and deployment remain future work.
 
 ## Status
 
 - Completed this session:
+  - **Mobile receipt capture and review prefill (2026-12-15, ADR-0019).**
+    Added the modal `/receipt/scan` route and a `Scan receipt` entry point on
+    the trip receipt list. The route uses `expo-image-picker` and
+    `expo-image-manipulator` (SDK 58-compatible versions installed with
+    `bunx expo install`), requests native camera/library permissions, and
+    configures photo/camera permission copy in `app.json` with the unnecessary
+    Android microphone permission disabled. It prepares a JPEG at a 2,400-pixel
+    maximum edge with compression `0.85`, decodes the base64 result without
+    relying on `atob`, and uploads the raw bytes through `authorizedFetch`. The
+    screen shows prepare/upload/read phases, offers OCR retry and manual-entry
+    fallback that retains the uploaded `scanId`, and routes to the existing
+    receipt editor after success. The editor loads read-only `scan.parse`,
+    prefills through the review-draft mapper, displays deduplicated review
+    issues, hides the form until prefill settles, allows manual entry if
+    prefill fails, and includes `scanId` only when creating the receipt. The
+    review draft remains non-authoritative and no receipt is auto-created.
+    Added 9 mobile helper tests (suite now 496), two Expo dependencies, and no
+    server contract or migration change. Web export passes; native device smoke
+    for picker permissions, HEIC/large photos, failures, and prefill rendering
+    has not been run.
   - **Deterministic receipt review drafts and scan attachment (2026-12-15,
     ADR-0018).** Added a pure shared parser for OCR observations, including
     geometry-first line reconstruction with a word-order fallback, normalized
@@ -195,10 +215,11 @@ future work.
   - **Docs.** ADR-0012, ADR index, architecture, root README, API/mobile
     READMEs, AGENTS, and this handoff.
 - In progress:
-  - None. The ADR-0018 Phase 2A parser/review-draft/scan-attachment changes are
-    committed and the working tree is clean after the handoff commit. The
-    ADR-0017 OCR slice's synthetic-receipt live smoke succeeds; no real-receipt
-    corpus has been evaluated.
+  - None. The ADR-0019 mobile capture/review-prefill changes are committed and
+    the working tree is clean after the handoff commit. The ADR-0017 OCR
+    slice's synthetic-receipt live smoke succeeds; no real-receipt corpus has
+    been evaluated. The native capture flow has passed a web export but not a
+    device smoke.
 - Prior work still in place:
   - Auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS verification,
     local hashed sessions, guest upgrade/merge, CORS, D1 rate limits, hourly
@@ -212,8 +233,8 @@ future work.
     voids (ADR-0012 as amended by ADR-0016).
   - Currency EUR-only (ADR-0006); shared OCR observations, private scan
     upload/storage, the Google Vision adapter, deterministic parser/review
-    drafts, and guarded scan attachment are implemented; quality gate, mobile
-    capture UI, evaluation corpus, and LLM escalation remain.
+    drafts, guarded scan attachment, and mobile capture/review prefill are
+    implemented; quality gate, evaluation corpus, and LLM escalation remain.
 
 ## Decisions and Constraints
 
@@ -286,20 +307,35 @@ future work.
   D1 batch sets `receipts.image_key` and `receipt_scans.receipt_id` atomically
   and rejects reuse; receipt DTOs still omit image keys. Parser coverage is
   limited to common layouts; evaluate against a corpus before trusting it.
+- **Mobile capture and review prefill (ADR-0019).** The `/receipt/scan` modal
+  uses Expo `ImagePicker`/`ImageManipulator` with native permission copy in
+  `app.json` and no Android microphone permission. Images are JPEG-encoded to a
+  2,400-pixel maximum edge at compression `0.85`, base64-decoded in JS, and
+  uploaded as raw bytes through `authorizedFetch`; the server still owns image
+  validation, ownership, OCR, and rate limits. The client never calls the OCR
+  provider or handles raw observations. Successful OCR passes `scanId` to the
+  existing `receipt/new` editor, which loads `scan.parse`, maps nullable review
+  fields to blank inputs, shows issue copy, and includes `scanId` on create.
+  Failed processing offers OCR retry and manual entry with the uploaded scan
+  retained. No receipt is auto-created; the review draft remains
+  non-authoritative. Added `expo-image-picker`/`expo-image-manipulator` native
+  dependencies, so a dev/native rebuild is required; no server contract or
+  migration changed. Local preview only; no image download or retention cleanup.
 - **Latest migration.** `0010_receipt_scans` adds the private scan table;
-  `0000`–`0010` are applied to local D1 only. ADR-0018 needed no schema
-  migration. No remote migration has been run.
+  `0000`–`0010` are applied to local D1 only. ADR-0018 and ADR-0019 needed no
+  schema migration. No remote migration has been run.
 - **No zero-total receipts.** The 1..N positive payment-share model cannot
   represent a zero-total receipt; creation rejects it. Revisit if free/fully
   discounted receipts become a real case.
 - **Later scope.** Receipt, claim, balance, membership, quick-split, settlement,
-  private scan-upload/OCR, deterministic parser/review-draft, and scan
-  attachment surfaces exist. The mobile capture/review flow, quality gate,
-  labeled corpus/evaluation, LLM escalation, account lifecycle cleanup,
-  guest-merge conflict resolution, and deployment remain; deployment requires
-  explicit authorization.
-- **No remote operations.** No remote D1 migration, R2 action, deployment, or
-  new dependency. Do not run `wrangler ... --remote`.
+  private scan-upload/OCR, deterministic parser/review-draft, scan attachment,
+  and mobile capture/review-prefill surfaces exist. The quality gate, labeled
+  corpus/evaluation, LLM escalation, native capture device smoke, account
+  lifecycle cleanup, guest-merge conflict resolution, and deployment remain;
+  deployment requires explicit authorization.
+- **No remote operations.** No remote D1 migration, R2 action, or deployment.
+  Do not run `wrangler ... --remote`. The two Expo-native dependencies added in
+  ADR-0019 require a native rebuild; web export is not a device check.
 
 ## Files
 
@@ -456,19 +492,33 @@ future work.
   and attachment behavior.
 - `docs/decisions/0018-receipt-review-draft-and-scan-attachment.md` and the ADR
   index — accepted parser/review-draft/attachment decision.
+- `apps/mobile/src/app/receipt/scan.tsx` — capture/library picker, image
+  preparation, upload, OCR progress/retry, manual fallback, and editor handoff.
+- `apps/mobile/src/app/receipt/new.tsx`, `src/app/trip/[tripId].tsx`,
+  `src/app/_layout.tsx` — scan route registration, Scan receipt entry point,
+  `scan.parse` prefill/issues, and `scanId` create attachment.
+- `apps/mobile/src/receipts/review.ts`, `scan.ts` plus tests — review-draft
+  mapping, issue copy, base64 decode, raw upload request, and scan error copy.
+- `apps/mobile/app.json`, `package.json`, `bun.lock` — image picker/manipulator
+  dependencies and permission plugin configuration.
+- `apps/mobile/README.md` — capture flow, native rebuild, and test scope notes.
+- `docs/decisions/0019-mobile-receipt-capture-and-review-prefill.md` and the ADR
+  index — accepted mobile capture/prefill decision.
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `d0d501d`. The OCR slice, ADR-0018, and
-  Phase 2A work are committed: `e46bcfe`, `b624158`, `7cbfa22` (OCR slice and
-  docs), `a0c99ff` (ADR-0018), `fa2b082` (parser/review-draft/attachment
-  implementation), `5a404d4` (docs and agent guidance), plus the handoff
-  commits. No push was made.
-- The working tree is clean after the Phase 2A handoff commit. The
-  deterministic parser, review-draft contract, `scan.parse`, guarded receipt
-  scan attachment, tests, and documentation are committed. Migration `0010` is
-  the latest and no new migration was needed for Phase 2A.
+- Branch `main`; `origin/main` is at `d0d501d`, and the branch is twelve
+  commits ahead. The OCR slice, ADR-0018, and Phase 2A work are committed
+  (`e46bcfe`, `b624158`, `7cbfa22`, `2ecf0a0`, `a0c99ff`, `fa2b082`,
+  `5a404d4`, `fc40e03`). Phase 2B is committed in `779de48` (ADR-0019),
+  `25b2d6d` (mobile capture/prefill implementation), and `e72e48d` (docs and
+  agent guidance), plus the handoff commits. No push was made.
+- The working tree is clean after the handoff commit. The mobile capture
+  screen, upload/parser prefill helpers, receipt editor integration, trip entry
+  point, native dependencies/config, mobile tests, ADR and docs are committed.
+  No migration was added; migration `0010` remains the latest. The Phase 2A
+  parser/review-draft/scan-attachment work is committed and unchanged.
 - No remote push, production migration, remote R2 action, or deployment was
   performed. Migration `0010` was applied to local D1 only.
 - `.dsh/` remains ignored. `.expo/` and `.wrangler/` remain generated/ignored.
@@ -479,16 +529,18 @@ future work.
 ## Verification
 
 - Current checks (2026-12-15):
-  - `bun run lint` — passed, 243 files checked (Biome) after the final docs
+  - `bun run lint` — passed, 249 files checked (Biome) after the final docs
     and handoff edits.
   - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-  - `bun run test` — passed 487 tests:
+  - `bun run test` — passed 496 tests:
     - 161 `bun:test` cases in `packages/shared` (9 files)
     - 75 `bun:test` cases in `packages/trpc` (2 files)
     - 186 Vitest cases in `apps/api` (20 files)
-    - 65 `bun:test` cases in `apps/mobile` (14 files)
+    - 74 `bun:test` cases in `apps/mobile` (16 files)
   - `cd packages/db && bunx drizzle-kit check` — passed after migration `0010`;
-    ADR-0018 required no new migration.
+    ADR-0018 and ADR-0019 required no new migration.
+  - `bunx expo export --platform web --output-dir /tmp/fairshare-web-export-2b`
+    — passed; the final web bundle includes the `/receipt/scan` route.
   - `bunx wrangler d1 migrations apply fairshare-db --local` — applied
     `0010_receipt_scans.sql`; `0000`–`0010` are applied to local D1 only.
     Wrangler emitted a harmless local log-file EPERM warning after the
@@ -502,20 +554,28 @@ future work.
     expected synthetic text. The adapter tests use fixtures/fake providers and
     no automated test makes a live provider call.
   - `bun run lint`, `bun run typecheck`, `bun run test`, and
-    `bunx drizzle-kit check` were rerun after the ADR-0018 Phase 2A work; all
-    passed with the counts above.
+    `bunx drizzle-kit check` were rerun after the ADR-0018 Phase 2A and
+    ADR-0019 Phase 2B work; all passed with the counts above.
+  - `bunx expo install --check` reported 12 existing packages behind the current
+    Expo SDK patch versions; it did not flag the new
+    `expo-image-picker@~58.0.10`/`expo-image-manipulator@~58.0.16` packages.
+    `bunx expo-doctor` passed 18/20 checks; the failures were duplicate linked
+    native modules for existing packages and the same SDK/typescript version
+    drift. Neither was changed as unrelated dependency maintenance.
   - Parser/review-draft tests use synthetic observations only; no real receipt
-    corpus or live OCR call was used for the parser.
+    corpus or live OCR call was used for the parser. The mobile scan helpers are
+    tested with a fake upload response/path; no live provider or device call was
+    made.
   - `git diff --check` — passed after the final handoff edit.
   - A local scan for the `.dev.vars` API-key value outside `.dev.vars` found
     zero occurrences (value was never printed or committed).
 - Earlier recorded checks remain in the prior handoff history: web/Android
   receipt smoke on 2026-12-07, Android build 2026-12-07, web export 2026-12-08,
   and device smoke for ADR-0013/0015 on 2026-12-08. They were not re-run for
-  this server-only slice.
-- Not run: web export after the OCR changes (no mobile code changed), iOS,
-  concurrency stress tests, settlement/payment device smoke, remote
-  migrations/deployment, production R2 operations.
+  this slice except for the new web export above.
+- Not run: native iOS/Android device smoke for scan capture, a native rebuild
+  with the new modules, iOS build, concurrency stress tests, settlement/payment
+  device smoke, remote migrations/deployment, production R2 operations.
 
 ## Open Issues / Assumptions
 
@@ -599,10 +659,24 @@ future work.
   no partial LLM mapping). The future LLM path must map into the complete
   contract (and can separately prefill through the review draft) after user
   review.
-- **No mobile capture/review UI, quality gate, labeled corpus/evaluation, LLM
-  adapter, or image download endpoint.** The mobile app has no scanner/picker
-  dependency or UI yet. `receipt.create` can already attach an owned scan, but
-  there is no screen that calls upload/process/parse/create.
+- **Mobile capture/prefill is implemented but not device-smoke-tested.** The
+  `receipt/scan` route and editor prefill compile in the web export and their
+  pure helpers are tested, but camera/library permission prompts, cancellation,
+  HEIC-to-JPEG conversion, large photos, upload/OCR failures, retry/manual
+  fallback, and prefill/issue rendering need a native device pass after a
+  rebuild with `expo-image-picker`/`expo-image-manipulator`. The two new
+  packages match SDK 58; `expo install --check`/`expo-doctor` still report
+  existing dependency drift and duplicate native-module links in other
+  packages, unrelated to this slice.
+- **No quality gate, labeled corpus/evaluation, LLM adapter, or image download
+  endpoint.** The parser and mobile prefill are review aids; the quality gate
+  and real-receipt benchmark remain future work. Unsupported-currency scan
+  issues are displayed as review notes but are not currently a hard save block;
+  decide whether they need explicit acknowledgement/blocking.
+- **Scan attachment/retention edge cases.** A scan is attached only through
+  `receipt.create`; canceled scan flows, failed scans, and parse-prefill
+  failures can leave unattached R2 scans until retention cleanup is designed.
+  The client previews only the local URI; there is no download endpoint.
 - **Google Vision request defaults are intentionally un-tuned.** No language
   hints are sent. Word/block geometry and confidence are mapped where Google
   returns them; malformed optional values are dropped. Provider mapping is
@@ -625,11 +699,11 @@ future work.
 
 ## Next Steps
 
-1. Build the mobile capture/review flow: pick/capture an image, normalize it to
-   JPEG, upload, run `scan.process` + `scan.parse`, prefill the existing editor
-   with the review draft and surface issue codes, allow manual fallback, and
-   call `receipt.create` with `scanId`. This requires separate approval for new
-   Expo dependencies and permissions.
+1. Rebuild the native development client/APK with the new image modules and run
+   device smoke for the scan flow: camera/library permission prompts,
+   cancellation, HEIC-to-JPEG conversion, large photos, upload/OCR failures,
+   retry/manual fallback, review issues, and prefill. Tune the 2,400-pixel/0.85
+   preparation target only if real captures show accuracy or size problems.
 2. Add the labeled receipt corpus/evaluation harness, evaluate the deterministic
    parser against real (consented/redacted) receipts, then tune quality-gate
    signals and add a separate vision-LLM escalation adapter that converges on
@@ -684,9 +758,9 @@ recorded settlements into the outstanding plan. ADR-0016 is implemented:
 settlements are append-only; only the host or payer may record one for active
 distinct principals, the amount is capped by both outstanding nets, and
 corrections are host-only soft voids. Never reintroduce the ADR-0012 freeze.
-ADR-0013/0014/0015/0016/0017/0018 are implemented. Migration `0010` is the
-latest and is applied to local D1 only; ADR-0018 added no migration. The
-server-side Google Vision upload/OCR slice exists: `POST
+ADR-0013/0014/0015/0016/0017/0018/0019 are implemented. Migration `0010` is
+the latest and is applied to local D1 only; ADR-0018 and ADR-0019 added no
+migration. The server-side Google Vision upload/OCR slice exists: `POST
 /trips/:tripId/receipt-scans` stores a validated private image in R2,
 `scan.process` claims the scan, calls Google Vision
 `DOCUMENT_TEXT_DETECTION`, stores raw + normalized observations, caches success,
@@ -694,17 +768,22 @@ and records sanitized failures. The deterministic parser in
 `packages/shared/src/parsing/` produces a non-authoritative
 `ReceiptReviewDraft` with issue codes through read-only `scan.parse`;
 `receipt.create` can attach an owned, same-trip, unattached, non-processing
-scan atomically. The review draft is not financial data; complete extraction
-remains `receiptExtractionSchema`, and the mobile capture/review UI, quality
-gate, labeled corpus, and LLM escalation are not implemented. Parser coverage
-is initial and fixture-only; do not treat it as validated against real
-receipts. The live Vision smoke now succeeds for a synthetic receipt; Vision
-may omit `word.text` and provide `symbols`, so keep the symbol text/break
-fallback and its fixture. Never log image bytes, OCR text, raw provider JSON,
-or `GOOGLE_VISION_API_KEY`; never expose raw R2 keys as public URLs; preserve
-the uploader-only processing/parsing checks, conditional claim, rate limits,
-cached success behavior, and guarded scan attachment. Account lifecycle cleanup
-and deployment remain.
+scan atomically. The mobile `/receipt/scan` flow uses
+`expo-image-picker`/`expo-image-manipulator` to JPEG-encode at a 2,400-pixel
+maximum edge, uploads via `authorizedFetch`, shows retry/manual fallback, and
+passes `scanId` to the existing editor, which loads `scan.parse`, prefills and
+shows issues. The review draft is not financial data; complete extraction
+remains `receiptExtractionSchema`. The quality gate, labeled corpus, and LLM
+escalation are not implemented. Parser coverage is initial and fixture-only;
+do not treat it as validated against real receipts. The live Vision smoke now
+succeeds for a synthetic receipt; Vision may omit `word.text` and provide
+`symbols`, so keep the symbol text/break fallback and its fixture. The ADR-0019
+Phase 2B changes are committed; a native rebuild and device smoke are still
+needed for the new native modules. Never log image bytes, OCR text, raw
+provider JSON, or `GOOGLE_VISION_API_KEY`; never expose raw R2 keys as public
+URLs; preserve the uploader-only processing/parsing checks, conditional claim,
+rate limits, cached success behavior, and guarded scan attachment. Account
+lifecycle cleanup and deployment remain.
 Guest device tokens create additional local sessions for the same guest
 principal (concurrent devices); host-issued member invites are trip-scoped
 replacements and must never target account-backed or host members. Remote
