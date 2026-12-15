@@ -34,6 +34,14 @@
 					"imageWidth": 76
 				}
 			],
+			[
+				"expo-image-picker",
+				{
+					"photosPermission": "Allow $(PRODUCT_NAME) to access your photos to scan a receipt.",
+					"cameraPermission": "Allow $(PRODUCT_NAME) to access your camera to scan a receipt.",
+					"microphonePermission": false
+				}
+			],
 			"expo-secure-store"
 		],
 		"experiments": {

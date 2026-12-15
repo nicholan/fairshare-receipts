@@ -51,6 +51,10 @@ export default function RootLayout() {
 								name="receipt/new"
 								options={{ presentation: "modal" }}
 							/>
+							<Stack.Screen
+								name="receipt/scan"
+								options={{ presentation: "modal" }}
+							/>
 							<Stack.Screen name="receipt/[receiptId]" />
 							<Stack.Screen name="quick-split/[splitId]" />
 							<Stack.Screen

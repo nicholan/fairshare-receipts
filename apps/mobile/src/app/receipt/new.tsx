@@ -1,4 +1,8 @@
-import { formatCents, type ReceiptDetail } from "@fairshare/shared";
+import {
+	formatCents,
+	type ReceiptDetail,
+	type ReceiptReviewIssue,
+} from "@fairshare/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -29,6 +33,10 @@ import {
 	type ReceiptDraftItem,
 	receiptDraftFromDetail,
 } from "@/receipts/draft";
+import {
+	describeReviewIssues,
+	receiptDraftFromReviewDraft,
+} from "@/receipts/review";
 import { describeDomainError } from "@/trpc/errors";
 import { useTRPC } from "@/trpc/provider";
 
@@ -40,10 +48,13 @@ export default function ReceiptEditorScreen() {
 	const params = useLocalSearchParams<{
 		tripId?: string | string[];
 		receiptId?: string | string[];
+		scanId?: string | string[];
 	}>();
 	const tripId = paramValue(params.tripId);
 	const receiptId = paramValue(params.receiptId);
+	const scanId = paramValue(params.scanId);
 	const editing = receiptId !== null;
+	const scanMode = !editing && scanId !== null;
 	const { status } = useAuth();
 	const trpc = useTRPC();
 	const queryClient = useQueryClient();
@@ -55,11 +66,19 @@ export default function ReceiptEditorScreen() {
 	const [draft, setDraft] = useState<ReceiptDraft>(emptyReceiptDraft);
 	const [initialized, setInitialized] = useState(false);
 	const [formError, setFormError] = useState<string | null>(null);
+	const [scanIssues, setScanIssues] = useState<readonly ReceiptReviewIssue[]>(
+		[],
+	);
+	const [scanApplied, setScanApplied] = useState(false);
 	const totalTouched = useRef(false);
 
 	const detailQuery = useQuery({
 		...trpc.receipt.get.queryOptions({ receiptId: receiptId ?? "" }),
 		enabled: sessionReady && receiptId !== null,
+	});
+	const scanQuery = useQuery({
+		...trpc.scan.parse.queryOptions({ scanId: scanId ?? "" }),
+		enabled: sessionReady && scanMode,
 	});
 
 	useEffect(() => {
@@ -70,6 +89,22 @@ export default function ReceiptEditorScreen() {
 		totalTouched.current = true;
 		setInitialized(true);
 	}, [detailQuery.data, editing, initialized]);
+
+	useEffect(() => {
+		if (!scanMode || scanApplied || scanQuery.data === undefined) {
+			return;
+		}
+		setDraft(receiptDraftFromReviewDraft(scanQuery.data.draft));
+		totalTouched.current = scanQuery.data.draft.totalCents !== null;
+		setScanIssues(scanQuery.data.draft.issues);
+		setScanApplied(true);
+	}, [scanApplied, scanMode, scanQuery.data]);
+
+	const scanLoading =
+		sessionReady && scanMode && !scanApplied && !scanQuery.isError;
+	const scanPrefillFailed = sessionReady && scanMode && scanQuery.isError;
+	const scanFormReady = !scanMode || scanApplied || scanPrefillFailed;
+	const scanIssueMessages = describeReviewIssues(scanIssues);
 
 	function handleSaved(receipt: ReceiptDetail) {
 		queryClient.setQueryData(
@@ -176,7 +211,11 @@ export default function ReceiptEditorScreen() {
 			return;
 		}
 		if (tripId !== null) {
-			createReceipt.mutate({ tripId, ...parsed.input });
+			createReceipt.mutate(
+				scanId === null
+					? { tripId, ...parsed.input }
+					: { tripId, scanId, ...parsed.input },
+			);
 		}
 	}
 
@@ -206,12 +245,16 @@ export default function ReceiptEditorScreen() {
 								</ThemedText>
 							</Pressable>
 							<ThemedText type="subtitle">
-								{editing ? "Edit receipt" : "New receipt"}
+								{editing
+									? "Edit receipt"
+									: scanMode
+										? "Review scanned receipt"
+										: "New receipt"}
 							</ThemedText>
 							<ThemedText type="small" themeColor="textSecondary">
-								Enter the printed amounts. EUR only. Drafts may not add up until
-								you correct them; confirmation requires an exact total and
-								payment shares.
+								{scanMode
+									? "Check the scanned values and fix anything the parser missed. Nothing is saved until you create the receipt."
+									: "Enter the printed amounts. EUR only. Drafts may not add up until you correct them; confirmation requires an exact total and payment shares."}
 							</ThemedText>
 						</View>
 
@@ -283,8 +326,44 @@ export default function ReceiptEditorScreen() {
 							</ThemedView>
 						) : null}
 
+						{scanLoading ? (
+							<ThemedView type="backgroundElement" style={styles.card}>
+								<ThemedText type="smallBold">
+									Loading the scanned receipt…
+								</ThemedText>
+							</ThemedView>
+						) : null}
+
+						{scanPrefillFailed ? (
+							<ThemedView type="backgroundElement" style={styles.card}>
+								<ThemedText type="smallBold">
+									Could not prefill from the scan
+								</ThemedText>
+								<ThemedText type="small" themeColor="textSecondary">
+									Enter the receipt manually below. The photo will still be
+									attached when you create the receipt.
+								</ThemedText>
+							</ThemedView>
+						) : null}
+
+						{scanMode && scanIssueMessages.length > 0 ? (
+							<ThemedView type="backgroundElement" style={styles.card}>
+								<ThemedText type="smallBold">Review scan notes</ThemedText>
+								{scanIssueMessages.map((message) => (
+									<ThemedText
+										key={message}
+										type="small"
+										themeColor="textSecondary"
+									>
+										• {message}
+									</ThemedText>
+								))}
+							</ThemedView>
+						) : null}
+
 						{canSubmit &&
 						paramsValid &&
+						scanFormReady &&
 						(!editing || detailQuery.data?.canEdit === true) ? (
 							<>
 								<ThemedView type="backgroundElement" style={styles.card}>

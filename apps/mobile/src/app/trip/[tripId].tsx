@@ -140,18 +140,32 @@ export default function TripDetailScreen() {
 						<ThemedView type="backgroundElement" style={styles.card}>
 							<View style={styles.sectionHeader}>
 								<ThemedText type="smallBold">Receipts</ThemedText>
-								<Pressable
-									accessibilityRole="button"
-									onPress={() =>
-										router.push({
-											pathname: "/receipt/new",
-											params: { tripId: trip.id },
-										})
-									}
-									style={({ pressed }) => pressed && styles.pressed}
-								>
-									<ThemedText type="linkPrimary">Add receipt</ThemedText>
-								</Pressable>
+								<View style={styles.sectionActions}>
+									<Pressable
+										accessibilityRole="button"
+										onPress={() =>
+											router.push({
+												pathname: "/receipt/scan",
+												params: { tripId: trip.id },
+											})
+										}
+										style={({ pressed }) => pressed && styles.pressed}
+									>
+										<ThemedText type="linkPrimary">Scan receipt</ThemedText>
+									</Pressable>
+									<Pressable
+										accessibilityRole="button"
+										onPress={() =>
+											router.push({
+												pathname: "/receipt/new",
+												params: { tripId: trip.id },
+											})
+										}
+										style={({ pressed }) => pressed && styles.pressed}
+									>
+										<ThemedText type="linkPrimary">Add receipt</ThemedText>
+									</Pressable>
+								</View>
 							</View>
 
 							{receiptsQuery.isPending ? (
@@ -166,7 +180,7 @@ export default function TripDetailScreen() {
 							)}
 							{receiptsQuery.isSuccess && receipts.length === 0 ? (
 								<ThemedText type="small" themeColor="textSecondary">
-									No receipts yet. Add one after a shared meal.
+									No receipts yet. Scan or add one after a shared meal.
 								</ThemedText>
 							) : null}
 							{receiptsQuery.data?.truncated === true ? (
@@ -244,8 +258,14 @@ const styles = StyleSheet.create({
 	},
 	sectionHeader: {
 		flexDirection: "row",
+		flexWrap: "wrap",
 		alignItems: "center",
 		justifyContent: "space-between",
+		gap: Spacing.three,
+	},
+	sectionActions: {
+		flexDirection: "row",
+		alignItems: "center",
 		gap: Spacing.three,
 	},
 	receiptRow: {
