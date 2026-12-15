@@ -7,12 +7,32 @@ recording, member management, and quick-split history are implemented. ADR-0013
 (offline placeholders, generic-code claiming, host approval, recovery/merge,
 rename, item assignment), ADR-0015 (concurrent guest device links,
 member-scoped recovery, durable session revocation), and ADR-0016 (settlement
-ledger, applied balances, host-only voids, retired freeze) are complete. OCR,
-account lifecycle cleanup, and deployment remain future work.
+ledger, applied balances, host-only voids, retired freeze) are complete. The
+server-side Google Vision OCR upload/processing slice (ADR-0017) is implemented
+and has a successful live smoke using a synthetic receipt. The deterministic
+parser, mobile capture/review flow, quality gate, labeled-corpus evaluation, LLM
+escalation, account lifecycle cleanup, and deployment remain future work.
 
 ## Status
 
 - Completed this session:
+  - **Receipt scan upload and Google Vision OCR (2026-12-15, ADR-0017).**
+    Added the shared OCR observation contract (`packages/shared/src/schemas/ocr.ts`),
+    migration `0010` with `receipt_scans`, the authenticated raw-image REST
+    upload (`POST /trips/:tripId/receipt-scans`), private R2 storage, and the
+    `scan.process` tRPC mutation. The API claims scans before calling Google
+    Vision `DOCUMENT_TEXT_DETECTION`, stores raw and normalized observations in
+    R2, caches successful results, records sanitized failures, and rate-limits
+    uploads and provider calls separately. Added Google Vision mapping and image
+    header validation plus fake-provider API tests. Added 7 shared, 2 router,
+    and 15 API tests (24 new; suite now 468). No new runtime dependency.
+    After billing was enabled, the live smoke with a generated synthetic receipt
+    succeeded (one page, nine words) after exposing that Vision can omit
+    `word.text` and provide characters through `symbols`, with detected breaks
+    on symbols; the adapter now derives word text/break hints from symbols and a
+    fixture covers that shape. Parser, mobile capture UI, receipt attachment,
+    quality gate, corpus, and LLM escalation are deliberately not part of this
+    slice.
   - **Settlement ledger (2026-12-08, ADR-0016).** Added `settlement.record`
     (host or payer; active distinct principals; partial payments capped by both
     outstanding net positions) and host-only `settlement.void` (soft void,
@@ -159,7 +179,9 @@ account lifecycle cleanup, and deployment remain future work.
   - **Docs.** ADR-0012, ADR index, architecture, root README, API/mobile
     READMEs, AGENTS, and this handoff.
 - In progress:
-  - None. The working tree is clean after the session commits (see Git State).
+  - None. The ADR-0017 OCR slice is committed and the working tree is clean;
+    its synthetic-receipt live smoke succeeds, but no real-receipt corpus has
+    been evaluated.
 - Prior work still in place:
   - Auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS verification,
     local hashed sessions, guest upgrade/merge, CORS, D1 rate limits, hourly
@@ -171,7 +193,10 @@ account lifecycle cleanup, and deployment remain future work.
   - Payment shares, self-service claims, claim moderation, append-only
     `item_claim_events`, and the applied settlement ledger with host-only soft
     voids (ADR-0012 as amended by ADR-0016).
-  - Currency EUR-only (ADR-0006); extraction contract only; no OCR/LLM.
+  - Currency EUR-only (ADR-0006); shared OCR observations, private scan
+    upload/storage, and the Google Vision adapter are implemented; parser,
+    quality gate, mobile capture UI, evaluation corpus, and LLM escalation
+    remain.
 
 ## Decisions and Constraints
 
@@ -212,16 +237,30 @@ account lifecycle cleanup, and deployment remain future work.
   the detail advertises `canEdit = false`; `receipt.update` rejects a confirmed
   receipt. Draft replacement is one guarded D1 batch (header update, item
   delete, guarded item insert), and a total change clears payment shares.
-- **Latest migration.** `0009_settlement_ledger` adds the settlement recorder
-  and void audit columns; `0000`–`0009` are applied to local D1 only. No remote
-  migration has been run.
+- **OCR upload and Google Vision (ADR-0017).** The upload route is a narrow
+  binary REST exception to the tRPC domain transport. It requires active trip
+  membership, caps the body at 8 MiB, checks content type + magic bytes +
+  header dimensions (max 6,000 px edge), and writes to R2 under a
+  server-generated `receipt-scans/<scanId>/` key before inserting the scan.
+  Uploads and provider calls each have a 20/hour per-principal limiter. Only
+  the uploader's effective principal may call `scan.process`; a conditional
+  claim prevents duplicate provider calls, and a cached success does not consume
+  the processing limit. The OCR request sends exactly one
+  `DOCUMENT_TEXT_DETECTION` feature and no language hints. Raw provider
+  responses and normalized observations stay in private R2; D1 stores keys,
+  status, and safe metadata. Provider keys, image bytes, OCR text, and outbound
+  URLs must never be logged. Do not attach scans to receipts until the
+  parser/review slice.
+- **Latest migration.** `0010_receipt_scans` adds the private scan table;
+  `0000`–`0010` are applied to local D1 only. No remote migration has been run.
 - **No zero-total receipts.** The 1..N positive payment-share model cannot
   represent a zero-total receipt; creation rejects it. Revisit if free/fully
   discounted receipts become a real case.
-- **Later scope.** Receipt, claim, balance, membership, quick-split, and
-  settlement screens exist. OCR, account lifecycle cleanup, guest-merge
-  conflict resolution, and deployment remain; deployment requires explicit
-  authorization.
+- **Later scope.** Receipt, claim, balance, membership, quick-split, settlement,
+  and private scan-upload/OCR surfaces exist. The deterministic parser, mobile
+  capture/review flow, quality gate, labeled corpus/evaluation, LLM escalation,
+  account lifecycle cleanup, guest-merge conflict resolution, and deployment
+  remain; deployment requires explicit authorization.
 - **No remote operations.** No remote D1 migration, R2 action, deployment, or
   new dependency. Do not run `wrangler ... --remote`.
 
@@ -346,46 +385,80 @@ account lifecycle cleanup, and deployment remain future work.
 - `apps/mobile/src/app/trip/[tripId]/balances.tsx`,
   `src/settlements/payment.ts` — record-payment form, history, host void, web
   confirmation fallback, and helper tests.
+- `packages/shared/src/schemas/ocr.ts`, `ocr.test.ts` — provider-neutral OCR
+  observations and scan-process result contracts.
+- `packages/db/drizzle/0010_receipt_scans.sql`, `src/schema.ts`,
+  `src/queries/scans.ts` — private scan metadata and conditional status
+  transitions.
+- `apps/api/src/routes/receipt-scans.ts`, `src/http/image.ts`,
+  `src/extract/scan-storage.ts` — authenticated raw-image upload, image header
+  validation, and private R2 key layout.
+- `apps/api/src/extract/ocr/provider.ts`, `google-vision.ts` — OCR provider
+  interface/error taxonomy and Google Vision `DOCUMENT_TEXT_DETECTION` adapter.
+- `apps/api/src/trpc/services.ts`, `src/trpc/mount.ts`, `src/app.ts`,
+  `src/types.ts`, `src/http/rate-limit.ts` — scan processing, provider/R2
+  wiring, `GOOGLE_VISION_API_KEY` binding, and upload/process limits.
+- `packages/trpc/src/routers/scans.ts`, `src/router.ts`, `src/context.ts`,
+  `src/index.ts` — `scan.process` contract and port.
+- `apps/api/test/google-vision.test.ts`, `image-inspection.test.ts`,
+  `receipt-scans.test.ts`; `packages/trpc/src/router.test.ts` — fixture/fake
+  provider OCR coverage.
+- `docs/decisions/0017-server-side-google-vision-ocr-upload.md` and the ADR
+  index — accepted upload/OCR decision.
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `b353f82`. The branch is nineteen commits
-  ahead: the prior fifteen plus `ef859c5` (ADR-0016), `a30adbc` (settlement
-  implementation), `1161d19` (docs), and the handoff commit.
-- This session shipped settlement recording/voids, applied balance netting, the
-  mobile payment flow, retired freeze guards, migration `0009`, and the docs.
-- No remote push, production migration, R2 action, or deployment was performed.
+- Branch `main`; `origin/main` is at `d0d501d`. Four local commits were added
+  this session, in order: `e46bcfe` (ADR-0017), `b624158` (receipt-scan and
+  Google Vision implementation), `7cbfa22` (docs and agent guidance), and the
+  handoff commit. No push was made; the branch is four commits ahead.
+- The working tree is clean after the handoff commit. The shared OCR contracts,
+  migration `0010`, private scan upload/storage, Google Vision adapter,
+  `scan.process`, API/tRPC tests, and documentation are committed.
+- No remote push, production migration, remote R2 action, or deployment was
+  performed. Migration `0010` was applied to local D1 only.
 - `.dsh/` remains ignored. `.expo/` and `.wrangler/` remain generated/ignored.
+- `.dev.vars` remains git-ignored and contains the local
+  `GOOGLE_VISION_API_KEY`; its value was never printed or committed.
+  `.dev.vars.example` contains only the placeholder and provider note.
 
 ## Verification
 
-- `bun run lint` — passed, 223 files checked (Biome).
-- `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-- `bun run test` — passed 444 tests:
-  - 140 `bun:test` cases in `packages/shared` (6 files)
-  - 71 `bun:test` cases in `packages/trpc` (2 files)
-  - 168 Vitest cases in `apps/api` (17 files)
-  - 65 `bun:test` cases in `apps/mobile` (14 files)
-- `cd apps/mobile && bunx expo export --platform web --output-dir /tmp/fairshare-web-export` — passed on 2026-12-08 after the final mobile edit; includes `/trip/[tripId]/balances` (payment form/history), `/members`, `/auth/link-device`, `/quick-split`, and `/receipt/*`.
-- `cd packages/db && bunx drizzle-kit check` — passed after migration `0009`.
-- `bunx wrangler d1 migrations apply fairshare-db --local` applied `0009_settlement_ledger.sql`; `0000`–`0009` are applied to local D1 only.
-- `git diff --check` — passed before the implementation commit.
-- `bun run lint`, `bun run typecheck` — re-run and passed on 2026-12-07 after
-  the Android build change.
-- `ANDROID_HOME="$HOME/Library/Android/sdk" bun run build:android` — passed on
-  2026-12-07 (8m01s, 666 tasks); `app-debug.apk` is 98,497,841 bytes, 1,334
-  entries, 28 `lib/arm64-v8a` libraries only, v2-signed, with
-  `output-metadata.json` written.
-- Android device smoke test on 2026-12-07 — passed: local and Google sign-in,
-  trip create/join with both account types, and local-to-social account merge.
-- Web and Android receipt smoke test on 2026-12-07 — passed: receipt creation,
-  adding/removing items, payer selection, claiming items, removing claims
-  as a member and as host, correct claimant display, multiple receipts in one
-  trip, input validation, and the constrained modal form width. The later
-  split-payment entry has not been device-tested. iOS was not run.
-- Not run: remote migrations/deployment, iOS builds, concurrency stress tests,
-  settlement/payment device smoke, and OCR flows (not in scope).
+- Current checks (2026-12-15):
+  - `bun run lint` — passed, 236 files checked (Biome) after the final docs
+    and handoff edits.
+  - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
+  - `bun run test` — passed 468 tests:
+    - 147 `bun:test` cases in `packages/shared` (7 files)
+    - 73 `bun:test` cases in `packages/trpc` (2 files)
+    - 183 Vitest cases in `apps/api` (20 files)
+    - 65 `bun:test` cases in `apps/mobile` (14 files)
+  - `cd packages/db && bunx drizzle-kit check` — passed after migration `0010`.
+  - `bunx wrangler d1 migrations apply fairshare-db --local` — applied
+    `0010_receipt_scans.sql`; `0000`–`0010` are applied to local D1 only.
+    Wrangler emitted a harmless local log-file EPERM warning after the
+    migration succeeded.
+  - Live Google Vision smoke (generated synthetic receipt only, no personal
+    receipts): after billing was added, the first successful HTTP 200 response
+    returned the expected text but mapped zero words. Inspecting the response
+    showed that Vision omitted `word.text` and supplied characters via
+    `symbols` with the break on the final symbol. The adapter now falls back to
+    symbol text and break hints; the rerun returned one page, nine words, and the
+    expected synthetic text. The adapter tests use fixtures/fake providers and
+    no automated test makes a live provider call.
+  - `bun run lint`, `bun run typecheck`, and `bun run test` were rerun after the
+    symbol-fallback fix; all passed with the same counts above.
+  - `git diff --check` — passed after the final handoff edit.
+  - A local scan for the `.dev.vars` API-key value outside `.dev.vars` found
+    zero occurrences (value was never printed or committed).
+- Earlier recorded checks remain in the prior handoff history: web/Android
+  receipt smoke on 2026-12-07, Android build 2026-12-07, web export 2026-12-08,
+  and device smoke for ADR-0013/0015 on 2026-12-08. They were not re-run for
+  this server-only slice.
+- Not run: web export after the OCR changes (no mobile code changed), iOS,
+  concurrency stress tests, settlement/payment device smoke, remote
+  migrations/deployment, production R2 operations.
 
 ## Open Issues / Assumptions
 
@@ -445,7 +518,31 @@ account lifecycle cleanup, and deployment remain future work.
   placeholder can be a payer and claimant, confirmed, and included in balances
   without joining; the UI labels claiming as optional, and recovery/merge was
   exercised on device.
-- **No image upload/R2 or OCR path.** Settlement writes exist (ADR-0016).
+- **Live Google Vision smoke succeeds only for a synthetic receipt.** Billing
+  is now enabled and the provider returns real word observations with the
+  symbol fallback. No real receipt has been sent yet; the labeled corpus and
+  parser evaluation remain future work. Keep the response-mapping fixture for
+  the symbol-only word shape so a regression cannot silently drop all words.
+  The two diagnostic calls made during debugging also hit Google Vision; only
+  synthetic image data was sent.
+- **Scan retention and cleanup are open.** Scan originals, raw provider JSON,
+  and normalized observations accumulate in R2. There is no image download,
+  deletion, or unattached/failed scan cleanup path yet. Decide and implement
+  retention before treating scans as long-lived.
+- **No parser, quality gate, mobile capture UI, receipt attachment, or LLM
+  adapter.** The server-side OCR slice returns normalized observations only;
+  `receiptExtractionSchema` remains complete-only and has no partial-candidate
+  or field-provenance representation. The mobile app has no scanner/picker
+  dependency or UI.
+- **Google Vision request defaults are intentionally un-tuned.** No language
+  hints are sent. Word/block geometry and confidence are mapped where Google
+  returns them; malformed optional values are dropped. Provider mapping is
+  covered by synthetic fixtures, not a successful live call.
+- **OCR provider spending is bounded but not free.** Uploads never call Google;
+  processing is capped at 20 calls/hour per principal, scans are claimed before
+  a provider call, cached successes are free, and failures require explicit
+  retry. There is still no global/provider budget cap beyond the Google Cloud
+  project controls.
 - **Signed-out gate is device-smoke-tested.** The tab bar is hidden via
   `NativeTabs hidden`; the protected deep-link and Account/front-page behavior
   were exercised on device on 2026-12-08.
@@ -459,15 +556,19 @@ account lifecycle cleanup, and deployment remain future work.
 
 ## Next Steps
 
-1. Complete the remaining Phase 0 auth items: native mobile redirect URLs,
-   CAPTCHA re-enable, and device smoke for the browser-return/magic-link paths
-   (see `docs/auth-setup.md`).
-2. Implement OCR → parser → quality gate → vision-LLM escalation and the
-   labeled-corpus evaluation harness.
-3. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
+1. Build the deterministic receipt parser, decide the partial-candidate
+   representation, add a mobile capture/review flow and receipt-scan
+   attachment, then add the labeled-corpus evaluation harness and quality gate.
+   Add vision-LLM escalation as a separate provider after the parser/evaluation
+   baseline exists.
+2. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
    resolution; then, only with explicit authorization, configure remote D1/R2,
-   replace the `database_id` placeholder, apply migrations remotely, set
-   `RATE_LIMIT_PEPPER`, and deploy.
+   replace the `database_id` placeholder, apply migrations remotely, set the
+   deployed secrets, and deploy.
+3. Complete the remaining Phase 0 auth items: native mobile redirect URLs,
+   CAPTCHA re-enable, and device smoke for the browser-return/magic-link paths
+   (see `docs/auth-setup.md`). Add scan-retention cleanup before scans become a
+   long-lived storage path.
 
 ## New Session Startup Prompt
 
@@ -510,8 +611,19 @@ recorded settlements into the outstanding plan. ADR-0016 is implemented:
 settlements are append-only; only the host or payer may record one for active
 distinct principals, the amount is capped by both outstanding nets, and
 corrections are host-only soft voids. Never reintroduce the ADR-0012 freeze.
-ADR-0013/0014/0015/0016 are implemented. Migration `0009` is the latest and is
-applied to local D1 only. OCR and account lifecycle cleanup remain.
+ADR-0013/0014/0015/0016/0017 are implemented. Migration `0010` is the latest and
+is applied to local D1 only. The server-side Google Vision upload/OCR slice
+exists: `POST /trips/:tripId/receipt-scans` stores a validated private image in
+R2, and `scan.process` claims the scan, calls Google Vision
+`DOCUMENT_TEXT_DETECTION`, stores raw + normalized observations, caches success,
+and records sanitized failures. It has no parser, mobile capture UI, receipt
+attachment, quality gate, corpus, or LLM escalation yet. The live Vision smoke
+now succeeds for a synthetic receipt; Vision may omit `word.text` and provide
+`symbols`, so keep the symbol text/break fallback and its fixture. Never log
+image bytes, OCR text, raw provider JSON, or
+`GOOGLE_VISION_API_KEY`; never expose raw R2 keys as public URLs; preserve the
+uploader-only processing check, conditional claim, rate limits, and cached
+success behavior. Account lifecycle cleanup and deployment remain.
 Guest device tokens create additional local sessions for the same guest
 principal (concurrent devices); host-issued member invites are trip-scoped
 replacements and must never target account-backed or host members. Remote
