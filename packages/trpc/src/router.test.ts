@@ -5,6 +5,7 @@ import type {
 	ReceiptDetail,
 	ReceiptListResponse,
 	ReceiptPaymentSharesResponse,
+	ReceiptReviewDraft,
 	ReceiptScanProcessResult,
 	ReceiptSummary,
 	SettlementSummary,
@@ -204,6 +205,26 @@ const scanResult: ReceiptScanProcessResult = {
 	errorCode: null,
 };
 
+const reviewDraft: ReceiptReviewDraft = {
+	merchant: "Cafe",
+	purchasedAt: "2026-12-15",
+	currency: "EUR",
+	items: [
+		{
+			description: "Coffee",
+			quantity: 1,
+			unitPriceCents: toCents(350),
+			totalCents: toCents(350),
+		},
+	],
+	taxCents: null,
+	tipCents: null,
+	serviceChargeCents: null,
+	discountCents: null,
+	totalCents: toCents(350),
+	issues: [],
+};
+
 function makeServices(
 	overrides: Partial<TripService> = {},
 	extra: {
@@ -315,6 +336,10 @@ function makeServices(
 	};
 	const extraction: ExtractionService = {
 		process: async () => ({ ok: true, result: scanResult }),
+		parse: async () => ({
+			ok: true,
+			result: { scanId: "scan_1", draft: reviewDraft },
+		}),
 		...extra.extraction,
 	};
 	return {
@@ -624,6 +649,41 @@ describe("receipt procedures", () => {
 		).resolves.toEqual(receipt);
 		await expect(
 			makeCaller().receipt.get({ receiptId: "missing_receipt" }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+
+	test("maps scan attachment conflicts and missing scans", async () => {
+		const input = {
+			tripId: "trip_1",
+			scanId: "scan_1",
+			items: [
+				{
+					description: "Pasta",
+					quantity: 1,
+					unitPriceCents: 2000,
+					totalCents: 2000,
+				},
+			],
+			totalCents: 2000,
+		};
+		const conflict = makeServices(
+			{},
+			{
+				receipts: { create: async () => ({ ok: false, reason: "conflict" }) },
+			},
+		);
+		await expect(
+			makeCaller(caller, conflict).receipt.create(input),
+		).rejects.toMatchObject({ code: "CONFLICT" });
+
+		const missing = makeServices(
+			{},
+			{
+				receipts: { create: async () => ({ ok: false, reason: "not_found" }) },
+			},
+		);
+		await expect(
+			makeCaller(caller, missing).receipt.create(input),
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
 	});
 
@@ -1613,5 +1673,51 @@ describe("scan procedures", () => {
 			observations: null,
 			errorCode: "no_text",
 		});
+	});
+
+	test("parses a stored scan and maps parse failures", async () => {
+		const received: unknown[] = [];
+		const services = makeServices(
+			{},
+			{
+				extraction: {
+					parse: async (input) => {
+						received.push(input);
+						return {
+							ok: true,
+							result: { scanId: "scan_1", draft: reviewDraft },
+						};
+					},
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, services).scan.parse({ scanId: "scan_1" }),
+		).resolves.toEqual({ scanId: "scan_1", draft: reviewDraft });
+		expect(received).toEqual([{ scanId: "scan_1" }]);
+
+		const notFound = makeServices(
+			{},
+			{
+				extraction: {
+					parse: async () => ({ ok: false, reason: "not_found" }),
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, notFound).scan.parse({ scanId: "scan_1" }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+		const conflict = makeServices(
+			{},
+			{
+				extraction: {
+					parse: async () => ({ ok: false, reason: "conflict" }),
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, conflict).scan.parse({ scanId: "scan_1" }),
+		).rejects.toMatchObject({ code: "CONFLICT" });
 	});
 });

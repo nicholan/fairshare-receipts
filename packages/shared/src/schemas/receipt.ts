@@ -14,11 +14,14 @@ const ISO_DATE_OR_TIMESTAMP = /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/;
 /** Bounds an untrusted item array before it reaches split or persistence code. */
 export const MAX_RECEIPT_ITEMS = 200;
 
+export const MAX_ITEM_DESCRIPTION_LENGTH = 200;
+export const MAX_RECEIPT_MERCHANT_LENGTH = 120;
+
 export const itemDescriptionSchema = v.pipe(
 	v.string(),
 	v.trim(),
 	v.minLength(1, "Item description is required"),
-	v.maxLength(200, "Item description is too long"),
+	v.maxLength(MAX_ITEM_DESCRIPTION_LENGTH, "Item description is too long"),
 );
 
 export const itemQuantitySchema = v.pipe(
@@ -30,7 +33,7 @@ export const itemQuantitySchema = v.pipe(
 export const receiptMerchantSchema = v.pipe(
 	v.string(),
 	v.trim(),
-	v.maxLength(120, "Merchant name is too long"),
+	v.maxLength(MAX_RECEIPT_MERCHANT_LENGTH, "Merchant name is too long"),
 );
 
 /** A printed purchase date or timestamp; never parsed as a database time. */
@@ -270,6 +273,8 @@ export const receiptDraftSchema = v.strictObject(receiptDraftFields);
 /** Manual receipt entry; the server assigns receipt/item ids and sort order. */
 export const receiptCreateInputSchema = v.strictObject({
 	tripId: idSchema,
+	/** Optional uploaded scan to attach as the receipt's private image. */
+	scanId: v.optional(idSchema),
 	...receiptDraftFields,
 });
 

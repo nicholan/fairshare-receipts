@@ -5,5 +5,6 @@ export * from "./common";
 export * from "./ocr";
 export * from "./quick-split";
 export * from "./receipt";
+export * from "./review";
 export * from "./settlement";
 export * from "./trip";

@@ -27,11 +27,22 @@ export const receiptRouter = router({
 
 			switch (result.reason) {
 				case "not_found":
-					throw new TRPCError({ code: "NOT_FOUND", message: "Trip not found" });
+					throw new TRPCError({
+						code: "NOT_FOUND",
+						message:
+							input.scanId === undefined
+								? "Trip not found"
+								: "Trip or scan not found",
+					});
 				case "invalid_amounts":
 					throw new TRPCError({
 						code: "BAD_REQUEST",
 						message: "Receipt amounts are invalid",
+					});
+				case "conflict":
+					throw new TRPCError({
+						code: "CONFLICT",
+						message: "Scan is already attached or is being processed",
 					});
 			}
 		}),

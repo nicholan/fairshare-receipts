@@ -1,7 +1,9 @@
 import { env } from "cloudflare:test";
-import { type Database, getReceiptScan } from "@fairshare/db";
+import { type Database, getReceipt, getReceiptScan } from "@fairshare/db";
 import {
 	type OcrObservationSet,
+	type ReceiptDetail,
+	receiptScanParseResultSchema,
 	receiptScanProcessResultSchema,
 	receiptScanUploadResponseSchema,
 	type TripDetail,
@@ -106,6 +108,48 @@ const rawResponse = JSON.stringify({
 	raw_response_only_sentinel: "must stay in R2",
 });
 
+function makeObservationSet(lines: readonly string[]): OcrObservationSet {
+	return {
+		version: 1,
+		provider: "google_vision",
+		providerVersion: "v1",
+		model: "DOCUMENT_TEXT_DETECTION",
+		text: lines.join("\n"),
+		pages: [
+			{
+				width: 1_000,
+				height: 1_000,
+				blocks: lines.map((line, lineIndex) => ({
+					paragraphs: [
+						{
+							words: line
+								.split(/\s+/)
+								.filter((word) => word.length > 0)
+								.map((text, wordIndex) => ({
+									text,
+									boundingBox: {
+										x: 50_000 + wordIndex * 90_000,
+										y: 100_000 + lineIndex * 70_000,
+										width: 80_000,
+										height: 40_000,
+									},
+								})),
+						},
+					],
+				})),
+			},
+		],
+	};
+}
+
+const parsedObservations = makeObservationSet([
+	"FAIRSHARE CAFE",
+	"2026-12-15",
+	"Coffee 3.50",
+	"Sandwich 7.00",
+	"TOTAL €10.50",
+]);
+
 async function createTrip(
 	app: ReturnType<typeof createTestApp>,
 	token: string,
@@ -184,6 +228,27 @@ async function processScan(
 	);
 }
 
+function createReceiptWithScan(
+	app: ReturnType<typeof createTestApp>,
+	token: string,
+	tripId: string,
+	scanId: string,
+): Promise<Response> {
+	return trpcPost(app, token, "receipt.create", {
+		tripId,
+		scanId,
+		items: [
+			{
+				description: "Coffee",
+				quantity: 1,
+				unitPriceCents: 350,
+				totalCents: 350,
+			},
+		],
+		totalCents: 350,
+	});
+}
+
 describe("receipt scan upload and OCR processing", () => {
 	test("stores the image privately and caches a successful OCR result", async () => {
 		const provider = makeProvider((image) => {
@@ -243,6 +308,145 @@ describe("receipt scan upload and OCR processing", () => {
 		const second = await processScan(app, host.token, scanId);
 		expect(provider.calls).toBe(1);
 		expect(second).toEqual(first);
+	});
+
+	test("parses a succeeded scan from stored observations without another OCR call", async () => {
+		const provider = makeProvider(() => ({
+			observations: parsedObservations,
+			rawResponse,
+		}));
+		const app = createTestApp({ ocrProvider: provider });
+		const host = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		const scanId = await uploadScan(app, host.token, trip.id);
+
+		const processed = await processScan(app, host.token, scanId);
+		expect(processed.status).toBe("succeeded");
+		expect(provider.calls).toBe(1);
+
+		const response = await trpcGet(app, host.token, "scan.parse", { scanId });
+		expect(response.status).toBe(200);
+		const parsed = v.parse(
+			receiptScanParseResultSchema,
+			await readSuccess<unknown>(response),
+		);
+		expect(parsed).toEqual({
+			scanId,
+			draft: {
+				merchant: "FAIRSHARE CAFE",
+				purchasedAt: "2026-12-15",
+				currency: "EUR",
+				items: [
+					{
+						description: "Coffee",
+						quantity: 1,
+						unitPriceCents: 350,
+						totalCents: 350,
+					},
+					{
+						description: "Sandwich",
+						quantity: 1,
+						unitPriceCents: 700,
+						totalCents: 700,
+					},
+				],
+				taxCents: null,
+				tipCents: null,
+				serviceChargeCents: null,
+				discountCents: null,
+				totalCents: 1050,
+				issues: [],
+			},
+		});
+		expect(provider.calls).toBe(1);
+	});
+
+	test("rejects parse until OCR succeeds and allows a failed scan to be attached manually", async () => {
+		const provider = makeProvider(() => {
+			throw new OcrProviderError("timeout", "simulated timeout");
+		});
+		const app = createTestApp({ ocrProvider: provider });
+		const host = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		const scanId = await uploadScan(app, host.token, trip.id);
+
+		const notProcessed = await trpcGet(app, host.token, "scan.parse", {
+			scanId,
+		});
+		expect(notProcessed.status).toBe(409);
+		expect((await readTrpcError(notProcessed)).error.data.apiError?.code).toBe(
+			"conflict",
+		);
+
+		const failed = await processScan(app, host.token, scanId);
+		expect(failed.status).toBe("failed");
+		const parseFailed = await trpcGet(app, host.token, "scan.parse", {
+			scanId,
+		});
+		expect(parseFailed.status).toBe(409);
+
+		const created = await createReceiptWithScan(
+			app,
+			host.token,
+			trip.id,
+			scanId,
+		);
+		expect(created.status).toBe(200);
+		const receipt = await readSuccess<ReceiptDetail>(created);
+		const db = makeDb();
+		const storedReceipt = await getReceipt(db, receipt.id);
+		const storedScan = await getReceiptScan(db, scanId);
+		expect(storedReceipt?.imageKey).toBe(storedScan?.imageKey);
+		expect(storedScan?.receiptId).toBe(receipt.id);
+		expect("imageKey" in receipt).toBe(false);
+	});
+
+	test("attaches a scan only once and keeps the attachment private", async () => {
+		const app = createTestApp({
+			ocrProvider: makeProvider(() => ({
+				observations: parsedObservations,
+				rawResponse,
+			})),
+		});
+		const host = await createSession(app);
+		const trip = await createTrip(app, host.token);
+		const scanId = await uploadScan(app, host.token, trip.id);
+
+		const created = await createReceiptWithScan(
+			app,
+			host.token,
+			trip.id,
+			scanId,
+		);
+		expect(created.status).toBe(200);
+		const receipt = await readSuccess<ReceiptDetail>(created);
+		expect(receipt).not.toHaveProperty("imageKey");
+		expect(receipt.items).toEqual([
+			{
+				id: expect.any(String),
+				description: "Coffee",
+				quantity: 1,
+				unitPriceCents: 350,
+				totalCents: 350,
+				sortOrder: 0,
+			},
+		]);
+		const db = makeDb();
+		const storedReceipt = await getReceipt(db, receipt.id);
+		const storedScan = await getReceiptScan(db, scanId);
+		expect(storedReceipt?.imageKey).toBe(storedScan?.imageKey);
+		expect(storedScan?.receiptId).toBe(receipt.id);
+
+		const reused = await createReceiptWithScan(
+			app,
+			host.token,
+			trip.id,
+			scanId,
+		);
+		expect(reused.status).toBe(409);
+		expect((await readTrpcError(reused)).error.data.apiError?.code).toBe(
+			"conflict",
+		);
 	});
 
 	test("rejects unauthenticated, non-member, invalid, and oversized uploads", async () => {
@@ -317,8 +521,21 @@ describe("receipt scan upload and OCR processing", () => {
 		const error = await readTrpcError(forbidden);
 		expect(error.error.data.apiError?.code).toBe("not_found");
 
+		const guestReceipt = await createReceiptWithScan(
+			app,
+			guest.token,
+			trip.id,
+			scanId,
+		);
+		expect(guestReceipt.status).toBe(404);
+
 		const allowed = await processScan(app, host.token, scanId);
 		expect(allowed.status).toBe("succeeded");
+
+		const guestParse = await trpcGet(app, guest.token, "scan.parse", {
+			scanId,
+		});
+		expect(guestParse.status).toBe(404);
 	});
 
 	test("records provider failures and allows an explicit retry", async () => {

@@ -6,12 +6,18 @@ import {
 	gt,
 	isNotNull,
 	isNull,
+	ne,
 	type SQL,
 	sql,
 } from "drizzle-orm";
 
 import type { Receipt, ReceiptItem, ReceiptPaymentShare } from "../schema";
-import { receiptItems, receiptPaymentShares, receipts } from "../schema";
+import {
+	receiptItems,
+	receiptPaymentShares,
+	receiptScans,
+	receipts,
+} from "../schema";
 import type { Database } from "./identity";
 
 export interface ReceiptItemWithReceipt {
@@ -226,6 +232,109 @@ export async function createReceiptWithItems(
 			})),
 		),
 	]);
+}
+
+export interface CreateReceiptFromScanWithItemsInput
+	extends CreateReceiptWithItemsInput {
+	readonly scanId: string;
+}
+
+/**
+ * Creates a draft receipt from an owned scan and links the scan's private
+ * image in one guarded D1 batch. The receipt insert selects from the scan row
+ * only while the scan belongs to the trip, is unattached, and is not
+ * processing; if that guard fails, the item insert and scan link are also
+ * no-ops. Passing `scanId` is the caller's claim on that scan, so a concurrent
+ * create cannot attach the same scan twice.
+ */
+export async function createReceiptFromScanWithItems(
+	db: Database,
+	input: CreateReceiptFromScanWithItemsInput,
+): Promise<boolean> {
+	const [firstItem, ...restItems] = input.items;
+	if (firstItem === undefined) {
+		throw new Error("A receipt requires at least one item");
+	}
+
+	const scanAvailable = and(
+		eq(receiptScans.id, input.scanId),
+		eq(receiptScans.tripId, input.tripId),
+		isNull(receiptScans.receiptId),
+		ne(receiptScans.status, "processing"),
+	);
+	const nowMs = input.now.getTime();
+	const insertReceipt = db
+		.insert(receipts)
+		.select(
+			db
+				.select({
+					id: sql<string>`${input.id}`.as("id"),
+					tripId: sql<string>`${input.tripId}`.as("trip_id"),
+					createdByMemberId: sql<string>`${input.createdByMemberId}`.as(
+						"created_by_member_id",
+					),
+					merchant: sql<string | null>`${input.merchant}`.as("merchant"),
+					purchasedAt: sql<string | null>`${input.purchasedAt}`.as(
+						"purchased_at",
+					),
+					imageKey: receiptScans.imageKey,
+					taxCents: sql<number>`${input.taxCents}`.as("tax_cents"),
+					tipCents: sql<number>`${input.tipCents}`.as("tip_cents"),
+					serviceChargeCents: sql<number>`${input.serviceChargeCents}`.as(
+						"service_charge_cents",
+					),
+					discountCents: sql<number>`${input.discountCents}`.as(
+						"discount_cents",
+					),
+					totalCents: sql<number>`${input.totalCents}`.as("total_cents"),
+					confirmedAt: sql<null>`NULL`.as("confirmed_at"),
+					createdAt: sql<number>`${nowMs}`.as("created_at"),
+					updatedAt: sql<number>`${nowMs}`.as("updated_at"),
+				})
+				.from(receiptScans)
+				.where(scanAvailable),
+		)
+		.returning({ id: receipts.id });
+
+	const receiptAvailable = sql`EXISTS (
+		SELECT 1 FROM ${receipts}
+		WHERE ${receipts.id} = ${input.id}
+	)`;
+
+	const itemValues = restItems.reduce(
+		(values, item) => sql`${values}, ${itemValuesTuple(item, input.id)}`,
+		itemValuesTuple(firstItem, input.id),
+	);
+
+	const insertItems = db.insert(receiptItems).select(
+		db
+			.select({
+				id: sql<string>`column1`.as("id"),
+				receiptId: sql<string>`column2`.as("receipt_id"),
+				description: sql<string>`column3`.as("description"),
+				quantity: sql<number>`column4`.as("quantity"),
+				unitPriceCents: sql<number>`column5`.as("unit_price_cents"),
+				totalCents: sql<number>`column6`.as("total_cents"),
+				sortOrder: sql<number>`column7`.as("sort_order"),
+			})
+			.from(sql`(VALUES ${itemValues})`)
+			.where(receiptAvailable),
+	);
+
+	const linkScan = db
+		.update(receiptScans)
+		.set({ receiptId: input.id, updatedAt: input.now })
+		.where(
+			and(
+				eq(receiptScans.id, input.scanId),
+				isNull(receiptScans.receiptId),
+				receiptAvailable,
+			),
+		)
+		.returning({ id: receiptScans.id });
+
+	const [inserted] = await db.batch([insertReceipt, insertItems, linkScan]);
+	return inserted.length > 0;
 }
 
 /**

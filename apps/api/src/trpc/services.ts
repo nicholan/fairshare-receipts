@@ -10,6 +10,7 @@ import {
 	createMemberInvite,
 	createMemberLinkRequest,
 	createPlaceholderMember,
+	createReceiptFromScanWithItems,
 	createReceiptWithItems,
 	createSettlement,
 	createTripWithHost,
@@ -72,6 +73,7 @@ import {
 	MAX_TRIP_RECEIPTS,
 	type OcrObservationSet,
 	ocrObservationSetSchema,
+	parseReceiptObservations,
 	paymentSharesSumToTotal,
 	type QuickSplitDetail,
 	type QuickSplitGetInput,
@@ -88,9 +90,11 @@ import {
 	type ReceiptPaymentSharesResponse,
 	type ReceiptPaymentSharesSetInput,
 	type ReceiptScanErrorCode,
+	type ReceiptScanParseInput,
 	type ReceiptScanProcessInput,
 	type ReceiptScanProcessResult,
 	type ReceiptUpdateInput,
+	receiptReviewDraftSchema,
 	reconcileReceiptAmounts,
 	type SettlementRecordInput,
 	type SettlementVoidInput,
@@ -1276,6 +1280,22 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				return { ok: false as const, reason: "not_found" as const };
 			}
 
+			const scanId = input.scanId;
+			let scan: ReceiptScan | null = null;
+			if (scanId !== undefined) {
+				scan = await getReceiptScan(db, scanId);
+				if (
+					scan === null ||
+					scan.tripId !== access.trip.id ||
+					!(await isScanOwner(scan, access.member.id))
+				) {
+					return { ok: false as const, reason: "not_found" as const };
+				}
+				if (scan.receiptId !== null || scan.status === "processing") {
+					return { ok: false as const, reason: "conflict" as const };
+				}
+			}
+
 			const reconciliation = reconcileReceiptAmounts(input);
 			if (reconciliation.computedTotalCents < 0) {
 				return { ok: false as const, reason: "invalid_amounts" as const };
@@ -1292,7 +1312,7 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				sortOrder: index,
 			}));
 
-			await createReceiptWithItems(db, {
+			const receiptInput = {
 				id: receiptId,
 				tripId: access.trip.id,
 				createdByMemberId: access.member.id,
@@ -1305,7 +1325,19 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 				totalCents: input.totalCents,
 				now: createdAt,
 				items,
-			});
+			};
+
+			if (scan === null) {
+				await createReceiptWithItems(db, receiptInput);
+			} else {
+				const created = await createReceiptFromScanWithItems(db, {
+					...receiptInput,
+					scanId: scan.id,
+				});
+				if (!created) {
+					return { ok: false as const, reason: "conflict" as const };
+				}
+			}
 
 			const detail = await loadReceiptDetail(receiptId, caller);
 			if (detail === null) {
@@ -1543,10 +1575,10 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		},
 	};
 
-	async function loadSucceededScanResult(
+	async function loadStoredObservations(
 		scan: ReceiptScan,
 		bucket: R2Bucket,
-	): Promise<ReceiptScanProcessResult> {
+	): Promise<OcrObservationSet> {
 		if (scan.observationsKey === null) {
 			throw new Error("Succeeded scan is missing its observations key");
 		}
@@ -1558,10 +1590,18 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		if (!parsed.success) {
 			throw new Error("Stored OCR observations failed validation");
 		}
+		return parsed.output;
+	}
+
+	async function loadSucceededScanResult(
+		scan: ReceiptScan,
+		bucket: R2Bucket,
+	): Promise<ReceiptScanProcessResult> {
+		const observations = await loadStoredObservations(scan, bucket);
 		return {
 			scanId: scan.id,
 			status: "succeeded",
-			observations: parsed.output,
+			observations,
 			errorCode: null,
 		};
 	}
@@ -1583,6 +1623,42 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 	}
 
 	const extraction: ExtractionService = {
+		async parse(input: ReceiptScanParseInput, caller: AuthPrincipal) {
+			const scan = await getReceiptScan(db, input.scanId);
+			if (scan === null) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+
+			const access = await findTripAccess(db, {
+				tripId: scan.tripId,
+				principalId: caller.id,
+			});
+			if (access === null || !(await isScanOwner(scan, access.member.id))) {
+				return { ok: false as const, reason: "not_found" as const };
+			}
+			if (scan.status !== "succeeded") {
+				return { ok: false as const, reason: "conflict" as const };
+			}
+
+			const bucket = options.receiptsBucket;
+			if (bucket === undefined) {
+				throw new Error("Receipt scan storage is not configured");
+			}
+			const observations = await loadStoredObservations(scan, bucket);
+			const parsed = v.safeParse(
+				receiptReviewDraftSchema,
+				parseReceiptObservations(observations),
+			);
+			if (!parsed.success) {
+				throw new Error("Parsed receipt review draft failed validation");
+			}
+
+			return {
+				ok: true as const,
+				result: { scanId: scan.id, draft: parsed.output },
+			};
+		},
+
 		async process(
 			input: ReceiptScanProcessInput,
 			caller: AuthPrincipal,

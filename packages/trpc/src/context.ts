@@ -17,6 +17,8 @@ import type {
 	ReceiptListResponse,
 	ReceiptPaymentSharesResponse,
 	ReceiptPaymentSharesSetInput,
+	ReceiptScanParseInput,
+	ReceiptScanParseResult,
 	ReceiptScanProcessInput,
 	ReceiptScanProcessResult,
 	ReceiptUpdateInput,
@@ -155,7 +157,14 @@ export type ReceiptCreateResult =
 	| { readonly ok: true; readonly receipt: ReceiptDetail }
 	| {
 			readonly ok: false;
-			readonly reason: "not_found" | "invalid_amounts";
+			readonly reason: "not_found" | "invalid_amounts" | "conflict";
+	  };
+
+export type ReceiptScanParseOutcome =
+	| { readonly ok: true; readonly result: ReceiptScanParseResult }
+	| {
+			readonly ok: false;
+			readonly reason: "not_found" | "conflict";
 	  };
 
 export type ReceiptScanProcessOutcome =
@@ -330,6 +339,11 @@ export interface ExtractionService {
 		input: ReceiptScanProcessInput,
 		caller: Caller,
 	): Promise<ReceiptScanProcessOutcome>;
+	/** Deterministically parse stored OCR observations into a review draft. */
+	parse(
+		input: ReceiptScanParseInput,
+		caller: Caller,
+	): Promise<ReceiptScanParseOutcome>;
 }
 
 export interface BalanceService {

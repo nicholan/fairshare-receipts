@@ -13,6 +13,7 @@ export type {
 	Context,
 	ExtractionService,
 	QuickSplitService,
+	ReceiptScanParseOutcome,
 	ReceiptScanProcessOutcome,
 	ReceiptService,
 	SettlementService,

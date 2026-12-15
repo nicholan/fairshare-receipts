@@ -1,4 +1,6 @@
 import {
+	receiptScanParseInputSchema,
+	receiptScanParseResultSchema,
 	receiptScanProcessInputSchema,
 	receiptScanProcessResultSchema,
 } from "@fairshare/shared";
@@ -7,6 +9,27 @@ import { TRPCError } from "@trpc/server";
 import { protectedProcedure, router } from "../trpc";
 
 export const scanRouter = router({
+	parse: protectedProcedure
+		.input(receiptScanParseInputSchema)
+		.output(receiptScanParseResultSchema)
+		.query(async ({ ctx, input }) => {
+			const result = await ctx.services.extraction.parse(input, ctx.caller);
+			if (result.ok) {
+				return result.result;
+			}
+
+			if (result.reason === "not_found") {
+				throw new TRPCError({
+					code: "NOT_FOUND",
+					message: "Scan not found",
+				});
+			}
+			throw new TRPCError({
+				code: "CONFLICT",
+				message: "Scan has not completed OCR",
+			});
+		}),
+
 	process: protectedProcedure
 		.input(receiptScanProcessInputSchema)
 		.output(receiptScanProcessResultSchema)
