@@ -11,10 +11,10 @@ FairShare Receipts is a Bun monorepo for collaborative receipt splitting: scan a
 ## Repository Layout
 
 - `apps/mobile` — Expo / React Native client and navigation; auth, quick-receipt calculator/history, trip, receipt, balance, and payment-recording screens.
-- `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; auth REST routes and the tRPC fetch mount exist, with trip, receipt create/get/list/update/confirm, payment-share, claim assignment, balance, settlement record/void, quick-split history, guest device-link, member-management, and member-rename procedures wired to D1.
+- `apps/api` — Hono API on Cloudflare Workers with D1 and R2 bindings; auth REST routes, the private receipt-scan upload route, and the tRPC fetch mount exist, with trip, receipt create/get/list/update/confirm, payment-share, claim assignment, balance, settlement record/void, quick-split history, guest device-link, member-management, member-rename, and Google Vision scan-processing procedures wired to D1/R2.
 - `packages/trpc` — Pure tRPC v11 router, context ports, and error formatter; type-only root export, runtime router subpath (`@fairshare/trpc`).
-- `packages/shared` — Pure TypeScript types, Valibot schemas, and domain/math helpers (money, split, debts, applied settlement netting, trip/receipt/claim/settlement DTOs).
-- `packages/db` — Drizzle schema, queries, and migrations (nineteen tables; identity, session, rate-limit, trip creation/read, member placeholders/invites/linking, quick-split history snapshots, receipt creation/confirmation, receipt list summaries, guarded draft replacement, confirmed-receipt balance reads, payment-share, claim/audit, settlement ledger reads/writes with soft void, and cross-trip integrity query helpers implemented; migrations `0000`–`0009`).
+- `packages/shared` — Pure TypeScript types, Valibot schemas, and domain/math helpers (money, split, debts, applied settlement netting, trip/receipt/claim/settlement DTOs, and provider-neutral OCR observation/scan contracts).
+- `packages/db` — Drizzle schema, queries, and migrations (twenty tables; identity, session, rate-limit, trip creation/read, member placeholders/invites/linking, quick-split history snapshots, receipt creation/confirmation, receipt list summaries, guarded draft replacement, confirmed-receipt balance reads, payment-share, receipt-scan create/claim/complete/fail, claim/audit, settlement ledger reads/writes with soft void, and cross-trip integrity query helpers implemented; migrations `0000`–`0010`).
 - `docs/` — Architecture baseline and ADRs.
 - `.agent/` — Session handoff state (`HANDOFF.md`, committed at the end of each session) and its template.
 
@@ -31,7 +31,7 @@ Inspect the relevant `package.json` script when a command's effects are unclear.
 ## Context Loading
 
 - Read this file in full before changing code; it is the only instruction file that applies to every task, and `apps/mobile/AGENTS.md` applies when touching the mobile app. Do not preload the rest of `docs/`.
-- Read the code, schemas, migrations, and tests you are about to change. Load reference material only for the area involved: `docs/architecture.md` sections and the matching ADRs (money and splitting → ADR-0001/0002/0003/0006, debts → ADR-0004, extraction → ADR-0005, transport/package boundaries → ADR-0009, trip creation/placeholders → ADR-0010, join policy → ADR-0011, payment shares/claims/moderation → ADR-0012, settlements → ADR-0016, persistence → architecture §7). Read more broadly for cross-cutting changes to money representation, the extraction contract, the persistence schema, or auth.
+- Read the code, schemas, migrations, and tests you are about to change. Load reference material only for the area involved: `docs/architecture.md` sections and the matching ADRs (money and splitting → ADR-0001/0002/0003/0006, debts → ADR-0004, extraction → ADR-0005/0017, transport/package boundaries → ADR-0009, trip creation/placeholders → ADR-0010, join policy → ADR-0011, payment shares/claims/moderation → ADR-0012, settlements → ADR-0016, persistence → architecture §7). Read more broadly for cross-cutting changes to money representation, the extraction contract, the persistence schema, or auth.
 - Load `.agent/HANDOFF.md` when starting or resuming a session, not before every edit; it is session state, not a rulebook.
 
 ## Engineering Invariants
@@ -54,6 +54,7 @@ Inspect the relevant `package.json` script when a command's effects are unclear.
 ### Receipt extraction pipeline
 
 - Use a staged, provider-neutral pipeline: image quality / preprocessing → OCR → deterministic parsing → quality and consistency checks → vision-LLM assistance only when needed.
+- Keep raw OCR observations in the shared provider-neutral OCR contract (ADR-0017); vendor request/response shapes and provider keys stay in `apps/api`. Google Cloud Vision `DOCUMENT_TEXT_DETECTION` is the initial provider. Scan originals and raw/normalized OCR artifacts live in private R2; D1 stores only safe metadata and keys.
 - Treat OCR, parsed candidates, and LLM output as untrusted candidate data; none is authoritative because it returned a value or confidence score. Preserve provenance where available (text, line / word geometry, per-observation confidence, provider / model version).
 - Parse explicit labels, amounts, dates, and quantities deterministically. Keep locale-sensitive number, date, and currency parsing explicit, convert money text to integer cents without floating point, and never guess currency or silently reinterpret ambiguous separators.
 - Escalate to the vision LLM only for incomplete, ambiguous, structurally difficult, or inconsistent results, passing the image and OCR observations when useful. The model may resolve ambiguity but must not invent items, prices, currency, tax, or totals; preserve uncertainty and request user correction.
