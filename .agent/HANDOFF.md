@@ -10,12 +10,28 @@ member-scoped recovery, durable session revocation), and ADR-0016 (settlement
 ledger, applied balances, host-only voids, retired freeze) are complete. The
 server-side Google Vision OCR upload/processing slice (ADR-0017) is implemented
 and has a successful live smoke using a synthetic receipt. The deterministic
-parser, mobile capture/review flow, quality gate, labeled-corpus evaluation, LLM
-escalation, account lifecycle cleanup, and deployment remain future work.
+receipt parser/review draft and guarded scan attachment (ADR-0018) are also
+implemented. The mobile capture/review flow, quality gate, labeled-corpus
+evaluation, LLM escalation, account lifecycle cleanup, and deployment remain
+future work.
 
 ## Status
 
 - Completed this session:
+  - **Deterministic receipt review drafts and scan attachment (2026-12-15,
+    ADR-0018).** Added a pure shared parser for OCR observations, including
+    geometry-first line reconstruction with a word-order fallback, normalized
+    English/Finnish/Swedish total/tax/tip/service/discount labels, integer-cent
+    amount parsing, explicit dates, currency-evidence issues, item quantities
+    with exact-integer unit-price derivation only, and reconciliation issues.
+    Added the non-authoritative `ReceiptReviewDraft` contract with stable issue
+    codes, read-only owner-only `scan.parse`, and optional `receipt.create`
+    `scanId` attachment backed by a guarded D1 batch that sets
+    `receipts.image_key` and `receipt_scans.receipt_id`. Receipt DTOs still omit
+    image keys. Added 14 shared, 2 router, and 3 API tests (19 new; suite now
+    487). No new dependency or migration; migration `0010` remains the latest.
+    The parser is intentionally limited to common receipt layouts and has only
+    synthetic fixtures; no real corpus has been evaluated.
   - **Receipt scan upload and Google Vision OCR (2026-12-15, ADR-0017).**
     Added the shared OCR observation contract (`packages/shared/src/schemas/ocr.ts`),
     migration `0010` with `receipt_scans`, the authenticated raw-image REST
@@ -179,9 +195,10 @@ escalation, account lifecycle cleanup, and deployment remain future work.
   - **Docs.** ADR-0012, ADR index, architecture, root README, API/mobile
     READMEs, AGENTS, and this handoff.
 - In progress:
-  - None. The ADR-0017 OCR slice is committed and the working tree is clean;
-    its synthetic-receipt live smoke succeeds, but no real-receipt corpus has
-    been evaluated.
+  - None. The ADR-0018 Phase 2A parser/review-draft/scan-attachment changes are
+    committed and the working tree is clean after the handoff commit. The
+    ADR-0017 OCR slice's synthetic-receipt live smoke succeeds; no real-receipt
+    corpus has been evaluated.
 - Prior work still in place:
   - Auth: `/auth/exchange`, `/auth/session`, `/auth/logout`, JWKS verification,
     local hashed sessions, guest upgrade/merge, CORS, D1 rate limits, hourly
@@ -194,9 +211,9 @@ escalation, account lifecycle cleanup, and deployment remain future work.
     `item_claim_events`, and the applied settlement ledger with host-only soft
     voids (ADR-0012 as amended by ADR-0016).
   - Currency EUR-only (ADR-0006); shared OCR observations, private scan
-    upload/storage, and the Google Vision adapter are implemented; parser,
-    quality gate, mobile capture UI, evaluation corpus, and LLM escalation
-    remain.
+    upload/storage, the Google Vision adapter, deterministic parser/review
+    drafts, and guarded scan attachment are implemented; quality gate, mobile
+    capture UI, evaluation corpus, and LLM escalation remain.
 
 ## Decisions and Constraints
 
@@ -249,18 +266,38 @@ escalation, account lifecycle cleanup, and deployment remain future work.
   `DOCUMENT_TEXT_DETECTION` feature and no language hints. Raw provider
   responses and normalized observations stay in private R2; D1 stores keys,
   status, and safe metadata. Provider keys, image bytes, OCR text, and outbound
-  URLs must never be logged. Do not attach scans to receipts until the
-  parser/review slice.
+  URLs must never be logged.
+- **Deterministic parser, review drafts, and scan attachment (ADR-0018).**
+  The parser is pure in `packages/shared` and consumes only normalized
+  observations. Geometry-first line reconstruction falls back to word order
+  with `missing_geometry`; label matching covers English/Finnish/Swedish
+  summary terms; amounts use `parseAmountToCents` (no floating-point money); ISO
+  and dotted day-first dates are explicit and slash/multiple dates are
+  ambiguous; quantity-derived unit prices exist only when the line total
+  divides exactly into integer cents. Currency is never guessed or converted;
+  unsupported or missing evidence emits an issue. `ReceiptReviewDraft` is
+  non-authoritative prefill with nullable fields and stable issue codes; the
+  complete-only `receiptExtractionSchema` and financial receipt validation are
+  unchanged. `scan.parse` is a read-only uploader-only query over a succeeded
+  scan's stored observations and never calls the provider or spends the OCR
+  rate limit. `receipt.create` accepts optional `scanId`: the scan must be in
+  the same trip, owned by the caller's effective principal, unattached, and not
+  `processing`; uploaded, failed, and succeeded scans are allowed. The guarded
+  D1 batch sets `receipts.image_key` and `receipt_scans.receipt_id` atomically
+  and rejects reuse; receipt DTOs still omit image keys. Parser coverage is
+  limited to common layouts; evaluate against a corpus before trusting it.
 - **Latest migration.** `0010_receipt_scans` adds the private scan table;
-  `0000`–`0010` are applied to local D1 only. No remote migration has been run.
+  `0000`–`0010` are applied to local D1 only. ADR-0018 needed no schema
+  migration. No remote migration has been run.
 - **No zero-total receipts.** The 1..N positive payment-share model cannot
   represent a zero-total receipt; creation rejects it. Revisit if free/fully
   discounted receipts become a real case.
 - **Later scope.** Receipt, claim, balance, membership, quick-split, settlement,
-  and private scan-upload/OCR surfaces exist. The deterministic parser, mobile
-  capture/review flow, quality gate, labeled corpus/evaluation, LLM escalation,
-  account lifecycle cleanup, guest-merge conflict resolution, and deployment
-  remain; deployment requires explicit authorization.
+  private scan-upload/OCR, deterministic parser/review-draft, and scan
+  attachment surfaces exist. The mobile capture/review flow, quality gate,
+  labeled corpus/evaluation, LLM escalation, account lifecycle cleanup,
+  guest-merge conflict resolution, and deployment remain; deployment requires
+  explicit authorization.
 - **No remote operations.** No remote D1 migration, R2 action, deployment, or
   new dependency. Do not run `wrangler ... --remote`.
 
@@ -405,17 +442,33 @@ escalation, account lifecycle cleanup, and deployment remain future work.
   provider OCR coverage.
 - `docs/decisions/0017-server-side-google-vision-ocr-upload.md` and the ADR
   index — accepted upload/OCR decision.
+- `packages/shared/src/schemas/review.ts`, `review.test.ts`,
+  `src/parsing/lines.ts`, `src/parsing/receipt.ts`, `receipt.test.ts` —
+  non-authoritative review-draft/scan-parse contracts and deterministic parser.
+- `packages/shared/src/schemas/receipt.ts`, `src/parsing/index.ts` — optional
+  `scanId` on receipt creation and parser exports.
+- `packages/db/src/queries/receipts.ts` — guarded receipt-from-scan insertion
+  and scan link.
+- `packages/trpc/src/routers/scans.ts`, `routers/receipts.ts`, `context.ts`,
+  `index.ts` — `scan.parse` query, receipt scan-conflict result, and parser port.
+- `apps/api/src/trpc/services.ts` — parser orchestration and scan attachment
+  ownership/creation checks; `apps/api/test/receipt-scans.test.ts` covers parse
+  and attachment behavior.
+- `docs/decisions/0018-receipt-review-draft-and-scan-attachment.md` and the ADR
+  index — accepted parser/review-draft/attachment decision.
 - `.agent/HANDOFF.md` — this file.
 
 ## Git State
 
-- Branch `main`; `origin/main` is at `d0d501d`. Four local commits were added
-  this session, in order: `e46bcfe` (ADR-0017), `b624158` (receipt-scan and
-  Google Vision implementation), `7cbfa22` (docs and agent guidance), and the
-  handoff commit. No push was made; the branch is four commits ahead.
-- The working tree is clean after the handoff commit. The shared OCR contracts,
-  migration `0010`, private scan upload/storage, Google Vision adapter,
-  `scan.process`, API/tRPC tests, and documentation are committed.
+- Branch `main`; `origin/main` is at `d0d501d`. The OCR slice, ADR-0018, and
+  Phase 2A work are committed: `e46bcfe`, `b624158`, `7cbfa22` (OCR slice and
+  docs), `a0c99ff` (ADR-0018), `fa2b082` (parser/review-draft/attachment
+  implementation), `5a404d4` (docs and agent guidance), plus the handoff
+  commits. No push was made.
+- The working tree is clean after the Phase 2A handoff commit. The
+  deterministic parser, review-draft contract, `scan.parse`, guarded receipt
+  scan attachment, tests, and documentation are committed. Migration `0010` is
+  the latest and no new migration was needed for Phase 2A.
 - No remote push, production migration, remote R2 action, or deployment was
   performed. Migration `0010` was applied to local D1 only.
 - `.dsh/` remains ignored. `.expo/` and `.wrangler/` remain generated/ignored.
@@ -426,15 +479,16 @@ escalation, account lifecycle cleanup, and deployment remain future work.
 ## Verification
 
 - Current checks (2026-12-15):
-  - `bun run lint` — passed, 236 files checked (Biome) after the final docs
+  - `bun run lint` — passed, 243 files checked (Biome) after the final docs
     and handoff edits.
   - `bun run typecheck` — passed 5/5 workspaces (shared, db, trpc, api, mobile).
-  - `bun run test` — passed 468 tests:
-    - 147 `bun:test` cases in `packages/shared` (7 files)
-    - 73 `bun:test` cases in `packages/trpc` (2 files)
-    - 183 Vitest cases in `apps/api` (20 files)
+  - `bun run test` — passed 487 tests:
+    - 161 `bun:test` cases in `packages/shared` (9 files)
+    - 75 `bun:test` cases in `packages/trpc` (2 files)
+    - 186 Vitest cases in `apps/api` (20 files)
     - 65 `bun:test` cases in `apps/mobile` (14 files)
-  - `cd packages/db && bunx drizzle-kit check` — passed after migration `0010`.
+  - `cd packages/db && bunx drizzle-kit check` — passed after migration `0010`;
+    ADR-0018 required no new migration.
   - `bunx wrangler d1 migrations apply fairshare-db --local` — applied
     `0010_receipt_scans.sql`; `0000`–`0010` are applied to local D1 only.
     Wrangler emitted a harmless local log-file EPERM warning after the
@@ -447,8 +501,11 @@ escalation, account lifecycle cleanup, and deployment remain future work.
     symbol text and break hints; the rerun returned one page, nine words, and the
     expected synthetic text. The adapter tests use fixtures/fake providers and
     no automated test makes a live provider call.
-  - `bun run lint`, `bun run typecheck`, and `bun run test` were rerun after the
-    symbol-fallback fix; all passed with the same counts above.
+  - `bun run lint`, `bun run typecheck`, `bun run test`, and
+    `bunx drizzle-kit check` were rerun after the ADR-0018 Phase 2A work; all
+    passed with the counts above.
+  - Parser/review-draft tests use synthetic observations only; no real receipt
+    corpus or live OCR call was used for the parser.
   - `git diff --check` — passed after the final handoff edit.
   - A local scan for the `.dev.vars` API-key value outside `.dev.vars` found
     zero occurrences (value was never printed or committed).
@@ -529,11 +586,23 @@ escalation, account lifecycle cleanup, and deployment remain future work.
   and normalized observations accumulate in R2. There is no image download,
   deletion, or unattached/failed scan cleanup path yet. Decide and implement
   retention before treating scans as long-lived.
-- **No parser, quality gate, mobile capture UI, receipt attachment, or LLM
-  adapter.** The server-side OCR slice returns normalized observations only;
-  `receiptExtractionSchema` remains complete-only and has no partial-candidate
-  or field-provenance representation. The mobile app has no scanner/picker
-  dependency or UI.
+- **Deterministic parser is initial and limited.** The parser handles common
+  single-column receipts with geometry/word-order lines, English/Finnish/Swedish
+  summary labels, explicit ISO or dotted day-first dates, trailing amounts, and
+  leading `N x` quantities. It does not claim multi-column or corpus coverage;
+  slash dates and multiple totals become issues, and it does not invent missing
+  values or convert currency. It has synthetic fixtures/tests only, no real
+  receipt benchmark, no field-level confidence scoring, and no quality gate.
+- **Review draft is separate from complete extraction.** `ReceiptReviewDraft`
+  is non-authoritative prefill with nullable fields/issues; the serialized
+  complete candidate remains `receiptExtractionSchema` (still complete-only,
+  no partial LLM mapping). The future LLM path must map into the complete
+  contract (and can separately prefill through the review draft) after user
+  review.
+- **No mobile capture/review UI, quality gate, labeled corpus/evaluation, LLM
+  adapter, or image download endpoint.** The mobile app has no scanner/picker
+  dependency or UI yet. `receipt.create` can already attach an owned scan, but
+  there is no screen that calls upload/process/parse/create.
 - **Google Vision request defaults are intentionally un-tuned.** No language
   hints are sent. Word/block geometry and confidence are mapped where Google
   returns them; malformed optional values are dropped. Provider mapping is
@@ -556,16 +625,20 @@ escalation, account lifecycle cleanup, and deployment remain future work.
 
 ## Next Steps
 
-1. Build the deterministic receipt parser, decide the partial-candidate
-   representation, add a mobile capture/review flow and receipt-scan
-   attachment, then add the labeled-corpus evaluation harness and quality gate.
-   Add vision-LLM escalation as a separate provider after the parser/evaluation
-   baseline exists.
-2. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
+1. Build the mobile capture/review flow: pick/capture an image, normalize it to
+   JPEG, upload, run `scan.process` + `scan.parse`, prefill the existing editor
+   with the review draft and surface issue codes, allow manual fallback, and
+   call `receipt.create` with `scanId`. This requires separate approval for new
+   Expo dependencies and permissions.
+2. Add the labeled receipt corpus/evaluation harness, evaluate the deterministic
+   parser against real (consented/redacted) receipts, then tune quality-gate
+   signals and add a separate vision-LLM escalation adapter that converges on
+   the complete extraction contract.
+3. Add account deletion, guest/account lifecycle cleanup, and merge-conflict
    resolution; then, only with explicit authorization, configure remote D1/R2,
    replace the `database_id` placeholder, apply migrations remotely, set the
    deployed secrets, and deploy.
-3. Complete the remaining Phase 0 auth items: native mobile redirect URLs,
+4. Complete the remaining Phase 0 auth items: native mobile redirect URLs,
    CAPTCHA re-enable, and device smoke for the browser-return/magic-link paths
    (see `docs/auth-setup.md`). Add scan-retention cleanup before scans become a
    long-lived storage path.
@@ -611,19 +684,27 @@ recorded settlements into the outstanding plan. ADR-0016 is implemented:
 settlements are append-only; only the host or payer may record one for active
 distinct principals, the amount is capped by both outstanding nets, and
 corrections are host-only soft voids. Never reintroduce the ADR-0012 freeze.
-ADR-0013/0014/0015/0016/0017 are implemented. Migration `0010` is the latest and
-is applied to local D1 only. The server-side Google Vision upload/OCR slice
-exists: `POST /trips/:tripId/receipt-scans` stores a validated private image in
-R2, and `scan.process` claims the scan, calls Google Vision
+ADR-0013/0014/0015/0016/0017/0018 are implemented. Migration `0010` is the
+latest and is applied to local D1 only; ADR-0018 added no migration. The
+server-side Google Vision upload/OCR slice exists: `POST
+/trips/:tripId/receipt-scans` stores a validated private image in R2,
+`scan.process` claims the scan, calls Google Vision
 `DOCUMENT_TEXT_DETECTION`, stores raw + normalized observations, caches success,
-and records sanitized failures. It has no parser, mobile capture UI, receipt
-attachment, quality gate, corpus, or LLM escalation yet. The live Vision smoke
-now succeeds for a synthetic receipt; Vision may omit `word.text` and provide
-`symbols`, so keep the symbol text/break fallback and its fixture. Never log
-image bytes, OCR text, raw provider JSON, or
-`GOOGLE_VISION_API_KEY`; never expose raw R2 keys as public URLs; preserve the
-uploader-only processing check, conditional claim, rate limits, and cached
-success behavior. Account lifecycle cleanup and deployment remain.
+and records sanitized failures. The deterministic parser in
+`packages/shared/src/parsing/` produces a non-authoritative
+`ReceiptReviewDraft` with issue codes through read-only `scan.parse`;
+`receipt.create` can attach an owned, same-trip, unattached, non-processing
+scan atomically. The review draft is not financial data; complete extraction
+remains `receiptExtractionSchema`, and the mobile capture/review UI, quality
+gate, labeled corpus, and LLM escalation are not implemented. Parser coverage
+is initial and fixture-only; do not treat it as validated against real
+receipts. The live Vision smoke now succeeds for a synthetic receipt; Vision
+may omit `word.text` and provide `symbols`, so keep the symbol text/break
+fallback and its fixture. Never log image bytes, OCR text, raw provider JSON,
+or `GOOGLE_VISION_API_KEY`; never expose raw R2 keys as public URLs; preserve
+the uploader-only processing/parsing checks, conditional claim, rate limits,
+cached success behavior, and guarded scan attachment. Account lifecycle cleanup
+and deployment remain.
 Guest device tokens create additional local sessions for the same guest
 principal (concurrent devices); host-issued member invites are trip-scoped
 replacements and must never target account-backed or host members. Remote
