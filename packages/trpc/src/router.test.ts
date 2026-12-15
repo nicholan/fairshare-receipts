@@ -5,6 +5,7 @@ import type {
 	ReceiptDetail,
 	ReceiptListResponse,
 	ReceiptPaymentSharesResponse,
+	ReceiptScanProcessResult,
 	ReceiptSummary,
 	SettlementSummary,
 	TripBalance,
@@ -19,6 +20,7 @@ import type {
 	AppServices,
 	BalanceService,
 	ClaimService,
+	ExtractionService,
 	QuickSplitService,
 	ReceiptService,
 	SettlementService,
@@ -182,6 +184,26 @@ const settlementSummary: SettlementSummary = {
 	voidedAt: null,
 };
 
+const scanResult: ReceiptScanProcessResult = {
+	scanId: "scan_1",
+	status: "succeeded",
+	observations: {
+		version: 1,
+		provider: "google_vision",
+		providerVersion: "v1",
+		model: "DOCUMENT_TEXT_DETECTION",
+		text: "Coffee",
+		pages: [
+			{
+				width: 100,
+				height: 100,
+				blocks: [{ paragraphs: [{ words: [{ text: "Coffee" }] }] }],
+			},
+		],
+	},
+	errorCode: null,
+};
+
 function makeServices(
 	overrides: Partial<TripService> = {},
 	extra: {
@@ -190,6 +212,7 @@ function makeServices(
 		readonly balance?: Partial<BalanceService>;
 		readonly settlement?: Partial<SettlementService>;
 		readonly quickSplits?: Partial<QuickSplitService>;
+		readonly extraction?: Partial<ExtractionService>;
 	} = {},
 ): AppServices {
 	const trips: TripService = {
@@ -290,7 +313,19 @@ function makeServices(
 		get: async () => ({ ok: false, reason: "not_found" }),
 		...extra.quickSplits,
 	};
-	return { trips, receipts, claims, balance, settlement, quickSplits };
+	const extraction: ExtractionService = {
+		process: async () => ({ ok: true, result: scanResult }),
+		...extra.extraction,
+	};
+	return {
+		trips,
+		receipts,
+		extraction,
+		claims,
+		balance,
+		settlement,
+		quickSplits,
+	};
 }
 
 function makeCaller(
@@ -1487,5 +1522,96 @@ describe("join preview and recovery procedures", () => {
 				tripId: "trip_1",
 			}),
 		).rejects.toMatchObject({ code: "FORBIDDEN" });
+	});
+});
+
+describe("scan procedures", () => {
+	test("processes a scan and maps scan failures", async () => {
+		const received: unknown[] = [];
+		const services = makeServices(
+			{},
+			{
+				extraction: {
+					process: async (input) => {
+						received.push(input);
+						return { ok: true, result: scanResult };
+					},
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, services).scan.process({ scanId: "scan_1" }),
+		).resolves.toEqual(scanResult);
+		expect(received).toEqual([{ scanId: "scan_1" }]);
+
+		const missing = makeServices(
+			{},
+			{
+				extraction: {
+					process: async () => ({ ok: false, reason: "not_found" }),
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, missing).scan.process({ scanId: "scan_1" }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+		const conflict = makeServices(
+			{},
+			{
+				extraction: {
+					process: async () => ({ ok: false, reason: "conflict" }),
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, conflict).scan.process({ scanId: "scan_1" }),
+		).rejects.toMatchObject({ code: "CONFLICT" });
+
+		const limited = makeServices(
+			{},
+			{
+				extraction: {
+					process: async () => ({
+						ok: false,
+						reason: "rate_limited",
+						retryAfterSeconds: 42,
+					}),
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, limited).scan.process({ scanId: "scan_1" }),
+		).rejects.toMatchObject({
+			code: "TOO_MANY_REQUESTS",
+			cause: { retryAfterSeconds: 42 },
+		});
+	});
+
+	test("returns a failed scan result without throwing", async () => {
+		const services = makeServices(
+			{},
+			{
+				extraction: {
+					process: async () => ({
+						ok: true,
+						result: {
+							scanId: "scan_1",
+							status: "failed",
+							observations: null,
+							errorCode: "no_text",
+						},
+					}),
+				},
+			},
+		);
+		await expect(
+			makeCaller(caller, services).scan.process({ scanId: "scan_1" }),
+		).resolves.toEqual({
+			scanId: "scan_1",
+			status: "failed",
+			observations: null,
+			errorCode: "no_text",
+		});
 	});
 });

@@ -14,6 +14,8 @@ export interface AppBindings extends CloudflareBindings {
 	readonly WEB_ORIGIN?: string;
 	/** Optional HMAC pepper for pseudonymous rate-limit identifiers. */
 	readonly RATE_LIMIT_PEPPER?: string;
+	/** Server-only Google Cloud Vision API key; never sent to the client. */
+	readonly GOOGLE_VISION_API_KEY?: string;
 }
 
 export type AuthSource = "cookie" | "bearer";

@@ -2,6 +2,7 @@ export * from "./api";
 export * from "./auth";
 export * from "./balance";
 export * from "./common";
+export * from "./ocr";
 export * from "./quick-split";
 export * from "./receipt";
 export * from "./settlement";

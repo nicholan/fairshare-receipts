@@ -11,12 +11,15 @@ import {
 } from "./auth/middleware";
 import { parseAllowedOrigins } from "./auth/origin";
 import { DEFAULT_SESSION_POLICY, type SessionPolicy } from "./auth/session";
+import type { OcrProvider } from "./extract/ocr/provider";
 import { ApiError, apiErrorBody } from "./http/errors";
 import {
 	DEFAULT_EXCHANGE_RATE_LIMIT,
+	DEFAULT_SCAN_UPLOAD_RATE_LIMIT,
 	type RateLimitConfig,
 } from "./http/rate-limit";
 import { createAuthRoutes } from "./routes/auth";
+import { createReceiptScanRoutes } from "./routes/receipt-scans";
 import { createTrpcHandler } from "./trpc/mount";
 import type { AppBindings, AppContext, AppEnv } from "./types";
 
@@ -31,6 +34,10 @@ export interface AppOptions {
 	readonly now?: () => Date;
 	readonly sessionPolicy?: Partial<SessionPolicy>;
 	readonly exchangeRateLimit?: RateLimitConfig;
+	readonly scanUploadRateLimit?: RateLimitConfig;
+	readonly scanProcessRateLimit?: RateLimitConfig;
+	/** Tests inject a fake provider; production builds Google Vision from env. */
+	readonly ocrProvider?: OcrProvider;
 }
 
 export function createApp(options: AppOptions = {}): Hono<AppEnv> {
@@ -84,10 +91,23 @@ export function createApp(options: AppOptions = {}): Hono<AppEnv> {
 		}),
 	);
 
+	app.route(
+		"/trips",
+		createReceiptScanRoutes({
+			now,
+			uploadRateLimit:
+				options.scanUploadRateLimit ?? DEFAULT_SCAN_UPLOAD_RATE_LIMIT,
+		}),
+	);
+
 	// tRPC is mounted after the global database, auth, and cookie-origin
 	// middleware so domain procedures never re-resolve a session. Domain
 	// requests use the local session only (ADR-0008).
-	const handleTrpcRequest = createTrpcHandler({ now });
+	const handleTrpcRequest = createTrpcHandler({
+		now,
+		ocrProvider: options.ocrProvider,
+		scanProcessRateLimit: options.scanProcessRateLimit,
+	});
 	app.use(
 		"/trpc/*",
 		bodyLimit({

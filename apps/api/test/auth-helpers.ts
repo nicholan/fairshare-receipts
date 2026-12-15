@@ -88,6 +88,8 @@ export function createTestApp(
 ): Hono<AppEnv> {
 	return createApp({
 		exchangeRateLimit: { limit: 1_000, windowMs: 60_000 },
+		scanUploadRateLimit: { limit: 1_000, windowMs: 60_000 },
+		scanProcessRateLimit: { limit: 1_000, windowMs: 60_000 },
 		...options,
 		verifySupabaseToken: testVerifier,
 		allowedOrigins: options.allowedOrigins ?? [TEST_WEB_ORIGIN],

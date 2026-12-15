@@ -13,6 +13,7 @@ WEB_ORIGIN=http://localhost:8081
 # long random value in deployed environments; leave empty locally if desired.
 RATE_LIMIT_PEPPER=
 
-# Extraction provider (not implemented yet)
-# EXTRACTION_PROVIDER=workers-ai
-# OPENAI_API_KEY=...
+# OCR provider (Google Cloud Vision, ADR-0017). Server-only; restrict the key
+# to the Cloud Vision API. The deterministic parser and LLM escalation are not
+# configured yet.
+GOOGLE_VISION_API_KEY=

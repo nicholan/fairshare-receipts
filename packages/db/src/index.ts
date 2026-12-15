@@ -7,6 +7,7 @@ export * from "./queries/members";
 export * from "./queries/quick-splits";
 export * from "./queries/rate-limit";
 export * from "./queries/receipts";
+export * from "./queries/scans";
 export * from "./queries/settlements";
 export * from "./queries/trips";
 export * from "./schema";

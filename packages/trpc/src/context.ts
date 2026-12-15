@@ -17,6 +17,8 @@ import type {
 	ReceiptListResponse,
 	ReceiptPaymentSharesResponse,
 	ReceiptPaymentSharesSetInput,
+	ReceiptScanProcessInput,
+	ReceiptScanProcessResult,
 	ReceiptUpdateInput,
 	SettlementRecordInput,
 	SettlementSummary,
@@ -154,6 +156,15 @@ export type ReceiptCreateResult =
 	| {
 			readonly ok: false;
 			readonly reason: "not_found" | "invalid_amounts";
+	  };
+
+export type ReceiptScanProcessOutcome =
+	| { readonly ok: true; readonly result: ReceiptScanProcessResult }
+	| { readonly ok: false; readonly reason: "not_found" | "conflict" }
+	| {
+			readonly ok: false;
+			readonly reason: "rate_limited";
+			readonly retryAfterSeconds: number;
 	  };
 
 export type ReceiptUpdateResult =
@@ -313,6 +324,14 @@ export interface ReceiptService {
 	): Promise<ReceiptPaymentSharesResult>;
 }
 
+export interface ExtractionService {
+	/** Process one owned, uploaded scan through the configured OCR provider. */
+	process(
+		input: ReceiptScanProcessInput,
+		caller: Caller,
+	): Promise<ReceiptScanProcessOutcome>;
+}
+
 export interface BalanceService {
 	/** Any active trip member may read balances with applied settlements. */
 	getTrip(
@@ -365,6 +384,7 @@ export interface AppServices {
 	readonly quickSplits: QuickSplitService;
 	readonly trips: TripService;
 	readonly receipts: ReceiptService;
+	readonly extraction: ExtractionService;
 	readonly claims: ClaimService;
 	readonly balance: BalanceService;
 	readonly settlement: SettlementService;

@@ -24,6 +24,22 @@ export const DEFAULT_EXCHANGE_RATE_LIMIT: RateLimitConfig = {
 };
 
 /**
+ * Receipt-image uploads write private R2 objects. Twenty per hour per
+ * principal is well above hobby usage while bounding storage abuse. Processing
+ * is limited separately because it spends OCR provider quota.
+ */
+export const DEFAULT_SCAN_UPLOAD_RATE_LIMIT: RateLimitConfig = {
+	limit: 20,
+	windowMs: 60 * 60 * 1000,
+};
+
+/** Bounds provider spend independently of uploads and cached successes. */
+export const DEFAULT_SCAN_PROCESS_RATE_LIMIT: RateLimitConfig = {
+	limit: 20,
+	windowMs: 60 * 60 * 1000,
+};
+
+/**
  * Join redemption is an unauthenticated secret guess. Twenty attempts per IP
  * per ten minutes is generous for a real joiner and bounds scripted guessing
  * (ADR-0011).

@@ -1,13 +1,18 @@
 import { appRouter } from "@fairshare/trpc/router";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 
-import { clientIdentifier } from "../http/rate-limit";
+import { createGoogleVisionOcrProvider } from "../extract/ocr/google-vision";
+import type { OcrProvider } from "../extract/ocr/provider";
+import { clientIdentifier, type RateLimitConfig } from "../http/rate-limit";
 import type { AppContext } from "../types";
 import { createAppServices } from "./services";
 
 export interface TrpcHandlerOptions {
 	/** The app's injected clock, shared with the auth middleware in tests. */
 	readonly now: () => Date;
+	/** Tests inject a fake provider; production builds Google Vision from env. */
+	readonly ocrProvider?: OcrProvider;
+	readonly scanProcessRateLimit?: RateLimitConfig;
 }
 
 /**
@@ -34,6 +39,12 @@ export function createTrpcHandler(options: TrpcHandlerOptions) {
 						identifier: clientIdentifier(c.req.raw),
 						pepper: c.env.RATE_LIMIT_PEPPER,
 					},
+					receiptsBucket: c.env.RECEIPTS,
+					ocrProvider:
+						options.ocrProvider ??
+						createGoogleVisionOcrProvider(c.env.GOOGLE_VISION_API_KEY),
+					scanProcessRateLimit: options.scanProcessRateLimit,
+					rateLimitPepper: c.env.RATE_LIMIT_PEPPER,
 				}),
 			}),
 			onError({ error, path }) {

@@ -3,6 +3,8 @@ import {
 	addTripMember,
 	checkItemClaimIntegrity,
 	checkSettlementIntegrity,
+	claimReceiptScanForProcessing,
+	completeReceiptScan,
 	confirmReceiptIfConsistent,
 	countTripMembers,
 	createMemberInvite,
@@ -12,6 +14,7 @@ import {
 	createSettlement,
 	createTripWithHost,
 	type Database,
+	failReceiptScan,
 	findMemberInviteByHash,
 	findPendingMemberLinkRequest,
 	findTripAccess,
@@ -23,6 +26,7 @@ import {
 	getQuickSplitForPrincipal,
 	getReceipt,
 	getReceiptItem,
+	getReceiptScan,
 	getSettlement,
 	getTripMember,
 	insertQuickSplit,
@@ -43,6 +47,7 @@ import {
 	mergeTripMembers,
 	type QuickSplit,
 	type Receipt,
+	type ReceiptScan,
 	reactivateTripMember,
 	relinkTripMemberPrincipal,
 	removeItemClaim,
@@ -65,6 +70,8 @@ import {
 	type ItemClaimSetInput,
 	MAX_TRIP_MEMBERS,
 	MAX_TRIP_RECEIPTS,
+	type OcrObservationSet,
+	ocrObservationSetSchema,
 	paymentSharesSumToTotal,
 	type QuickSplitDetail,
 	type QuickSplitGetInput,
@@ -80,6 +87,9 @@ import {
 	type ReceiptListResponse,
 	type ReceiptPaymentSharesResponse,
 	type ReceiptPaymentSharesSetInput,
+	type ReceiptScanErrorCode,
+	type ReceiptScanProcessInput,
+	type ReceiptScanProcessResult,
 	type ReceiptUpdateInput,
 	reconcileReceiptAmounts,
 	type SettlementRecordInput,
@@ -107,7 +117,9 @@ import type {
 	AppServices,
 	BalanceService,
 	ClaimService,
+	ExtractionService,
 	QuickSplitService,
+	ReceiptScanProcessOutcome,
 	ReceiptService,
 	SettlementService,
 	TripJoinResult,
@@ -115,9 +127,19 @@ import type {
 } from "@fairshare/trpc";
 import * as v from "valibot";
 import {
+	type OcrProvider,
+	OcrProviderError,
+	type OcrProviderOutput,
+} from "../extract/ocr/provider";
+import {
+	receiptScanObservationsKey,
+	receiptScanRawResponseKey,
+} from "../extract/scan-storage";
+import {
 	checkRateLimit,
 	DEFAULT_JOIN_CODE_RATE_LIMIT,
 	DEFAULT_JOIN_IP_RATE_LIMIT,
+	DEFAULT_SCAN_PROCESS_RATE_LIMIT,
 	type RateLimitConfig,
 } from "../http/rate-limit";
 import {
@@ -175,6 +197,14 @@ export interface AppServiceOptions {
 	 * missing context fails closed rather than bypassing abuse controls.
 	 */
 	readonly joinAttempt?: JoinAttemptContext;
+	/** Private receipt-image bucket. Required for `scan.process` in production. */
+	readonly receiptsBucket?: R2Bucket;
+	/** OCR provider; tests inject a fake and never call Google. */
+	readonly ocrProvider?: OcrProvider;
+	/** Overrides the OCR provider-call rate limit in tests. */
+	readonly scanProcessRateLimit?: RateLimitConfig;
+	/** HMAC pepper for scan rate-limit identifiers. */
+	readonly rateLimitPepper?: string;
 }
 
 /**
@@ -280,6 +310,31 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 			const principals = await listTripMemberPrincipals(db, [tripId]);
 			const creator = principals.find(
 				(entry) => entry.memberId === receipt.createdByMemberId,
+			);
+			const caller = principals.find(
+				(entry) => entry.memberId === callerMemberId,
+			);
+			return (
+				creator !== undefined &&
+				caller !== undefined &&
+				creator.principalId === caller.principalId
+			);
+		} catch {
+			return false;
+		}
+	}
+
+	async function isScanOwner(
+		scan: ReceiptScan,
+		callerMemberId: string,
+	): Promise<boolean> {
+		if (scan.createdByMemberId === callerMemberId) {
+			return true;
+		}
+		try {
+			const principals = await listTripMemberPrincipals(db, [scan.tripId]);
+			const creator = principals.find(
+				(entry) => entry.memberId === scan.createdByMemberId,
 			);
 			const caller = principals.find(
 				(entry) => entry.memberId === callerMemberId,
@@ -1488,6 +1543,188 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		},
 	};
 
+	async function loadSucceededScanResult(
+		scan: ReceiptScan,
+		bucket: R2Bucket,
+	): Promise<ReceiptScanProcessResult> {
+		if (scan.observationsKey === null) {
+			throw new Error("Succeeded scan is missing its observations key");
+		}
+		const object = await bucket.get(scan.observationsKey);
+		if (object === null) {
+			throw new Error("Succeeded scan is missing its stored observations");
+		}
+		const parsed = v.safeParse(ocrObservationSetSchema, await object.json());
+		if (!parsed.success) {
+			throw new Error("Stored OCR observations failed validation");
+		}
+		return {
+			scanId: scan.id,
+			status: "succeeded",
+			observations: parsed.output,
+			errorCode: null,
+		};
+	}
+
+	async function markScanFailed(
+		scanId: string,
+		errorCode: ReceiptScanErrorCode,
+	): Promise<ReceiptScanProcessOutcome> {
+		await failReceiptScan(db, { scanId, errorCode, now: now() });
+		return {
+			ok: true,
+			result: {
+				scanId,
+				status: "failed",
+				observations: null,
+				errorCode,
+			},
+		};
+	}
+
+	const extraction: ExtractionService = {
+		async process(
+			input: ReceiptScanProcessInput,
+			caller: AuthPrincipal,
+		): Promise<ReceiptScanProcessOutcome> {
+			const scan = await getReceiptScan(db, input.scanId);
+			if (scan === null) {
+				return { ok: false, reason: "not_found" };
+			}
+
+			const access = await findTripAccess(db, {
+				tripId: scan.tripId,
+				principalId: caller.id,
+			});
+			if (access === null || !(await isScanOwner(scan, access.member.id))) {
+				return { ok: false, reason: "not_found" };
+			}
+
+			const bucket = options.receiptsBucket;
+			if (scan.status === "succeeded") {
+				if (bucket === undefined) {
+					throw new Error("Receipt scan storage is not configured");
+				}
+				return {
+					ok: true,
+					result: await loadSucceededScanResult(scan, bucket),
+				};
+			}
+			if (scan.status === "processing") {
+				return { ok: false, reason: "conflict" };
+			}
+
+			const decision = await checkRateLimit(db, {
+				scope: "receipt.scan.process",
+				identifier: caller.id,
+				config: options.scanProcessRateLimit ?? DEFAULT_SCAN_PROCESS_RATE_LIMIT,
+				now: now(),
+				pepper: options.rateLimitPepper,
+			});
+			if (!decision.allowed) {
+				return {
+					ok: false,
+					reason: "rate_limited",
+					retryAfterSeconds: decision.retryAfterSeconds,
+				};
+			}
+
+			const claimed = await claimReceiptScanForProcessing(db, {
+				scanId: scan.id,
+				now: now(),
+			});
+			if (claimed === null) {
+				const latest = await getReceiptScan(db, scan.id);
+				if (latest?.status === "succeeded") {
+					if (bucket === undefined) {
+						throw new Error("Receipt scan storage is not configured");
+					}
+					return {
+						ok: true,
+						result: await loadSucceededScanResult(latest, bucket),
+					};
+				}
+				return { ok: false, reason: "conflict" };
+			}
+
+			if (bucket === undefined || options.ocrProvider === undefined) {
+				return markScanFailed(claimed.id, "configuration");
+			}
+
+			let imageBytes: Uint8Array;
+			try {
+				const image = await bucket.get(claimed.imageKey);
+				if (image === null) {
+					return markScanFailed(claimed.id, "storage_error");
+				}
+				imageBytes = new Uint8Array(await image.arrayBuffer());
+			} catch {
+				return markScanFailed(claimed.id, "storage_error");
+			}
+
+			let output: OcrProviderOutput;
+			try {
+				output = await options.ocrProvider.recognize({
+					bytes: imageBytes,
+					contentType: claimed.imageContentType,
+				});
+			} catch (error) {
+				if (error instanceof OcrProviderError) {
+					return markScanFailed(claimed.id, error.code);
+				}
+				console.error(
+					"Unexpected OCR provider error",
+					error instanceof Error ? error.name : "unknown",
+				);
+				return markScanFailed(claimed.id, "unavailable");
+			}
+
+			const parsed = v.safeParse(ocrObservationSetSchema, output.observations);
+			if (!parsed.success) {
+				return markScanFailed(claimed.id, "invalid_response");
+			}
+			const observations: OcrObservationSet = parsed.output;
+			const rawResponseKey = receiptScanRawResponseKey(claimed.id);
+			const observationsKey = receiptScanObservationsKey(claimed.id);
+
+			try {
+				await Promise.all([
+					bucket.put(rawResponseKey, output.rawResponse, {
+						httpMetadata: { contentType: "application/json" },
+					}),
+					bucket.put(observationsKey, JSON.stringify(observations), {
+						httpMetadata: { contentType: "application/json" },
+					}),
+				]);
+			} catch {
+				return markScanFailed(claimed.id, "storage_error");
+			}
+
+			const completed = await completeReceiptScan(db, {
+				scanId: claimed.id,
+				provider: observations.provider,
+				providerVersion: observations.providerVersion,
+				providerModel: observations.model,
+				rawResponseKey,
+				observationsKey,
+				now: now(),
+			});
+			if (completed === null) {
+				throw new Error("Receipt scan state changed while completing");
+			}
+
+			return {
+				ok: true,
+				result: {
+					scanId: completed.id,
+					status: "succeeded",
+					observations,
+					errorCode: null,
+				},
+			};
+		},
+	};
+
 	const claims: ClaimService = {
 		async setOwn(input: ItemClaimSetInput, caller: AuthPrincipal) {
 			const itemWithReceipt = await getReceiptItem(db, input.itemId);
@@ -2004,5 +2241,13 @@ export function createAppServices(options: AppServiceOptions): AppServices {
 		},
 	};
 
-	return { trips, receipts, claims, balance, settlement, quickSplits };
+	return {
+		trips,
+		receipts,
+		extraction,
+		claims,
+		balance,
+		settlement,
+		quickSplits,
+	};
 }

@@ -289,6 +289,75 @@ export const receipts = sqliteTable(
 );
 
 /**
+ * Private receipt-image scans (ADR-0017). The image lives in R2; only the
+ * server-generated key and safe metadata live in D1. Raw OCR responses and
+ * normalized observations also live in R2 so parser changes can be evaluated
+ * without paying for OCR again. The uploader is the only member allowed to
+ * process a scan; failed scans may be retried explicitly.
+ */
+export const receiptScans = sqliteTable(
+	"receipt_scans",
+	{
+		id: text("id").primaryKey(),
+		tripId: text("trip_id")
+			.notNull()
+			.references(() => trips.id, { onDelete: "cascade" }),
+		createdByMemberId: text("created_by_member_id")
+			.notNull()
+			.references(() => tripMembers.id, { onDelete: "restrict" }),
+		/** Set once a reviewed scan is attached to a receipt (future slice). */
+		receiptId: text("receipt_id").references(() => receipts.id, {
+			onDelete: "set null",
+		}),
+		imageKey: text("image_key").notNull(),
+		imageContentType: text("image_content_type", {
+			enum: ["image/jpeg", "image/png", "image/webp"],
+		}).notNull(),
+		imageByteSize: integer("image_byte_size").notNull(),
+		imageSha256: text("image_sha256").notNull(),
+		status: text("status", {
+			enum: ["uploaded", "processing", "succeeded", "failed"],
+		})
+			.notNull()
+			.default("uploaded"),
+		provider: text("provider"),
+		providerVersion: text("provider_version"),
+		providerModel: text("provider_model"),
+		rawResponseKey: text("raw_response_key"),
+		observationsKey: text("observations_key"),
+		errorCode: text("error_code"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [
+		uniqueIndex("receipt_scans_image_key_unique").on(table.imageKey),
+		index("receipt_scans_trip_id_idx").on(table.tripId),
+		index("receipt_scans_created_by_member_id_idx").on(table.createdByMemberId),
+		index("receipt_scans_receipt_id_idx").on(table.receiptId),
+		check(
+			"receipt_scans_status_valid",
+			sql`${table.status} IN ('uploaded', 'processing', 'succeeded', 'failed')`,
+		),
+		check(
+			"receipt_scans_content_type_valid",
+			sql`${table.imageContentType} IN ('image/jpeg', 'image/png', 'image/webp')`,
+		),
+		check(
+			"receipt_scans_image_byte_size_positive",
+			sql`${table.imageByteSize} > 0`,
+		),
+		check(
+			"receipt_scans_failed_has_error",
+			sql`${table.status} <> 'failed' OR ${table.errorCode} IS NOT NULL`,
+		),
+		check(
+			"receipt_scans_succeeded_has_artifacts",
+			sql`${table.status} <> 'succeeded' OR (${table.rawResponseKey} IS NOT NULL AND ${table.observationsKey} IS NOT NULL)`,
+		),
+	],
+);
+
+/**
  * One or more payers for a receipt (ADR-0012). The composite primary key makes
  * a member appear at most once, and every stored amount is positive. SQLite
  * cannot constrain the sum across rows, so the API service must verify that the
@@ -641,6 +710,9 @@ export type NewTripMember = typeof tripMembers.$inferInsert;
 
 export type Receipt = typeof receipts.$inferSelect;
 export type NewReceipt = typeof receipts.$inferInsert;
+
+export type ReceiptScan = typeof receiptScans.$inferSelect;
+export type NewReceiptScan = typeof receiptScans.$inferInsert;
 
 export type ReceiptPaymentShare = typeof receiptPaymentShares.$inferSelect;
 export type NewReceiptPaymentShare = typeof receiptPaymentShares.$inferInsert;
