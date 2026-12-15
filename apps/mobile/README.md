@@ -6,10 +6,17 @@ Google/GitHub OAuth, guest-to-account upgrade, local-session bootstrap and
 refresh, and sign-out) plus the trip screens: list, create, detail, and
 join-by-code using tRPC and TanStack Query. Hosts can display and rotate the
 join code from the trip detail; the host or a member can rename a membership. Receipts are implemented end to end for manual
-entry: the trip detail lists receipts, a create/edit form validates against the
-shared contract, and the review screen shows reconciliation, records one or
-more payer shares (with a single-payer shortcut), confirms, and toggles or
-moderates claims. Global bottom tabs are Quick receipt, Trips, and Account.
+entry and scanned-photo prefill: the trip detail lists receipts and offers
+Scan receipt or Add receipt. The scan route uses `expo-image-picker` and
+`expo-image-manipulator` to prepare a JPEG (2,400-pixel max edge, compression
+`0.85`), uploads it through the local-session-aware fetch wrapper, runs OCR, and
+hands the scan id to the existing editor. The editor loads `scan.parse`, shows
+review notes, prefill values, and still requires the reviewed form to pass the
+shared draft contract before creation. OCR failures can be retried or entered
+manually with the uploaded scan retained. The create/edit form validates
+against the shared contract, and the review screen shows reconciliation,
+records one or more payer shares (with a single-payer shortcut), confirms, and
+toggles or moderates claims. Global bottom tabs are Quick receipt, Trips, and Account.
 Each trip has Receipts / Balances / Members bottom tabs;
 switching tabs replaces the current trip route, so the back gesture returns to
 the trips list instead of walking tab history. The Balances tab
@@ -67,7 +74,7 @@ bun run install:android # adb install the debug APK over USB
 bun run start:web      # Expo web bound to the LAN
 bun run start:mobile   # Expo dev-client server bound to the LAN
 bun run typecheck
-bun run test           # bun:test for auth helpers, tRPC fetch/error mapping, join-code input, receipt draft parsing, settlement amount/eligibility helpers, retry policy, and cache defaults
+bun run test           # bun:test for auth helpers, tRPC fetch/error mapping, join-code input, receipt draft parsing, scan review prefill/upload helpers, settlement amount/eligibility helpers, retry policy, and cache defaults
 ```
 
 `build:android` writes
@@ -101,6 +108,12 @@ several minutes. In `apps/mobile/.env`, use the Mac's current LAN IP for
 
 `expo start` generates `expo-env.d.ts` (gitignored) on first run; `bun run
 typecheck` needs it for the CSS module declarations.
+
+The receipt scan flow adds the native `expo-image-picker` and
+`expo-image-manipulator` modules and their photo/camera permission copy in
+`app.json` (the unnecessary Android microphone permission is disabled). Rebuild
+the native development client or Android APK after pulling this change; the
+generated `android/` and `ios/` directories are not edited by hand.
 
 `bun run lint` (`expo lint`) is not configured in this workspace: Expo's
 auto-generated ESLint config currently fails under the repository's TypeScript
